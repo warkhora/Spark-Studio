@@ -9,7 +9,8 @@ import { buddyStatus, useActiveSession, useStore } from "@/state/store";
 import { BrandLogo, BuddyAvatar } from "../BrandLogo";
 import { Thread } from "../chat/Thread";
 import { IconEye, IconPanel, IconPause, IconPlay, IconSend, IconSliders, IconStop } from "../icons";
-import { Button, cx, formatTokens, IconButton } from "../primitives";
+import { useFlip } from "../motion";
+import { Button, cx, formatTokens, IconButton, usePresence } from "../primitives";
 import { BuddyConfigPanel } from "./BuddyConfig";
 import { BUDDY_TEMPLATES, SCHEDULE_LABEL, StatusBadge, when } from "./common";
 
@@ -68,6 +69,8 @@ function BuddyConsole() {
   const session = useActiveSession();
   const b = session.buddy!;
   const [configOpen, setConfigOpen] = useState(!session.messages.length && !b.mission.trim());
+  const config = usePresence(configOpen, 220);
+  useFlip(config.mounted);
   return (
     <div className="flex min-h-0 flex-1">
       <div className="flex min-w-0 flex-1 flex-col">
@@ -75,7 +78,11 @@ function BuddyConsole() {
         {session.messages.length ? <Thread /> : <BuddyIntro onConfig={() => setConfigOpen(true)} />}
         <BuddyComposer />
       </div>
-      {configOpen && <BuddyConfigPanel session={session} onClose={() => setConfigOpen(false)} />}
+      {config.mounted && (
+        <div className="drawer flex min-h-0" data-state={config.state}>
+          <BuddyConfigPanel session={session} onClose={() => setConfigOpen(false)} />
+        </div>
+      )}
     </div>
   );
 }
@@ -98,7 +105,7 @@ function BuddyHeader({ configOpen, onConfig }: { configOpen: boolean; onConfig: 
   const prov = b.provider || globalProvider;
   const model = b.model || models[prov] || "";
   return (
-    <header className="flex min-h-12 flex-none flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line px-3 py-2">
+    <header className="main-header flex min-h-12 flex-none flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line px-3 py-2">
       <span className="grid size-8 flex-none place-items-center rounded-lg border border-line bg-raised">
         <BuddyAvatar icon={b.icon} size={19} />
       </span>

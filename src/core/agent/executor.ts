@@ -69,6 +69,8 @@ export interface PageResult {
 
 export interface AgentHost {
   getFiles(): Files;
+  /** files written, moved or deleted so far (auto-verify) */
+  onFileChange?(path: string): void;
   setFiles(next: Files): void;
   /** a real local folder is connected (Code-mode direct editing) */
   diskConnected(): boolean;
@@ -473,6 +475,7 @@ async function fileOp(call: ToolCall, mode: Mode, host: AgentHost, fileBlocks: F
   };
   const ok = (content: string, bytes?: number): ExecResult => {
     host.updateBlock(blockId, { status: "synced", ...(bytes != null ? { bytes } : {}) } as Partial<Block>);
+    if (path) host.onFileChange?.(path);
     return { content };
   };
 

@@ -14,7 +14,7 @@ import { mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promi
 import os from "node:os";
 import path from "node:path";
 
-export const VERSION = "1.2.0";
+export const VERSION = "1.3.0";
 export const MAX_BODY = 10 * 1024 * 1024;
 const MAX_OUTPUT = 200_000;
 const MAX_READ = 1_000_000;
@@ -100,6 +100,96 @@ function runCommand({ command, cwd, timeoutMs, id }) {
     });
   });
 }
+
+/* ---------------- long-running processes (dev servers, watchers) ---------------- */
+
+const MAX_PROCS = 12;
+const MAX_LINES = 1500;
+const procs = new Map(); // id → process record
+
+const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007]*(?:\u0007|\u001b\\)/g;
+const SERVER_URL = /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]):\d{2,5}/i;
+
+const procInfo = (p) => ({ id: p.id, name: p.name, command: p.command, cwd: p.cwd, status: p.status, url: p.url, exitCode: p.exitCode, startedAt: p.startedAt, endedAt: p.endedAt, errors: p.errors, lines: p.next });
+
+function startProcess({ command, cwd, name }) {
+  if (typeof command !== "string" || !command.trim()) throw Object.assign(new Error("command is required"), { status: 400 });
+  // finished ones make room first
+  for (const p of procs.values()) if (procs.size >= MAX_PROCS && p.status !== "running") procs.delete(p.id);
+  if (procs.size >= MAX_PROCS) throw Object.assign(new Error(`${MAX_PROCS} processes are already running. Stop one first.`), { status: 400 });
+  const dir = cwd ? resolvePath(cwd) : ROOT;
+  const child = spawn(command, { cwd: dir, shell: true, env: { ...process.env, BROWSER: "none", FORCE_COLOR: "0", NO_COLOR: "1" }, detached: process.platform !== "win32", windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+  const p = { id: rid(), name: String(name || command).slice(0, 80), command, cwd: dir, status: "running", url: null, exitCode: null, startedAt: Date.now(), endedAt: null, errors: 0, log: [], next: 0, child };
+  procs.set(p.id, p);
+  const line = (stream, text) => {
+    const t = text.replace(ANSI, "").replace(/\r/g, "").slice(0, 2000);
+    if (!t.trim()) return;
+    if (!p.url) {
+      const m = SERVER_URL.exec(t);
+      if (m) p.url = m[0].replace(/0\.0\.0\.0|\[::\]/, "localhost");
+    }
+    const error = /\b(error|exception|failed|EADDRINUSE)\b/i.test(t) && !/\b0 errors?\b/i.test(t);
+    if (error) p.errors++;
+    p.log.push({ n: p.next++, s: stream, e: error, t });
+    if (p.log.length > MAX_LINES) p.log.splice(0, p.log.length - MAX_LINES);
+  };
+  const reader = (stream) => {
+    let buf = "";
+    return (chunk) => {
+      buf += chunk.toString("utf8");
+      const parts = buf.split("\n");
+      buf = parts.pop().slice(-4000);
+      for (const x of parts) line(stream, x);
+      // prompts and banners without a newline still show up
+      clearTimeout(p.tail);
+      if (buf) p.tail = setTimeout(() => ((x) => ((buf = ""), line(stream, x)))(buf), 400);
+    };
+  };
+  child.stdout.on("data", reader("out"));
+  child.stderr.on("data", reader("err"));
+  const end = (code) => {
+    if (p.status !== "running") return;
+    p.status = p.stopping ? "stopped" : code === 0 ? "exited" : "failed";
+    p.exitCode = code;
+    p.endedAt = Date.now();
+  };
+  child.on("error", (e) => {
+    line("err", e.message);
+    end(-1);
+  });
+  child.on("close", end);
+  return procInfo(p);
+}
+
+const getProc = (id) => {
+  const p = procs.get(String(id ?? ""));
+  if (!p) throw Object.assign(new Error("no such process"), { status: 404 });
+  return p;
+};
+
+const procRoutes = {
+  "GET /proc/list": async () => ({ processes: [...procs.values()].map(procInfo).reverse() }),
+  "POST /proc/start": async (b) => startProcess(b),
+  "POST /proc/logs": async (b) => {
+    const p = getProc(b.id);
+    const since = Number(b.since) || 0;
+    return { process: procInfo(p), lines: p.log.filter((l) => l.n >= since).slice(-600), next: p.next };
+  },
+  "POST /proc/stop": async (b) => {
+    const p = getProc(b.id);
+    if (p.status === "running") {
+      p.stopping = true;
+      killTree(p.child);
+    }
+    return { ok: true };
+  },
+  "POST /proc/remove": async (b) => {
+    const p = getProc(b.id);
+    if (p.status === "running") throw Object.assign(new Error("stop it first"), { status: 400 });
+    procs.delete(p.id);
+    return { ok: true };
+  },
+};
 
 /* ---------------- local stdio MCP servers ---------------- */
 
@@ -507,6 +597,7 @@ export const routes = {
     await s.ready;
     return { result: await s.request("tools/call", { name: String(b.tool ?? ""), arguments: b.arguments ?? {} }, 120_000) };
   },
+  ...procRoutes,
   ...buddyRoutes,
 };
 
@@ -529,6 +620,7 @@ export function stop() {
   tg.abort?.abort();
   for (const s of mcpServers.values()) killTree(s.child);
   for (const c of commands.values()) killTree(c);
+  for (const p of procs.values()) if (p.status === "running") killTree(p.child);
 }
 
 /** run one route, e.g. handle("POST /fs/read", { path }) */

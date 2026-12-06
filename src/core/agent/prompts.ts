@@ -15,6 +15,7 @@ const MODE_PROMPTS: Record<Mode, string> = {
 - Prefer diff_edit_file (several exact search→replace edits in one call) for changes to existing files; use write_file only for new files or full rewrites, always with COMPLETE contents.
 - After changes, run run_checks (or run_command "test") and fix any errors you introduced, iterating until clean.
 - For web UI (HTML/CSS/JS, React, canvas games): after editing, call read_preview_console to catch runtime errors and capture_preview_screenshot to check the result visually; fix problems before you finish.
+- The preview sandbox compiles HTML, CSS, JavaScript, TypeScript and React (Vite-style: index.html + src/main.tsx) and Tailwind without npm install; packages in package.json load from a CDN. When you say you're done, Spark compiles and runs the site itself and sends you any errors.
 - The sandbox shell only supports simple file commands; don't try to run npm, compilers or servers.
 - Finish with a short summary of what changed and anything the user must do.
 ${PLAN_DISCIPLINE}`,
@@ -50,8 +51,19 @@ export function buildSystem(opts: {
   connectors?: string;
   /** project rules + skills (skills.skillsPrompt) */
   skills?: string;
+  /** running as the spark CLI, not in the app */
+  terminal?: string;
 }): string {
-  const parts = [CORE, MODE_PROMPTS[opts.mode]];
+  // a terminal has no preview panel and no artifacts, but a real shell
+  const mode = opts.terminal
+    ? MODE_PROMPTS[opts.mode]
+        .split("\n")
+        .filter((l) => !/preview|sandbox shell|create_artifact/.test(l))
+        .join("\n")
+        .replace('run_checks (or run_command "test")', "run_checks or the project's own tests")
+    : MODE_PROMPTS[opts.mode];
+  const parts = [CORE, mode];
+  if (opts.terminal) parts.push(opts.terminal);
   if (opts.textTools) {
     let guide = TEXT_TAG_GUIDE;
     if (opts.mode === "plan") guide = guide.replace(/<write[\s\S]*?<\/write>\n|<edit[^\n]*\n|<run>tree<\/run>\n/g, "") + "\nTo ask the user: <ask>Question?\n- Option A\n- Option B</ask>";

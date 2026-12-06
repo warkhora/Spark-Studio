@@ -4,7 +4,8 @@ import { useStore } from "@/state/store";
 import { AccountPill } from "./AccountPill";
 import { BrandLogo } from "./BrandLogo";
 import { BuddyList } from "./buddy/BuddyList";
-import { IconChart, IconChat, IconCode, IconMap, IconPlus, IconSettings, IconTrash, IconUsers } from "./icons";
+import { IconChart, IconChat, IconCode, IconMap, IconSidebar, IconPlus, IconSettings, IconTrash, IconUsers } from "./icons";
+import { switchView } from "./motion";
 import { ConfirmDialog, cx } from "./primitives";
 import { ThemeCards, useThemeList } from "./themes";
 
@@ -28,19 +29,24 @@ export function Sidebar() {
   const setModal = useStore((s) => s.setModal);
   const view = useStore((s) => s.view);
   const setView = useStore((s) => s.setView);
+  const open = useStore((s) => s.sidebar);
+  const toggleSidebar = useStore((s) => s.toggleSidebar);
   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
   const waiting = useStore((s) => s.sessions.some((x) => x.buddy && (x.pendingAsk || x.id === s.running)));
 
   return (
-    <aside className="hidden md:flex w-[244px] flex-none flex-col border-r border-line bg-surface">
+    <aside data-open={open} inert={!open} className="sidebar hidden md:flex flex-col border-r border-line bg-surface">
       <div className="flex h-12 items-center gap-2.5 px-4">
         <BrandLogo variant="studio" size={24} />
         <span className="text-[14px] font-semibold tracking-tight">Spark Studio</span>
-        <span className="ml-auto rounded border border-line px-1.5 text-[10px] text-faint">v4.1</span>
+        <span className="rounded border border-line px-1.5 text-[10px] text-faint">v4.2</span>
+        <button onClick={toggleSidebar} className="-mr-1.5 ml-auto grid size-7 place-items-center rounded-lg text-faint transition-colors hover:bg-hover hover:text-fg" title="Hide sidebar (Ctrl+B)" aria-label="Hide sidebar">
+          <IconSidebar size={15} />
+        </button>
       </div>
 
       {/* top-level view switcher: the Studio (chats, code, plan, cowork) ↔ SparkBuddy (agents) */}
-      <div className="view-switch mx-2.5 mb-2.5 grid grid-cols-2 gap-0.5 rounded-lg border border-line bg-bg p-0.5" role="tablist" aria-label="View">
+      <div data-view={view} className="view-switch mx-2.5 mb-2.5 grid grid-cols-2 gap-0.5 rounded-lg border border-line bg-bg p-0.5" role="tablist" aria-label="View">
         {(
           [
             ["studio", "Studio"],
@@ -51,10 +57,10 @@ export function Sidebar() {
             key={v}
             role="tab"
             aria-selected={view === v}
-            onClick={() => setView(v)}
+            onClick={() => v !== view && switchView(v === "buddy" ? "forward" : "back", () => setView(v))}
             className={cx(
               "relative flex h-7 items-center justify-center gap-1.5 rounded-md text-[12.5px] font-medium transition-colors",
-              view === v ? "bg-raised text-fg shadow-[inset_0_0_0_1px_rgba(255,255,255,0.08)]" : "text-faint hover:text-muted"
+              view === v ? "text-fg" : "text-faint hover:text-muted"
             )}
           >
             <BrandLogo variant={v} size={15} />
@@ -64,6 +70,7 @@ export function Sidebar() {
         ))}
       </div>
 
+      <div className="side-list flex min-h-0 flex-1 flex-col">
       {view === "buddy" ? (
         <BuddyList />
       ) : (
@@ -123,6 +130,7 @@ export function Sidebar() {
       />
         </>
       )}
+      </div>
 
       <div className="border-t border-line p-2.5 space-y-0.5">
         <AccountPill />
@@ -169,7 +177,7 @@ function ThemeSwitcher() {
         <span className="ml-auto truncate text-[11px] text-faint">{current.name}</span>
       </button>
       {open && (
-        <div className="fade-in absolute bottom-10 left-0 z-40 w-[300px] rounded-xl border border-line-strong bg-panel p-2.5 shadow-2xl">
+        <div className="pop-panel absolute bottom-10 left-0 z-40 w-[300px] origin-bottom-left border border-line-strong bg-panel p-2.5 shadow-2xl">
           <ThemeCards compact />
         </div>
       )}

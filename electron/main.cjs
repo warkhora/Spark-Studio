@@ -24,6 +24,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { createFiles } = require("./files.cjs");
+const { createSandbox } = require("./sandbox.cjs");
+const { createWatcher } = require("./watch.cjs");
+const { createCli } = require("./cli.cjs");
 const { googleSignIn } = require("./google.cjs");
 const { accountSignIn, cancelAccountSignIn } = require("./account.cjs");
 
@@ -37,6 +40,8 @@ const WEB = "https://sparkstudioai.vercel.app";
 const PAGE_TOKEN = randomBytes(24).toString("base64url");
 
 const icon = (name) => nativeImage.createFromPath(path.join(__dirname, "assets", name));
+/** taskbar, Alt-Tab and title bar. Windows picks the right size out of the .ico */
+const APP_ICON = path.join(__dirname, "assets", process.platform === "win32" ? "icon.ico" : "icon.png");
 
 let win = null;
 let tray = null;
@@ -44,13 +49,17 @@ let quitting = false;
 let bridge = null;
 let blocker = null;
 
-app.setAppUserModelId("ai.sparkstudio.desktop");
-protocol.registerSchemesAsPrivileged([{ scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true, codeCache: true } }]);
+const APP_ID = "ai.sparkstudio.desktop";
+app.setAppUserModelId(APP_ID);
+protocol.registerSchemesAsPrivileged([
+  { scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true, codeCache: true } },
+  { scheme: "preview", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
+]);
 
 /* ---------------- preferences ---------------- */
 
 const PREFS_FILE = () => path.join(app.getPath("userData"), "desktop.json");
-let prefs = { closeToTray: true, projectsFolder: "", folders: [], trayHintShown: false };
+let prefs = { closeToTray: true, minimizeToTray: false, startHidden: true, projectsFolder: "", folders: [], trayHintShown: false, cli: false };
 
 function loadPrefs() {
   try {
@@ -86,6 +95,13 @@ const files = createFiles({
   grant: (p) => !prefs.folders.includes(p) && savePrefs({ folders: [...prefs.folders, p] }),
   trash: (p) => shell.trashItem(p),
 });
+
+/** website builder previews (preview://…) */
+const sandbox = createSandbox({ fetch: (u, o) => net.fetch(u, { ...o, bypassCustomProtocolHandlers: true }), readAsset: (root, parts) => files.asset(root, parts) });
+/** external edits in the connected folder */
+const watcher = createWatcher((change) => win?.webContents.send("folder:changed", change));
+/** the `spark` terminal command */
+const cli = createCli({ app, root: ROOT, installed: () => prefs.cli, setInstalled: (on) => savePrefs({ cli: on }) });
 
 /* ---------------- app://spark ---------------- */
 
@@ -181,7 +197,7 @@ function createWindow({ hidden = false } = {}) {
     minHeight: 600,
     show: false,
     title: "Spark Studio",
-    icon: icon("icon.png"),
+    icon: nativeImage.createFromPath(APP_ICON),
     backgroundColor: "#1e1e21",
     autoHideMenuBar: true,
     webPreferences: {
@@ -194,6 +210,9 @@ function createWindow({ hidden = false } = {}) {
       backgroundThrottling: false,
     },
   });
+  // macOS takes its icon from the app bundle
+  if (process.platform !== "darwin") win.setIcon(nativeImage.createFromPath(APP_ICON));
+  if (process.platform === "win32") win.setAppDetails({ appId: APP_ID, appIconPath: app.isPackaged ? process.execPath : APP_ICON, appIconIndex: 0 });
   if (!hidden) win.once("ready-to-show", () => win?.show());
 
   const wc = win.webContents;
@@ -228,7 +247,11 @@ function createWindow({ hidden = false } = {}) {
       new Notification({ title: "Spark Studio is still running", body: "Your SparkBuddies keep working. Right-click the tray icon to quit.", icon: icon("icon.png") }).show();
     }
   });
+  win.on("minimize", () => {
+    if (prefs.minimizeToTray && tray) win.hide();
+  });
   win.on("closed", () => {
+    watcher.stop();
     win = null;
   });
   void win.loadURL(`${ORIGIN}/`);
@@ -243,6 +266,7 @@ function showWindow() {
 
 /* ---------------- tray ---------------- */
 
+/* registered with --hidden either way; whether that hides the window is the startHidden preference */
 const loginItem = () => app.getLoginItemSettings({ args: ["--hidden"] }).openAtLogin;
 const setLoginItem = (on) => app.setLoginItemSettings({ openAtLogin: !!on, args: ["--hidden"] });
 const canLoginItem = () => app.isPackaged && process.platform !== "linux";
@@ -302,6 +326,8 @@ function handle(channel, fn) {
 function desktopState() {
   return {
     closeToTray: prefs.closeToTray,
+    minimizeToTray: prefs.minimizeToTray,
+    startHidden: prefs.startHidden,
     openAtLogin: canLoginItem() ? loginItem() : false,
     canOpenAtLogin: canLoginItem(),
     tray: !!tray,
@@ -327,7 +353,7 @@ function setupIpc() {
 
   handle("state", () => desktopState());
   handle("prefs", (patch) => {
-    if (typeof patch?.closeToTray === "boolean") savePrefs({ closeToTray: patch.closeToTray });
+    for (const k of ["closeToTray", "minimizeToTray", "startHidden"]) if (typeof patch?.[k] === "boolean") savePrefs({ [k]: patch[k] });
     if (typeof patch?.openAtLogin === "boolean" && canLoginItem()) setLoginItem(patch.openAtLogin);
     trayMenu();
     return desktopState();
@@ -357,6 +383,19 @@ function setupIpc() {
     return desktopState();
   });
   handle("folder:op", (root, op, parts, data) => files.run(root, op, parts, data));
+  /** null stops watching; only folders the user connected can be watched */
+  handle("folder:watch", (root) => {
+    if (files.isGranted(root)) return watcher.start(root);
+    watcher.stop();
+    return false;
+  });
+  handle("preview:publish", (key, site) => sandbox.publish(key, files.isGranted(site?.root) ? site : { ...site, root: null }));
+  handle("preview:proxy", (key, target, head) => sandbox.proxy(key, target, head));
+  handle("cli:status", () => cli.status());
+  handle("cli:install", (config) => cli.install(config));
+  handle("cli:uninstall", () => cli.uninstall());
+  handle("cli:config", (config) => cli.share(config));
+  handle("open", (url) => typeof url === "string" && /^https?:/i.test(url) && openOutside(url));
   handle("folder:reveal", (p) => {
     if (typeof p === "string" && isDir(p)) void shell.openPath(p);
   });
@@ -443,12 +482,14 @@ else {
   app.whenReady().then(async () => {
     loadPrefs();
     protocol.handle("app", handleRequest);
+    protocol.handle("preview", (r) => sandbox.handle(r));
     setupPermissions();
     setupIpc();
     setupMenu();
     createTray();
     const started = startBridge().catch((e) => console.error("Local Bridge failed to start:", e));
-    createWindow({ hidden: process.argv.includes("--hidden") && !!tray });
+    createWindow({ hidden: process.argv.includes("--hidden") && prefs.startHidden && !!tray });
+    void cli.refresh();
     await started;
   });
 }

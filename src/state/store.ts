@@ -45,6 +45,7 @@ import {
 } from "@/core/providers";
 import { clearTick, holdWakeLock, isHidden, onVisibility, releaseWakeLock, tickInterval, tickTimeout } from "@/core/runtime/clock";
 import { meter, type MeterSnapshot } from "@/core/runtime/meter";
+import { cliConfigOf } from "@/core/cliConfig";
 import { apiFetch, desktop } from "@/core/platform";
 import { nativePath } from "@/core/workspace/native";
 import { brandIconUrl, NOTIF_PROMPTED_KEY, osNotify, requestNotifications } from "@/core/runtime/notify";
@@ -74,6 +75,7 @@ import {
   forgetRecentFolder,
   getSyncRoot,
   importFolder,
+  inspectDiskPath,
   loadRecentHandle,
   makeDiskDir,
   migrateLegacyHandle,
@@ -85,12 +87,15 @@ import {
   recentFolders,
   rememberFolder,
   setSyncRoot,
+  writePending,
   type DirHandle,
   type RecentFolder,
 } from "@/core/workspace/disk";
 import { treeString, type Files } from "@/core/workspace/vfs";
+import { MOTION_LEVELS, systemMotion, type MotionLevel } from "@/ui/motion";
 import { previewStorageKey } from "@/ui/previewBuild";
-import { probePreview } from "@/ui/previewProbe";
+import { probePreview, verifyWork } from "@/ui/previewProbe";
+import { useBuilder } from "./builder";
 import { KEYS, load, remove, save } from "./persist";
 
 /* ---------------- types ---------------- */
@@ -130,6 +135,10 @@ export interface Settings {
   liquidGlass: boolean;
   /** Settings → Appearance → Create Custom Theme (saved gradients) */
   customThemes: CustomTheme[];
+  /** Settings → Appearance → Animations */
+  motion: MotionLevel;
+  /** Settings → Agent: compile + run web work in the sandbox before a task may finish */
+  autoVerify: boolean;
   version: number;
   autoApproveEdits: boolean;
   toolMode: ToolMode;
@@ -212,6 +221,8 @@ interface State {
   previewNonce: number;
   /** top-level view: the Studio (chats/code/plan/cowork) or SparkBuddy (agents) */
   view: "studio" | "buddy";
+  /** the left sidebar is showing */
+  sidebar: boolean;
 }
 
 interface Actions {
@@ -288,6 +299,7 @@ interface Actions {
   resetAll(): void;
   // SparkBuddy
   setView(v: State["view"]): void;
+  toggleSidebar(): void;
   createBuddy(p?: Partial<BuddyConfig>): void;
   /** turn the active (Cowork) session — context and files — into a SparkBuddy */
   convertToBuddy(): void;
@@ -348,6 +360,8 @@ const DEFAULT_SETTINGS: Settings = {
   theme: "ash",
   liquidGlass: true,
   customThemes: [],
+  motion: systemMotion(),
+  autoVerify: true,
   version: 2,
   autoApproveEdits: true,
   toolMode: "auto",
@@ -418,6 +432,7 @@ function loadSettings(): Settings {
     webSearch: migrated ? true : (s.webSearch ?? true),
     customThemes,
     theme: (BUILTIN_THEMES as string[]).includes(String(s.theme)) || customThemes.some((t) => t.id === s.theme) ? (s.theme as ThemeId) : "ash",
+    motion: MOTION_LEVELS.includes(s.motion as MotionLevel) ? s.motion! : DEFAULT_SETTINGS.motion,
     permissions: { ...DEFAULT_SETTINGS.permissions, ...(s.permissions ?? {}) },
     alerts: { ...DEFAULT_SETTINGS.alerts, ...(s.alerts ?? {}) },
     version: 2,
@@ -657,6 +672,39 @@ export const useStore = create<Store>()((set, get) => {
     }));
   });
 
+  /* ----- desktop: edits made by other programs in the connected folder show up at once ----- */
+  const sameFiles = (a: Files, b: Files) => {
+    const ka = Object.keys(a);
+    return ka.length === Object.keys(b).length && ka.every((k) => a[k].content === b[k]?.content);
+  };
+  const applyDiskChanges = async (folder: string, paths: string[]) => {
+    const sid = get().disk.owner;
+    const root = getSyncRoot();
+    if (!sid || !root || !diskOwnedBy(sid) || nativePath(root) !== folder) return;
+    const whole = async () => {
+      const { files } = await importFolder(root);
+      if (getSyncRoot() === root && !sameFiles(filesOf(sid), files)) setFilesOf(sid, files);
+    };
+    if (paths.length > 40 || paths.includes("")) return whole();
+    const before = filesOf(sid);
+    const next: Files = { ...before };
+    for (const path of paths) {
+      if (writePending(path)) continue;
+      const found = await inspectDiskPath(path);
+      if (found.kind === "file") {
+        if (next[path]?.content !== found.content) next[path] = { content: found.content, updatedAt: Date.now() };
+      } else if (found.kind === "gone") {
+        for (const k of Object.keys(next)) if (k === path || k.startsWith(`${path}/`)) delete next[k];
+      } else if (found.kind === "dir" && !Object.keys(next).some((k) => k.startsWith(`${path}/`))) return whole(); // a new folder: its files may not be announced
+    }
+    if (getSyncRoot() !== root || sameFiles(before, next)) return;
+    // keep anything the agent wrote while we were reading
+    const now = filesOf(sid);
+    if (now === before) setFilesOf(sid, next);
+    else await whole();
+  };
+  desktop?.onFolderChange((c) => void applyDiskChanges(c.root, c.paths).catch(() => undefined));
+
   /* ----- direct local editing helpers ----- */
   let lastDiskRefresh = 0;
 
@@ -741,7 +789,7 @@ export const useStore = create<Store>()((set, get) => {
     const grantedThisPrompt = new Set<Capability>();
 
     // ---- connectors (GitHub, Supabase, remote MCP, Local Bridge) ----
-    const regCtx = { connectors: buddy ? scopeConnectors(st.settings.connectors, buddy) : st.settings.connectors, bridge: st.bridge, mode, folder: diskOwnedBy(sid) ? nativePath(getSyncRoot()) : null };
+    const regCtx = { connectors: buddy ? scopeConnectors(st.settings.connectors, buddy) : st.settings.connectors, bridge: st.bridge, mode, folder: diskOwnedBy(sid) ? nativePath(getSyncRoot()) : null, onServer: (url: string) => useBuilder.getState().showServer(sid, url) };
     const connList = buildConnectorTools(regCtx);
     const connectorTools = new Map<string, ConnectorTool>(connList.map((t) => [t.spec.name, t]));
 
@@ -762,6 +810,37 @@ export const useStore = create<Store>()((set, get) => {
     // this run only ever touches ITS session's workspace (and only its own connected folder),
     // even if the user switches to another conversation while it works
     const diskOn = () => diskOwnedBy(sid);
+    const probeTarget = () => ({
+      session: sid,
+      storageKey: previewStorageKey(sid),
+      server: useBuilder.getState().servers[sid] ?? null,
+      root: diskOn() ? nativePath(getSyncRoot()) : null,
+      signal,
+    });
+    /** files this run wrote since the last check */
+    const changed = new Set<string>();
+    const verify = async (): Promise<string | null> => {
+      if (!get().settings.autoVerify || !changed.size) return null;
+      const paths = [...changed];
+      changed.clear();
+      const id = uid();
+      let shown = false;
+      // a quick check shows nothing until it has something to say
+      const show = () => {
+        if (!shown) addBlockNow(sid, mid, { id, type: "tool", name: "auto_verify", summary: "Compile and run in the sandbox", status: "running" });
+        shown = true;
+      };
+      const t = tickTimeout(show, 400);
+      const v = await verifyWork(filesOf(sid), paths, probeTarget()).catch(() => null);
+      clearTick(t);
+      if (!v) {
+        if (shown) host.updateBlock(id, { status: "done", output: "Nothing to check." } as Partial<Block>);
+        return null;
+      }
+      show();
+      host.updateBlock(id, { status: v.ok ? "done" : "failed", summary: `Auto-check: ${v.summary}`, output: v.ok ? v.summary : v.report } as Partial<Block>);
+      return v.ok ? null : v.report;
+    };
     const host: AgentHost = {
       getFiles: () => filesOf(sid),
       setFiles: (next) => setFilesOf(sid, next),
@@ -876,7 +955,8 @@ export const useStore = create<Store>()((set, get) => {
         return true;
       },
       connectorTools,
-      previewProbe: (o) => probePreview(filesOf(sid), { ...o, storageKey: previewStorageKey(sid), signal }),
+      previewProbe: (o) => probePreview(filesOf(sid), { ...o, ...probeTarget() }),
+      onFileChange: (path) => changed.add(path),
       loadSkill: (name) => {
         const slug = skillSlug(name);
         const s = skills.find((x) => x.name === slug) ?? get().settings.skills.find((x) => x.name === slug);
@@ -977,6 +1057,7 @@ export const useStore = create<Store>()((set, get) => {
               return q;
             }
           : undefined,
+        verify: mode === "code" || mode === "cowork" ? verify : undefined,
         signal,
         onText: (d) => pushText(sid, mid, "text", d),
         onReasoning: (d) => pushText(sid, mid, "reasoning", d),
@@ -1289,6 +1370,7 @@ export const useStore = create<Store>()((set, get) => {
     settingsTab: "providers",
     previewNonce: 0,
     view: load<"studio" | "buddy">("spark.v3.view", "studio") === "buddy" ? "buddy" : "studio",
+    sidebar: load<boolean>("spark.v4.sidebar", true) !== false,
     bridge: { state: "off" },
     compareOn: false,
     confirm: null,
@@ -1790,6 +1872,7 @@ ${context}` : transcript }],
         /* keep the cache as-is if the folder became unreadable */
       }
       setSyncRoot(null);
+      void desktop?.watchFolder(null).catch(() => undefined);
       set({ disk: { name: null, connected: false, owner: null, syncing: 0 } });
       persistNow();
       get().toast(`Folder disconnected — a snapshot of ${Object.keys(filesOf(owner)).length} files stays in this session's sandbox.`, "info");
@@ -1803,6 +1886,11 @@ ${context}` : transcript }],
 
     /* ---------- ui ---------- */
     openPanel: (tab) => set({ panel: tab }),
+    toggleSidebar: () => {
+      const sidebar = !get().sidebar;
+      save("spark.v4.sidebar", sidebar);
+      set({ sidebar });
+    },
     openArtifact: (id) => set({ activeArtifact: id, panel: "artifact" }),
     openPreview: () => set((s) => ({ panel: "preview", previewNonce: s.previewNonce + 1 })),
     setOpenFile: (path) => set({ openFile: path, panel: path ? "files" : get().panel }),
@@ -2025,6 +2113,7 @@ ${context}` : transcript }],
     // a folder attached to another session stays with that session as a sandbox snapshot
     if (prevOwner && prevOwner !== sid && filesCache.has(prevOwner)) dirtyFiles.add(prevOwner);
     setSyncRoot(handle);
+    void desktop?.watchFolder(nativePath(handle)).catch(() => undefined);
     const { files: imported, skipped } = await importFolder(handle);
     const local = filesOf(sid);
     // this session's sandbox files that don't exist on disk yet get written out
@@ -2138,6 +2227,26 @@ export function persistNow(): void {
 function schedulePersist() {
   if (saveTimer != null) clearTick(saveTimer);
   saveTimer = tickTimeout(persistNow, 600);
+}
+
+/* desktop: the `spark` command uses the same providers, models and permissions. The app keeps
+   them only while the command is installed (Settings → Desktop app). */
+if (desktop) {
+  let timer: number | undefined;
+  let last = "";
+  const share = () => {
+    const config = cliConfigOf(useStore.getState().settings);
+    const json = JSON.stringify(config);
+    if (json === last) return;
+    last = json;
+    void desktop?.cliShare(config).catch(() => undefined);
+  };
+  const soon = () => {
+    if (timer != null) clearTick(timer);
+    timer = tickTimeout(share, 1500);
+  };
+  useStore.subscribe((s, prev) => s.settings !== prev.settings && soon());
+  soon();
 }
 
 /* desktop: while an agent works, keep the computer awake and say so on the tray icon */

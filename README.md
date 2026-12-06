@@ -1,12 +1,13 @@
-# Spark Studio v4.1
+# Spark Studio v4.2
 
 A multi-provider, agentic AI workspace for Windows, macOS and Linux. Bring your own key and pick any model. The agent plans, writes, patches and verifies files in your real folders.
 
-This repository builds two things:
+This repository builds three things:
 
 | | Command | Output |
 |---|---|---|
 | **The desktop app** (Electron): the whole workspace | `npm run desktop:build` | `release/` |
+| **The `spark` command**: the same agent in a terminal | `npm run cli:build` | `packages/spark-cli/dist/` |
 | **The product website** (Vercel): sparkstudioai.vercel.app | `npm run build` | `dist/` |
 
 ## Quick start
@@ -19,9 +20,35 @@ npm run dev             # the website, http://localhost:5173
 npm run build           # typecheck + website → dist/
 ```
 
+### The `spark` command
+
+**With the desktop app:** Settings → Desktop app → **Install 'spark' CLI to PATH** (the first-launch setup offers it too), then open a new terminal. It uses the providers, models, permissions and skills you set up in the app, and is updated with it. Installing copies your API keys to a private file in the app's data folder; removing the command deletes it.
+
+**From source** (Node.js 22 or newer):
+
+```bash
+npm install
+npm run cli:build
+npm link                # puts `spark` on your PATH; undo with: npm unlink -g spark-studio
+```
+
+Without the app, set a key in the terminal: `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `ARENA_API_KEY` or `OPENAI_API_KEY`.
+
+```bash
+spark                                                  # a conversation in this folder
+spark "build a landing page for a coffee shop"         # do one thing, then exit
+git diff | spark "review this"                         # use what another program prints
+spark --yes --model haiku "fix the typos in README.md" # accept edits without asking
+spark --help
+```
+
+In a conversation: `/mode`, `/model`, `/effort`, `/status`, `/clear`, `/help` and `/exit`. Ctrl+C or Escape stops what Spark is doing.
+
+The command only reads and changes files in the folder it's started in. It asks before running a command, unless you pass `--allow-commands`, and before reading files such as `.env`.
+
 ### Releasing the desktop app
 
-1. Push the project to GitHub, then push a tag such as `v4.0.0`. `.github/workflows/release-desktop.yml` builds the Windows, macOS and Linux installers and attaches them to a GitHub Release.
+1. Push the project to GitHub, then push a tag such as `v4.2.0`. `.github/workflows/release-desktop.yml` builds the Windows, macOS and Linux installers and attaches them to a GitHub Release.
 2. That's it: the website's download buttons always point at the newest release of `warkhora/Spark-Studio`. To use another repository, set `VITE_GITHUB_REPO` to `owner/name` in Vercel and redeploy.
 
 The installers aren't code-signed, so Windows and macOS show a warning the first time. `server-secrets/` is git-ignored; on Vercel, set `LANGSEARCH_API_KEY` if you deploy from GitHub.
@@ -44,6 +71,20 @@ Optional; signed-out use never loads Firebase. Accounts live in the Firebase pro
 ### Deploying the website
 
 Run `vercel --prod`, or upload `spark-studio-vercel-deploy.zip`. `vercel.json` pins `npm run build` → `dist/`.
+
+## What's new in v4.2
+
+- **Website builder** (the eye button, or the panel's Preview tab): a live preview with desktop, tablet and phone sizes, next to the code.
+  - Click an element to edit its text, colors, type, spacing and alignment, or double-click to type in place. The change is written to the HTML, JSX or CSS it came from, also in a connected folder, and can be undone.
+  - React and plain HTML projects are compiled in the app with esbuild. Anything else (Vue, Svelte, Next.js…) is shown through its dev server.
+  - The preview runs on its own `preview://` origin in a sandboxed frame, and never gets `allow-same-origin`.
+- **Automatic check:** after the agent changes a site, Spark compiles and runs it, and sends build errors, runtime errors and console output back to be fixed. Turn it off under Settings → Agent & search.
+- **The `spark` command:** see above.
+- **Processes drawer** (bottom right): dev servers and other programs agents started, with their output, address and a stop button.
+- **Folder watcher:** changes other programs make in a connected folder show up at once.
+- **Calmer composer:** `+`, mode, compare, effort and search on the left as plain text; model, folder, tokens and send on the right.
+- **Spring animations** between Studio and SparkBuddy, and for panels, drawers and dialogs, using only transforms and opacity. Settings → Appearance → Animations: Full Spring, Reduced or Off.
+- **Desktop:** the Spark icon on the window and taskbar, minimize to the tray, and a choice to start hidden.
 
 ## What's new in v4.1
 

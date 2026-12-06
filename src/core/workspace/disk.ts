@@ -65,13 +65,17 @@ const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", ".next", ".v
 const TEXT_EXT = /\.(txt|md|mdx|json|jsonc|js|mjs|cjs|jsx|ts|tsx|css|scss|sass|less|html|htm|svg|xml|yml|yaml|toml|ini|env\.example|py|rb|go|rs|java|kt|swift|c|h|cpp|hpp|cs|php|sh|bat|ps1|sql|graphql|vue|svelte|astro|lua|r|dart|gitignore|editorconfig|prettierrc|eslintrc|lock)$/i;
 const TEXT_NAMES = /^(Dockerfile|Makefile|LICENSE|README|Procfile|\.gitignore|\.npmrc|\.nvmrc)$/i;
 
+const MAX_FILE_BYTES = 300_000;
+/** source and text files; never .env secrets */
+const importable = (name: string) => (TEXT_EXT.test(name) || TEXT_NAMES.test(name)) && (!/^\.env(\.|$)/.test(name) || name.endsWith(".example"));
+
 export async function importFolder(
   root: DirHandle,
   opts: { maxFiles?: number; maxBytes?: number; maxFileBytes?: number } = {}
 ): Promise<{ files: Files; skipped: number }> {
   const maxFiles = opts.maxFiles ?? 400;
   const maxBytes = opts.maxBytes ?? 4_000_000;
-  const maxFileBytes = opts.maxFileBytes ?? 300_000;
+  const maxFileBytes = opts.maxFileBytes ?? MAX_FILE_BYTES;
   const files: Files = {};
   let bytes = 0;
   let skipped = 0;
@@ -85,7 +89,7 @@ export async function importFolder(
         if (SKIP_DIRS.has(entry.name)) continue;
         await walk(entry as DirHandle, path, depth + 1);
       } else {
-        if (!(TEXT_EXT.test(entry.name) || TEXT_NAMES.test(entry.name)) || /^\.env(\.|$)/.test(entry.name) && !entry.name.endsWith(".example")) {
+        if (!importable(entry.name)) {
           skipped++;
           continue;
         }
@@ -334,6 +338,25 @@ export async function readDiskFile(path: string): Promise<string | null> {
     return null;
   }
 }
+
+/** a path another program just touched: its text, or what else it turned out to be */
+export async function inspectDiskPath(path: string): Promise<{ kind: "file"; content: string } | { kind: "dir" | "gone" | "other" }> {
+  const parts = path.split("/").filter(Boolean);
+  const name = parts.pop();
+  if (!root || !name) return { kind: "dir" };
+  try {
+    const dir = await subdir(root, parts, false);
+    const fh = await dir.getFileHandle(name);
+    if (!importable(name)) return { kind: "other" };
+    const file = await fh.getFile();
+    return file.size > MAX_FILE_BYTES ? { kind: "other" } : { kind: "file", content: await file.text() };
+  } catch (e) {
+    return { kind: (e as Error).name === "TypeMismatchError" ? "dir" : (e as Error).name === "NotFoundError" ? "gone" : "other" };
+  }
+}
+
+/** a write to this path is waiting or under way */
+export const writePending = (path: string) => queue.some((j) => j.path === path);
 
 /** create a folder (and parents) in the connected folder */
 export async function makeDiskDir(path: string): Promise<{ ok: true } | { ok: false; error: string }> {

@@ -12,9 +12,11 @@ import { SETUP_KEY, useSessionDisk, useStore, type PermLevel, type ToolMode } fr
 import { IconCheck, IconKey, IconPlus, IconTrash } from "./icons";
 import { Button, cx, DraftInput, Field, inputCls, Modal, Segmented, Toggle } from "./primitives";
 import { AccountTab } from "./settings/AccountTab";
+import { CliSetup } from "./settings/CliSetup";
 import { ConnectorsTab } from "./settings/ConnectorsTab";
 import { SkillsTab } from "./settings/SkillsTab";
 import { ThemeStudio } from "./settings/ThemeStudio";
+import type { MotionLevel } from "./motion";
 import { ThemeCards } from "./themes";
 
 export function SettingsModal() {
@@ -423,6 +425,12 @@ function AgentTab() {
       <Row title="Auto-accept file edits" desc="When off, every file write asks for approval. Deletions and destructive commands always ask.">
         <Toggle checked={s.autoApproveEdits} onChange={(v) => update({ autoApproveEdits: v })} label="Auto-accept edits" />
       </Row>
+      <Row
+        title="Check the work automatically"
+        desc="When the agent has changed a website or app, Spark compiles and runs it in the sandbox. Build errors, runtime errors and console output go straight back to the agent to fix."
+      >
+        <Toggle checked={s.autoVerify} onChange={(v) => update({ autoVerify: v })} label="Check the work automatically" />
+      </Row>
       <Row title="Sub-agent model" desc="Model id on the active provider used for delegate_task. Empty = same as the main model. (/compact always uses the active model.)">
         <DraftInput value={s.subagentModel} onCommit={(v) => update({ subagentModel: v.trim() })} placeholder="e.g. claude-haiku-5-5" className={cx(inputCls, "w-64 font-mono text-[12.5px]")} />
       </Row>
@@ -546,6 +554,7 @@ function AlertsTab() {
 
 function AppearanceTab() {
   const glass = useStore((s) => s.settings.liquidGlass);
+  const motion = useStore((s) => s.settings.motion);
   const update = useStore((s) => s.updateSettings);
   return (
     <div className="p-6 space-y-6">
@@ -557,6 +566,17 @@ function AppearanceTab() {
           <ThemeStudio />
         </div>
       </div>
+      <Row title="Animations" desc="How much moves when you switch screens, open panels and dialogs. Reduced only fades; Off changes everything at once.">
+        <Segmented<MotionLevel>
+          value={motion}
+          onChange={(v) => update({ motion: v })}
+          options={[
+            { value: "full", label: "Full Spring" },
+            { value: "reduced", label: "Reduced" },
+            { value: "off", label: "Off" },
+          ]}
+        />
+      </Row>
       <Row
         title="Liquid Glass & Flowing Bubbles"
         desc="Translucent floating surfaces with a soft specular rim, gentle rounded message bubbles and frosted popovers. Turn off for clean, solid flat cards with no blur."
@@ -583,14 +603,25 @@ function DesktopTab() {
     });
   return (
     <div className="p-6 space-y-6">
+      <CliSetup />
       {st.tray && (
         <Row title="Keep running when I close the window" desc="SparkBuddies, schedules and Telegram keep working from the system tray. Quit from the tray icon.">
           <Toggle checked={st.closeToTray} onChange={(v) => apply(d.setPrefs({ closeToTray: v }))} label="Keep running when I close the window" />
         </Row>
       )}
+      {st.tray && (
+        <Row title="Minimize to the tray" desc="The minimize button hides the window in the system tray instead of the taskbar.">
+          <Toggle checked={st.minimizeToTray} onChange={(v) => apply(d.setPrefs({ minimizeToTray: v }))} label="Minimize to the tray" />
+        </Row>
+      )}
       {st.canOpenAtLogin && (
-        <Row title="Start when I sign in" desc="Starts hidden in the tray, so scheduled work runs without opening the app.">
+        <Row title="Start when I sign in" desc="Scheduled work runs without you opening the app.">
           <Toggle checked={st.openAtLogin} onChange={(v) => apply(d.setPrefs({ openAtLogin: v }))} label="Start when I sign in" />
+        </Row>
+      )}
+      {st.canOpenAtLogin && st.tray && st.openAtLogin && (
+        <Row title="Start hidden" desc="After you sign in, Spark waits in the system tray instead of opening its window.">
+          <Toggle checked={st.startHidden} onChange={(v) => apply(d.setPrefs({ startHidden: v }))} label="Start hidden" />
         </Row>
       )}
       <Row title="Projects folder" desc={st.projectsFolder || "Not set: terminal commands start in your home folder."}>

@@ -39,7 +39,7 @@ const NEEDS_TRANSPILE = /\.(jsx|ts|tsx)$/i;
 const looksLikeJsx = (src: string) => /(return|=>|\()\s*<[A-Za-z>]/.test(src);
 const hasModuleSyntax = (src: string) => /^\s*(import|export)\s/m.test(src);
 
-function readPreviewStorage(key: string): Record<string, string> {
+export function readPreviewStorage(key: string): Record<string, string> {
   try {
     const v = JSON.parse(localStorage.getItem(key) ?? "{}");
     return v && typeof v === "object" ? v : {};
@@ -97,24 +97,25 @@ img.onerror=function(){clearTimeout(t);cb("the page couldn't be rasterized")};
 img.src="data:image/svg+xml;charset=utf-8,"+encodeURIComponent(svg);
 }catch(e){cb(e.message||String(e))}}`;
 
-/** script injected first: storage shim, focus handling, error overlay */
-function bootScript(storage: Record<string, string>): string {
+/** script injected first: storage shim, focus handling, console bridge, error overlay */
+export function bootScript(storage: Record<string, string>, { overlay = true } = {}): string {
   return `<script>(function(){
 var data=${JSON.stringify(storage).replace(/</g, "\\u003c")};
 function sync(){try{parent.postMessage({__sparkPreviewStorage:true,data:data},"*")}catch(e){}}
 function mk(persist,init){var d=init;return{getItem:function(k){k=String(k);return Object.prototype.hasOwnProperty.call(d,k)?d[k]:null},setItem:function(k,v){d[String(k)]=String(v);if(persist){data=d;sync()}},removeItem:function(k){delete d[String(k)];if(persist){data=d;sync()}},clear:function(){for(var k in d)delete d[k];if(persist){data=d;sync()}},key:function(i){return Object.keys(d)[i]||null},get length(){return Object.keys(d).length}}}
 function install(name,store){try{window[name].getItem("__probe__")}catch(e){try{Object.defineProperty(window,name,{value:store,configurable:true})}catch(_){}}}
 install("localStorage",mk(true,data));install("sessionStorage",mk(false,{}));
-addEventListener("load",function(){try{window.focus()}catch(e){}});
+if(${overlay})addEventListener("load",function(){try{window.focus()}catch(e){}});
 addEventListener("pointerdown",function(){try{window.focus()}catch(e){}},true);
 window.__sparkShowError=function(msg){var el=document.getElementById("__spark_err");if(!el){el=document.createElement("pre");el.id="__spark_err";el.style.cssText="position:fixed;left:12px;right:12px;bottom:12px;z-index:2147483647;max-height:45vh;overflow:auto;margin:0;padding:12px 14px;border-radius:10px;background:#1b0d0d;color:#fecaca;border:1px solid #7f1d1d;font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap";(document.body||document.documentElement).appendChild(el)}el.textContent=String(msg)};
-addEventListener("error",function(e){if(e.message)window.__sparkShowError(e.message+(e.filename?"\\n  at "+e.filename+":"+e.lineno:""))});
-addEventListener("unhandledrejection",function(e){window.__sparkShowError("Unhandled promise rejection: "+(e.reason&&e.reason.stack||e.reason))});
+if(${overlay})addEventListener("error",function(e){if(e.message)window.__sparkShowError(e.message+(e.filename?"\\n  at "+e.filename+":"+e.lineno:""))});
+if(${overlay})addEventListener("unhandledrejection",function(e){window.__sparkShowError("Unhandled promise rejection: "+(e.reason&&e.reason.stack||e.reason))});
 var logs=window.__sparkLogs=[];function ser(v){if(typeof v==="string")return v;if(v instanceof Error)return v.stack||(v.name+": "+v.message);try{var s=JSON.stringify(v);return s===undefined?String(v):s}catch(_){return String(v)}}
-function report(level,text){text=String(text).slice(0,2000);var item={level:level,text:text,at:Math.round(performance.now())};if(logs.length<400)logs.push(item);try{parent.postMessage({__sparkConsole:true,item:item},"*")}catch(_){}}
+function report(level,text,err){text=String(text).slice(0,2000);var item={level:level,text:text,at:Math.round(performance.now())};if(err)item.err=err;if(logs.length<400)logs.push(item);try{parent.postMessage({__sparkConsole:true,item:item},"*")}catch(_){}}
 ["log","info","warn","error","debug"].forEach(function(l){var orig=console[l];console[l]=function(){try{report(l,Array.prototype.map.call(arguments,ser).join(" "))}catch(_){}return orig.apply(console,arguments)}});
-addEventListener("error",function(e){if(e.message)report("error","Uncaught "+e.message+(e.filename?" ("+String(e.filename).replace(/^.*spark-preview\\//,"")+":"+e.lineno+(e.colno?":"+e.colno:"")+")":""))});
-addEventListener("unhandledrejection",function(e){report("error","Unhandled promise rejection: "+ser(e.reason))});
+addEventListener("error",function(e){if(e.message)report("error","Uncaught "+e.message+(e.filename?" ("+String(e.filename).replace(/^.*spark-preview\\//,"")+":"+e.lineno+(e.colno?":"+e.colno:"")+")":""),{kind:"runtime",msg:"Uncaught "+e.message,file:e.filename,line:e.lineno,col:e.colno})});
+addEventListener("unhandledrejection",function(e){var t=ser(e.reason),m=/((?:preview|https?|blob):[^\\s()]+?):(\\d+):(\\d+)/.exec(t)||[];report("error","Unhandled promise rejection: "+t,{kind:"runtime",msg:"Unhandled promise rejection: "+t.split("\\n")[0],file:m[1],line:+m[2]||0,col:+m[3]||0})});
+addEventListener("error",function(e){var t=e.target;if(!t||t===window||!t.tagName)return;var u=t.currentSrc||t.src||t.href;if(u)report("error","Could not load <"+t.tagName.toLowerCase()+"> "+u,{kind:"resource",msg:"Could not load <"+t.tagName.toLowerCase()+">",file:String(u)})},true);
 function metrics(){var vw=innerWidth,vh=innerHeight,out=[],els=document.body?document.body.querySelectorAll("*"):[];for(var i=0;i<els.length&&out.length<70;i++){var el=els[i];if(/^(SCRIPT|STYLE|LINK|META|TITLE|BR|NOSCRIPT)$/.test(el.tagName)||el.id==="__spark_err")continue;var r=el.getBoundingClientRect();if(r.width<4||r.height<4||r.bottom<0||r.right<0||r.top>vh||r.left>vw)continue;var cs=getComputedStyle(el);if(cs.visibility==="hidden"||cs.display==="none"||+cs.opacity===0)continue;var own="";for(var c=el.firstChild;c;c=c.nextSibling)if(c.nodeType===3)own+=c.textContent;own=own.replace(/\\s+/g," ").trim().slice(0,60);var name=el.tagName.toLowerCase()+(el.id?"#"+el.id:"")+(typeof el.className==="string"&&el.className.trim()?"."+el.className.trim().split(/\\s+/).slice(0,2).join("."):"");var line=name+" @"+Math.round(r.left)+","+Math.round(r.top)+" "+Math.round(r.width)+"x"+Math.round(r.height);if(cs.backgroundColor&&cs.backgroundColor!=="rgba(0, 0, 0, 0)")line+=" bg "+cs.backgroundColor;if(own)line+=" color "+cs.color+" "+cs.fontSize+' "'+own+'"';if(el.tagName==="CANVAS")line+=" canvas "+el.width+"x"+el.height+" "+canvasState(el);out.push(line)}
 var bodyBg=document.body?getComputedStyle(document.body).backgroundColor:"";return "title: "+document.title+"\\nviewport: "+vw+"x"+vh+", document "+document.documentElement.scrollWidth+"x"+document.documentElement.scrollHeight+"\\nbody background: "+bodyBg+"\\nvisible elements ("+out.length+"):\\n"+out.join("\\n")}
 function canvasState(cv){try{var t=document.createElement("canvas");t.width=24;t.height=24;var x=t.getContext("2d");x.drawImage(cv,0,0,24,24);var d=x.getImageData(0,0,24,24).data,seen={},n=0;for(var i=0;i<d.length;i+=4){var k=d[i]+","+d[i+1]+","+d[i+2]+","+d[i+3];if(!seen[k]){seen[k]=1;n++}}return n<=1?"(appears blank / single color)":"("+n+" distinct colors in a 24x24 sample — has content)"}catch(e){return "(unreadable: "+e.message+")"}}

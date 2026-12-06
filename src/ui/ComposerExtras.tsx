@@ -11,7 +11,7 @@ import { BUILTIN_ORDER, kindOf, modelListFor, prettyModel, shortOf, type Provide
 import { discoverProject } from "@/core/skills/skills";
 import type { ChatMsg } from "@/core/types";
 import { selectModel, useActiveSession, useStore, type CompareSlot } from "@/state/store";
-import { pillCls } from "./ComposerControls";
+import { caretCls, pillCls } from "./ComposerControls";
 import { IconCheck, IconChevronDown, IconSearch } from "./icons";
 import { cx, PopoverPanel, useDismiss } from "./primitives";
 
@@ -102,15 +102,12 @@ export function ComparePill() {
       <button
         disabled={running}
         onClick={() => setOn(!on)}
-        className={cx(pillCls(on), on && "border-tint/40")}
+        className={pillCls(on)}
         aria-pressed={on}
         title="Compare two models side by side (/compare)"
       >
-        <span className={cx("grid h-3.5 w-5 grid-cols-2 gap-px overflow-hidden rounded-[3px] border", on ? "border-fg" : "border-current")} aria-hidden="true">
-          <i className={cx(on ? "bg-fg" : "bg-current opacity-40")} />
-          <i className={cx(on ? "bg-fg/60" : "bg-current opacity-20")} />
-        </span>
-        <span className={cx(on && "font-medium text-fg")}>Compare</span>
+        <span>Compare</span>
+        {on && <span className="size-1.5 rounded-full bg-fg" aria-hidden="true" />}
       </button>
       {on && (
         <>
@@ -164,7 +161,7 @@ function CompareSlotPill({ slot }: { slot: "a" | "b" }) {
       >
         <span className="font-semibold text-faint">{slot.toUpperCase()}</span>
         <span className="min-w-0 truncate text-fg">{value.model ? prettyModel(value.model) : "Choose…"}</span>
-        <IconChevronDown size={11} className={cx("flex-none text-faint transition-transform", open && "rotate-180")} />
+        <IconChevronDown size={11} className={caretCls(open)} />
       </button>
       <PopoverPanel open={open} role="listbox" className="bottom-9 left-0 w-[340px] max-w-[calc(100vw-2rem)]">
         <div className="px-3 pt-2.5 text-[11px] text-faint">Model {slot.toUpperCase()}</div>
@@ -271,16 +268,14 @@ export function ContextMeter() {
     <div className="relative" ref={ref}>
       <button
         onClick={() => setOpen((o) => !o)}
-        className={cx(pillCls(open), "gap-2 font-mono tabular-nums")}
+        className={cx(pillCls(open), "gap-2 text-[11.5px] tabular-nums")}
         title={`About ${used.toLocaleString()} of ${max.toLocaleString()} tokens of context in use`}
         aria-expanded={open}
         aria-label="Context usage"
       >
-        <span className={cx(level === "high" ? "text-bad" : level === "warn" ? "text-warn" : "text-muted")}>
-          {fmtK(used)} / {fmtK(max)}
-        </span>
-        <span className="meter-bar w-10" data-level={level} aria-hidden="true">
-          <i style={{ width: `${Math.max(pct, used ? 2 : 0)}%` }} />
+        <span className={cx(level === "high" ? "text-bad" : level === "warn" && "text-warn")}>
+          {fmtK(used)}
+          <span className="composer-wide"> / {fmtK(max)}</span>
         </span>
       </button>
       <PopoverPanel open={open} role="menu" origin="bottom right" className="bottom-9 right-0 w-72 p-1.5">

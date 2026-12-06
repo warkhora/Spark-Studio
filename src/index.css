@@ -215,6 +215,8 @@ html,
 body,
 #root {
   height: 100%;
+  /* nothing that slides in or out may ever flash a scrollbar along the bottom */
+  overflow-x: hidden;
 }
 
 body {
@@ -346,13 +348,207 @@ body {
 }
 
 /* ============================================================
-   Motion system — one easing (spring-like ease-out), 200–280ms.
+   Motion system — one spring-like easing. Panels, drawers and screens move with
+   transform + opacity only. <html data-motion="full|reduced|off"> (Settings →
+   Appearance): --shift scales every distance, so "reduced" keeps just the fades.
    ============================================================ */
+
+:root {
+  --shift: 1;
+  /* a real spring (slight overshoot) for small things: switch thumbs, tab pills */
+  --ease-spring: linear(0, 0.2 6%, 0.62 15%, 0.94 26%, 1.045 36%, 1.06 44%, 1.03 58%, 1.005 74%, 1);
+}
+:root[data-motion="reduced"] {
+  --shift: 0;
+  --ease-spring: var(--ease-out);
+}
+:root[data-motion="off"] *:not(.step-dot, .pulse-dot, .wave-dots i, .animate-spin-fast),
+:root[data-motion="off"] *::before,
+:root[data-motion="off"] *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+/* ---- Studio <-> SparkBuddy ---- */
+:root {
+  view-transition-name: none;
+}
+:root[data-vt] .main-view {
+  view-transition-name: main-view;
+}
+:root[data-vt] .side-list {
+  view-transition-name: side-list;
+}
+::view-transition {
+  pointer-events: none;
+}
+::view-transition-image-pair(main-view),
+::view-transition-image-pair(side-list) {
+  overflow: clip;
+}
+::view-transition-old(main-view),
+::view-transition-old(side-list) {
+  animation: vt-out 200ms var(--ease-out) both;
+  mix-blend-mode: normal;
+}
+::view-transition-new(main-view),
+::view-transition-new(side-list) {
+  animation: vt-in 420ms var(--ease-out) 40ms both;
+  mix-blend-mode: normal;
+}
+:root[data-vt="forward"] {
+  --vt-dir: 1;
+}
+:root[data-vt="back"] {
+  --vt-dir: -1;
+}
+@keyframes vt-out {
+  to {
+    opacity: 0;
+    transform: translateX(calc(-28px * var(--vt-dir, 1) * var(--shift)));
+  }
+}
+@keyframes vt-in {
+  from {
+    opacity: 0;
+    transform: translateX(calc(44px * var(--vt-dir, 1) * var(--shift)));
+  }
+}
+
+/* sliding pill behind the Studio / SparkBuddy tabs */
+.view-switch {
+  position: relative;
+  isolation: isolate;
+}
+.view-switch::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 2px auto 2px 2px;
+  width: calc(50% - 3px);
+  border-radius: 6px;
+  background: var(--color-raised);
+  box-shadow: inset 0 0 0 1px var(--color-line);
+  transition: transform 380ms var(--ease-spring);
+}
+.view-switch[data-view="buddy"]::before {
+  transform: translateX(calc(100% + 2px));
+}
+
+/* ---- left sidebar ---- */
+.sidebar {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 20;
+  width: 244px;
+  transition:
+    transform 360ms var(--ease-out),
+    opacity 240ms var(--ease-out),
+    visibility 0s;
+}
+.sidebar[data-open="false"] {
+  transform: translateX(-100%);
+  opacity: 0;
+  visibility: hidden;
+  transition-delay: 0s, 0s, 360ms;
+}
+.workspace {
+  position: relative;
+  overflow: hidden;
+}
+@media (min-width: 768px) {
+  .workspace[data-sidebar="open"] {
+    margin-left: 244px;
+  }
+}
+.workspace[data-sidebar="closed"] .main-header {
+  padding-left: 48px;
+}
+
+/* ---- right-hand panel: slides over, the workspace makes room at once ---- */
+.side-panel {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 10;
+  width: min(100%, 620px);
+  border-left: 1px solid var(--color-line);
+  transform: translateX(100%);
+  opacity: 0;
+  will-change: transform, opacity;
+  transition:
+    transform 380ms var(--ease-out),
+    opacity 240ms var(--ease-out);
+}
+.side-panel[data-open="true"] {
+  transform: none;
+  opacity: 1;
+}
+:root[data-motion="reduced"] .side-panel,
+:root[data-motion="reduced"] .sidebar,
+:root[data-motion="reduced"] .proc-drawer {
+  transform: none;
+  transition-duration: 140ms;
+}
+@media (max-width: 1023px) {
+  .side-panel {
+    box-shadow: -24px 0 60px -30px rgb(0 0 0 / 0.7);
+  }
+}
+@media (min-width: 1024px) {
+  .side-panel {
+    width: var(--panel);
+  }
+  .workspace[data-panel="open"] > .main-col {
+    margin-right: var(--panel);
+  }
+}
+.side-panel[data-full="true"] {
+  width: 100%;
+}
+
+/* ---- drawers inside a screen (SparkBuddy settings, builder inspector) ---- */
+.drawer {
+  animation: drawer-in 340ms var(--ease-out) both;
+}
+.drawer[data-state="closing"] {
+  animation: drawer-out 220ms var(--ease-out) both;
+  pointer-events: none;
+}
+.drawer[data-from="bottom"] {
+  animation-name: drawer-up;
+}
+.drawer[data-from="bottom"][data-state="closing"] {
+  animation-name: drawer-down;
+}
+@keyframes drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(calc(40px * var(--shift)));
+  }
+}
+@keyframes drawer-out {
+  to {
+    opacity: 0;
+    transform: translateX(calc(40px * var(--shift)));
+  }
+}
+@keyframes drawer-up {
+  from {
+    opacity: 0;
+    transform: translateY(calc(28px * var(--shift)));
+  }
+}
+@keyframes drawer-down {
+  to {
+    opacity: 0;
+    transform: translateY(calc(28px * var(--shift)));
+  }
+}
 
 /* popovers (mode / model / effort / folder / + menus) */
 .pop-panel {
   border-radius: 14px;
-  animation: pop-in 220ms var(--ease-out) both;
+  animation: pop-in 280ms var(--ease-out) both;
 }
 /* Liquid Glass popovers (menus, pickers, every custom dropdown): 8px blur, specular 1px rim */
 :root {
@@ -379,13 +575,13 @@ body {
 @keyframes pop-in {
   from {
     opacity: 0;
-    transform: translateY(6px) scale(0.97);
+    transform: translateY(calc(8px * var(--shift))) scale(calc(1 - 0.04 * var(--shift)));
   }
 }
 @keyframes pop-out {
   to {
     opacity: 0;
-    transform: translateY(4px) scale(0.98);
+    transform: translateY(calc(4px * var(--shift))) scale(calc(1 - 0.02 * var(--shift)));
   }
 }
 
@@ -407,7 +603,7 @@ body {
   background-color: var(--color-panel);
   will-change: transform, opacity;
   contain: layout paint style;
-  animation: modal-in 260ms var(--ease-out) both;
+  animation: modal-in 380ms var(--ease-out) both;
 }
 .modal-root[data-state="closing"] {
   pointer-events: none;
@@ -421,13 +617,13 @@ body {
 @keyframes modal-in {
   from {
     opacity: 0;
-    transform: translateY(10px) scale(0.96);
+    transform: translateY(calc(18px * var(--shift))) scale(calc(1 - 0.05 * var(--shift)));
   }
 }
 @keyframes modal-out {
   to {
     opacity: 0;
-    transform: translateY(6px) scale(0.975);
+    transform: translateY(calc(8px * var(--shift))) scale(calc(1 - 0.025 * var(--shift)));
   }
 }
 @keyframes plain-in {
@@ -448,21 +644,15 @@ body {
 
 /* crossfade + slide when switching Settings tabs / side-panel tabs */
 .tab-in {
-  animation: tab-in 260ms var(--ease-out) both;
+  animation: tab-in 320ms var(--ease-out) both;
 }
 @keyframes tab-in {
   from {
     opacity: 0;
-    transform: translateX(10px);
+    transform: translateX(calc(12px * var(--shift)));
   }
 }
 
-/* right-hand Files / Preview drawer: width + fade transition (off while dragging) */
-.side-panel {
-  transition:
-    width 280ms var(--ease-out),
-    opacity 220ms var(--ease-out);
-}
 body.is-resizing .side-panel {
   transition: none;
 }
@@ -479,7 +669,7 @@ body.is-resizing .side-panel {
 @keyframes tl-in {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(calc(6px * var(--shift)));
     grid-template-rows: 0fr;
   }
   to {
@@ -498,36 +688,33 @@ body.is-resizing .side-panel {
   }
 }
 
-/* composer search toggle: never removed — turquoise when on, muted gray when off */
+/* composer: narrow (side panel open) drops the secondary words before it wraps */
+.composer {
+  container: composer / inline-size;
+}
+@container composer (max-width: 640px) {
+  .composer-wide {
+    display: none;
+  }
+}
+/* web search: turquoise when on, quiet when off */
 .search-toggle {
-  border-color: #52525b; /* zinc-600 */
-  color: #a1a1aa; /* zinc-400 */
+  color: var(--color-faint);
+}
+.search-toggle:hover {
+  color: var(--color-fg);
 }
 .search-toggle[data-on="true"] {
-  border-color: #2dd4bf; /* teal-400 */
-  color: #5eead4; /* teal-300 */
-}
-:root[data-mode="light"] .search-toggle {
-  border-color: #a1a1aa; /* zinc-400 */
-  color: #71717a; /* zinc-500 */
+  color: #2dd4bf; /* teal-400 */
 }
 :root[data-mode="light"] .search-toggle[data-on="true"] {
-  border-color: #0f766e; /* teal-700 */
-  color: #0f766e;
+  color: #0f766e; /* teal-700 */
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pop-panel,
-  .modal-root .modal-panel,
-  .modal-root .modal-backdrop,
-  .tab-in,
-  .tl-in,
-  .step-in {
+  :root:not([data-motion="full"]) :is(.pop-panel, .modal-root .modal-panel, .modal-root .modal-backdrop, .tab-in, .tl-in, .step-in) {
     animation-duration: 1ms !important;
     animation-delay: 0ms !important;
-  }
-  .side-panel {
-    transition: none;
   }
 }
 
@@ -1012,7 +1199,7 @@ body.is-resizing iframe {
 @keyframes notice-in {
   from {
     opacity: 0;
-    transform: translateX(28px) scale(0.98);
+    transform: translateX(calc(28px * var(--shift))) scale(0.98);
   }
 }
 
@@ -1066,8 +1253,7 @@ body.is-resizing iframe {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .brand-logo,
-  .notice-toast {
+  :root:not([data-motion="full"]) :is(.brand-logo, .notice-toast) {
     animation: none;
   }
 }

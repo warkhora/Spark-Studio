@@ -5,7 +5,7 @@ import type { CompareSide, Mode, UiMessage } from "@/core/types";
 import { useActiveSession, useStore } from "@/state/store";
 import { BrandLogo } from "../BrandLogo";
 import { IconChat, IconChevron, IconCode, IconFile, IconGlobe, IconMap, IconUsers } from "../icons";
-import { previewEntry } from "../SidePanel";
+import { previewEntry } from "../previewBuild";
 import { Button, cx, formatDuration, formatTokens } from "../primitives";
 import { ApprovalCard, ArtifactChip, AskCard, Citations, FileRow, NoticeRow, PermissionCard, PlanChecklist, QuestionCard, ReasoningRow, ToolRow } from "./blocks";
 import { Markdown } from "./Markdown";
@@ -30,13 +30,13 @@ export function Thread() {
   return (
     <div
       ref={scroller}
-      className="flex-1 overflow-y-auto"
+      className="flex-1 overflow-x-hidden overflow-y-auto"
       onScroll={(e) => {
         const el = e.currentTarget;
         pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
       }}
     >
-      <div className="mx-auto w-full max-w-[760px] px-5 pt-8 pb-10">
+      <div data-flip className="mx-auto w-full max-w-[760px] px-5 pt-8 pb-10">
         {session.messages.length === 0 ? (
           <EmptyState mode={session.mode} />
         ) : (

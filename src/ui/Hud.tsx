@@ -2,6 +2,7 @@ import { formatUsd } from "@/core/pricing";
 import { prettyModel, shortOf } from "@/core/providers";
 import { selectModel, useSessionDisk, useStore } from "@/state/store";
 import { IconFolder } from "./icons";
+import { ProcessButton } from "./ProcessDrawer";
 import { cx, formatDuration, formatTokens } from "./primitives";
 
 /** Bottom telemetry bar — samples the live meter on a worker tick. */
@@ -20,7 +21,7 @@ export function Hud() {
   const cost = !hud.priced ? "N/A" : hud.free ? "Free" : formatUsd(hud.cost ?? null);
 
   return (
-    <footer className="flex h-8 flex-none items-center gap-4 border-t border-line bg-surface px-3 text-[11.5px] text-faint tabular-nums overflow-x-auto whitespace-nowrap">
+    <footer className="flex h-8 flex-none items-center gap-4 border-t border-line bg-surface px-3 text-[11.5px] text-faint tabular-nums overflow-hidden whitespace-nowrap">
       <button onClick={() => setModal("settings", "providers")} className="flex items-center gap-1.5 hover:text-muted">
         <span className={cx("size-1.5 rounded-full", connected ? "bg-ok" : "bg-dim")} />
         <span>{shortOf(provider, cfg)}</span>
@@ -53,6 +54,8 @@ export function Hud() {
           {hidden ? "Working in background…" : hud.label || "Working…"}
         </span>
       )}
+
+      <ProcessButton />
 
       {disk.connected && (
         <span className="flex items-center gap-1.5">

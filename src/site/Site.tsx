@@ -4,10 +4,12 @@ import { useEffect, useState, type ReactNode } from "react";
 import { downloadBackup, hasWorkspaceData } from "@/core/backup";
 import { IconChat, IconDownload, IconFolder, IconGlobe, IconKey, IconUser, IconX } from "@/ui/icons";
 import { cx, Segmented } from "@/ui/primitives";
+import { BuilderDemo } from "./Builder";
 import { Catalog } from "./Catalog";
 import { Logo, setSiteMode, useSiteMode } from "./common";
 import { DownloadLink, DownloadPanel, DownloadProvider, InstallSteps, OS, REPO, ScrollCue, useHub } from "./downloads";
 import { Showcase } from "./Showcase";
+import { Terminal } from "./Terminal";
 
 export function Site() {
   return (
@@ -20,8 +22,10 @@ export function Site() {
         <MoveBanner />
         <Hero />
         <Showcase />
+        <BuilderDemo />
         <Why />
         <MeetBuddy />
+        <Terminal />
         <Catalog />
         <Guide />
       </main>
@@ -34,7 +38,9 @@ export function Site() {
 
 const LINKS = [
   ["#modes", "Modes"],
+  ["#builder", "Builder"],
   ["#why", "Why Spark"],
+  ["#terminal", "Terminal"],
   ["#features", "Features"],
   ["#start", "Get started"],
 ] as const;
@@ -46,7 +52,7 @@ function Nav() {
         <a href="#main" className="flex items-center gap-2.5 text-[15.5px] font-semibold tracking-[-0.01em]">
           <Logo size={26} /> Spark Studio
         </a>
-        <div className="ml-6 hidden items-center md:flex">
+        <div className="ml-6 hidden items-center lg:flex">
           {LINKS.map(([href, label]) => (
             <a key={href} href={href} className="rounded-full px-3 py-1.5 text-[14px] text-muted transition-colors hover:text-fg">
               {label}

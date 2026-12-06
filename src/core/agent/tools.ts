@@ -442,6 +442,8 @@ export function summarizeCall(name: string, args: Record<string, unknown>): stri
       return "Read preview console";
     case "capture_preview_screenshot":
       return "Capture preview screenshot";
+    case "auto_verify":
+      return "Check that it compiles and runs";
     case "load_skill":
       return `Load skill ${s("name")}`;
     case "save_skill":

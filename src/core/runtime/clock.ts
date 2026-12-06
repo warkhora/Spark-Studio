@@ -25,7 +25,7 @@ const nativeHandles = new Map<number, number>();
 let seq = 0;
 
 function getWorker(): Worker | null {
-  if (worker || workerFailed || typeof Worker === "undefined") return worker;
+  if (worker || workerFailed || typeof window === "undefined" || typeof Worker === "undefined") return worker;
   try {
     const url = URL.createObjectURL(new Blob([WORKER_SRC], { type: "text/javascript" }));
     worker = new Worker(url);
@@ -49,15 +49,15 @@ function schedule(fn: () => void, ms: number, repeat: boolean): number {
   if (w) {
     w.postMessage({ op: repeat ? "interval" : "timeout", id, ms });
   } else {
-    // graceful fallback (e.g. CSP blocks blob workers)
+    // graceful fallback (CSP blocks blob workers; the spark CLI runs in Node.js)
     const h = repeat
-      ? window.setInterval(fn, ms)
-      : window.setTimeout(() => {
+      ? setInterval(fn, ms)
+      : setTimeout(() => {
           entries.delete(id);
           nativeHandles.delete(id);
           fn();
         }, ms);
-    nativeHandles.set(id, h);
+    nativeHandles.set(id, h as unknown as number);
   }
   return id;
 }

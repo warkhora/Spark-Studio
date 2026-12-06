@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useLayoutEffect, useMemo } from "react";
 import { classifyTheme, gradientCss, themeVars, varsToCss, type BuiltinThemeId, type CustomTheme, type ThemeMode } from "@/core/theme";
 import { useStore, type ThemeId } from "@/state/store";
 import { IconCheck, IconX } from "./icons";
@@ -101,6 +101,10 @@ export function useApplyTheme() {
   const theme = useStore((s) => s.settings.theme);
   const customs = useStore((s) => s.settings.customThemes);
   const glass = useStore((s) => s.settings.liquidGlass);
+  const motion = useStore((s) => s.settings.motion);
+  useLayoutEffect(() => {
+    document.documentElement.dataset.motion = motion;
+  }, [motion]);
   const custom = theme.startsWith("custom:") ? customs.find((x) => x.id === theme) : undefined;
   useEffect(() => {
     const root = document.documentElement;

@@ -25,7 +25,7 @@ interface ViewProps {
 /* ---------------- animation helpers ---------------- */
 
 /** walks 0 → delays.length while `live`; jumps to the end with reduced motion */
-function useSteps(delays: number[], live: boolean, runKey: unknown = 0): number {
+export function useSteps(delays: number[], live: boolean, runKey: unknown = 0): number {
   const reduced = useReducedMotion();
   const [n, setN] = useState(0);
   const key = useRef(runKey);
@@ -47,7 +47,7 @@ function useSteps(delays: number[], live: boolean, runKey: unknown = 0): number 
 }
 
 /** types a string out, a few characters per frame */
-function Typed({ text, on, live, speed = 2, onDone }: { text: string; on: boolean; live: boolean; speed?: number; onDone?: () => void }) {
+export function Typed({ text, on, live, speed = 2, onDone }: { text: string; on: boolean; live: boolean; speed?: number; onDone?: () => void }) {
   const reduced = useReducedMotion();
   const [len, setLen] = useState(0);
   const done = useRef(onDone);

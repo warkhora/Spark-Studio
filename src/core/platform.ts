@@ -6,6 +6,10 @@ import type { BridgeStatus } from "./connectors/types";
 export interface DesktopState {
   /** closing the window keeps SparkBuddies running in the tray */
   closeToTray: boolean;
+  /** the minimize button sends the window to the tray too */
+  minimizeToTray: boolean;
+  /** started at sign-in: stay in the tray instead of opening the window */
+  startHidden: boolean;
   openAtLogin: boolean;
   canOpenAtLogin: boolean;
   tray: boolean;
@@ -16,6 +20,18 @@ export interface DesktopState {
 export type FolderOp = "kind" | "list" | "stat" | "read" | "create" | "write" | "mkdir" | "remove";
 export type FolderResult = { ok: true; data: unknown } | { ok: false; error: string; notFound?: boolean };
 
+/** the `spark` terminal command */
+export interface CliStatus {
+  installed: boolean;
+  /** folder that holds the command */
+  dir: string;
+  /** new terminals will find it */
+  onPath: boolean;
+  /** what runs it: Node.js on this computer ("v24.1.0"), else the app itself ("built in"), else nothing */
+  node: string | null;
+  error?: string;
+}
+
 export interface SparkDesktop {
   version: string;
   platform: string;
@@ -23,10 +39,23 @@ export interface SparkDesktop {
   pageToken: string;
   bridge: (route: string, body?: unknown) => Promise<unknown>;
   state: () => Promise<DesktopState>;
-  setPrefs: (patch: { closeToTray?: boolean; openAtLogin?: boolean }) => Promise<DesktopState>;
+  setPrefs: (patch: { closeToTray?: boolean; minimizeToTray?: boolean; startHidden?: boolean; openAtLogin?: boolean }) => Promise<DesktopState>;
   pickFolder: (title?: string) => Promise<{ path: string; name: string } | null>;
   chooseProjectsFolder: (choice: "suggested" | "other") => Promise<DesktopState>;
   folderOp: (root: string, op: FolderOp, parts: string[], data?: string) => Promise<FolderResult>;
+  /** report changes made to a connected folder by other programs; null stops */
+  watchFolder: (root: string | null) => Promise<boolean>;
+  onFolderChange: (cb: (change: { root: string; paths: string[] }) => void) => void;
+  /** show a compiled site in the sandbox; returns its base URL (preview://…) */
+  publishPreview: (key: string, site: { files: Record<string, string>; entry: string | null; root: string | null; base: string }) => Promise<string>;
+  /** show a dev server running on this computer in the sandbox */
+  proxyPreview: (key: string, target: string, head: string) => Promise<string>;
+  cliStatus: () => Promise<CliStatus>;
+  cliInstall: (config: unknown) => Promise<CliStatus>;
+  cliUninstall: () => Promise<CliStatus>;
+  /** refresh the settings the `spark` command uses (does nothing unless it's installed) */
+  cliShare: (config: unknown) => Promise<void>;
+  openExternal: (url: string) => Promise<void>;
   revealFolder: (path: string) => Promise<void>;
   googleSignIn: (opts: { clientId: string; clientSecret?: string; scopes: string[] }) => Promise<{ ok: true; data: { accessToken: string; expiresAt: number } } | { ok: false; error: string }>;
   /** Google sign-in for the Spark account, in the system browser */

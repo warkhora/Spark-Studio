@@ -6,15 +6,18 @@ import { Thread } from "./ui/chat/Thread";
 import { Composer } from "./ui/Composer";
 import { Hud } from "./ui/Hud";
 import { IconX } from "./ui/icons";
+import { ProcessDrawer } from "./ui/ProcessDrawer";
 import { BrandLogo, BuddyAvatar } from "./ui/BrandLogo";
 import { Button, cx } from "./ui/primitives";
 import { SettingsModal } from "./ui/SettingsModal";
 import { SplitWorkspace } from "./ui/SidePanel";
 import { Sidebar } from "./ui/Sidebar";
+import { useFlip } from "./ui/motion";
 import { useApplyTheme } from "./ui/themes";
 import { TopBar } from "./ui/TopBar";
 import { UsageModal } from "./ui/UsageModal";
 import { SetupWizard, setupPending } from "./ui/SetupWizard";
+import { useBuilder } from "./state/builder";
 import { startAccount } from "./state/account";
 import { useStore } from "./state/store";
 
@@ -60,8 +63,9 @@ export default function App() {
   }, []);
 
   return (
-    <div className="app-bg flex h-full flex-col">
-      <div className="flex min-h-0 flex-1">
+    <div className="app-bg flex h-full flex-col overflow-hidden">
+      <LayoutMotion />
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <Sidebar />
         <SplitWorkspace>
           {view === "buddy" ? (
@@ -75,6 +79,7 @@ export default function App() {
           )}
         </SplitWorkspace>
       </div>
+      <ProcessDrawer />
       <Hud />
       <SettingsModal />
       <UsageModal />
@@ -82,6 +87,25 @@ export default function App() {
       <Toasts quiet={setup} />
     </div>
   );
+}
+
+/** opening or closing the sidebar or the side panel: what moved glides to its new place */
+function LayoutMotion() {
+  const shown = useStore((s) => `${s.sidebar}|${!!s.panel}|${s.panel === "preview"}`);
+  const full = useBuilder((s) => s.full);
+  const layout = `${shown}|${full}`;
+  const toggle = useStore((s) => s.toggleSidebar);
+  useFlip(layout);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "b") return;
+      e.preventDefault();
+      toggle();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [toggle]);
+  return null;
 }
 
 function Toasts({ quiet }: { quiet: boolean }) {

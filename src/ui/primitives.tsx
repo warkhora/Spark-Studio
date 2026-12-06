@@ -2,6 +2,7 @@ import clsx from "clsx";
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type InputHTMLAttributes, type ReactNode, type Ref, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { IconX } from "./icons";
+import { motionMs } from "./motion";
 
 export const cx = clsx;
 
@@ -19,7 +20,7 @@ export function usePresence(open: boolean, ms = MOTION_MS): { mounted: boolean; 
       setMounted(true);
       return;
     }
-    const t = window.setTimeout(() => setMounted(false), ms);
+    const t = window.setTimeout(() => setMounted(false), motionMs(ms));
     return () => window.clearTimeout(t);
   }, [open, ms]);
   return { mounted: open || mounted, state: open ? "open" : "closing" };
@@ -160,7 +161,7 @@ export function Toggle({ checked, onChange, label }: { checked: boolean; onChang
       onClick={() => onChange(!checked)}
       className={cx("relative h-[18px] w-8 rounded-full transition-colors flex-none", checked ? "bg-fg" : "bg-tint/12")}
     >
-      <span className={cx("absolute top-[3px] size-3 rounded-full transition-all", checked ? "left-[17px] bg-bg" : "left-[3px] bg-muted")} />
+      <span className={cx("absolute left-[3px] top-[3px] size-3 rounded-full transition-[transform,background-color] duration-300 [transition-timing-function:var(--ease-spring)]", checked ? "translate-x-3.5 bg-bg" : "bg-muted")} />
     </button>
   );
 }

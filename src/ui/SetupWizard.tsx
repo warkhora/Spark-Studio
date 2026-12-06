@@ -11,6 +11,7 @@ import { SETUP_KEY, useStore, type PermLevel } from "@/state/store";
 import { BrandLogo } from "./BrandLogo";
 import { IconBot, IconChat, IconCheck, IconCode, IconFolder, IconKey, IconMap, IconUsers } from "./icons";
 import { Button, cx, inputCls, Segmented, Toggle } from "./primitives";
+import { CliSetup } from "./settings/CliSetup";
 import { ThemeStudio } from "./settings/ThemeStudio";
 import { ThemeCards } from "./themes";
 
@@ -427,6 +428,9 @@ function WorkspaceStep() {
           </div>
         </>
       )}
+
+      <h2 className="mb-2 mt-7 text-[14px] font-medium">Spark in your terminal</h2>
+      <CliSetup />
     </>
   );
 }

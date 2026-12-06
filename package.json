@@ -1,15 +1,19 @@
 {
   "name": "spark-studio",
   "private": true,
-  "version": "4.1.0",
+  "version": "4.2.0",
   "type": "module",
+  "bin": {
+    "spark": "./packages/spark-cli/bin/spark.js"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "desktop:web": "tsc --noEmit && vite build --mode desktop && node scripts/build-desktop-server.mjs",
-    "desktop:dev": "node scripts/build-desktop-server.mjs && concurrently -k -s first -n app,vite \"wait-on http-get://localhost:5199/desktop.html && electron . --spark-dev\" \"vite --mode desktop\"",
+    "desktop:web": "tsc --noEmit && vite build --mode desktop && node scripts/build-desktop-server.mjs && npm run cli:build",
+    "cli:build": "node scripts/build-cli.mjs",
+    "desktop:dev": "node scripts/build-desktop-server.mjs && npm run cli:build && concurrently -k -s first -n app,vite \"wait-on http-get://localhost:5199/desktop.html && electron . --spark-dev\" \"vite --mode desktop\"",
     "desktop:start": "npm run desktop:web && electron .",
     "desktop:build": "npm run desktop:web && electron-builder --publish never",
     "desktop:icons": "electron scripts/make-icons.cjs"
@@ -33,6 +37,8 @@
     "concurrently": "^10.1.0",
     "electron": "^45.6.1",
     "electron-builder": "^26.18.0",
+    "esbuild": "^0.25.12",
+    "esbuild-wasm": "^0.25.12",
     "tailwindcss": "4.1.17",
     "typescript": "5.9.3",
     "vite": "7.2.2",
@@ -57,6 +63,7 @@
       "dist-desktop/**/*",
       "packages/spark-bridge/core.js",
       "packages/spark-bridge/package.json",
+      "packages/spark-cli/dist/spark.mjs",
       "package.json",
       "!node_modules/**/*"
     ],

@@ -9,7 +9,7 @@
 import type { Capability } from "../agent/executor";
 import type { ToolSpec } from "../agent/tools";
 import type { Mode } from "../types";
-import { bridgeExec, bridgeList, bridgeMcpCall, bridgeRead, bridgeWrite } from "./bridge";
+import { bridgeExec, bridgeList, bridgeMcpCall, bridgeRead, bridgeWrite, procList, procLogs, procStart, procStop, type ProcInfo } from "./bridge";
 import * as gh from "./github";
 import * as google from "./google";
 import { callMcpTool } from "./mcp";
@@ -54,12 +54,16 @@ function uniqueName(base: string, used: Set<string>): string {
   return n;
 }
 
+const describeProc = (p: ProcInfo) => `[${p.id}] ${p.name} — ${p.status}${p.exitCode != null && p.status !== "running" ? ` (exit code ${p.exitCode})` : ""}${p.url ? ` at ${p.url}` : ""} — ${p.command}`;
+
 export interface RegistryContext {
   connectors: ConnectorSettings;
   bridge: BridgeStatus;
   mode: Mode;
   /** absolute path of the folder connected to this session (desktop app): local tools start there */
   folder?: string | null;
+  /** a dev server the agent started is up (the website builder can show it) */
+  onServer?: (url: string) => void;
 }
 
 export function buildConnectorTools(ctx: RegistryContext): ConnectorTool[] {
@@ -405,6 +409,60 @@ export function buildConnectorTools(ctx: RegistryContext): ConnectorTool[] {
           },
         }
       );
+    if (ctx.mode !== "plan")
+      tools.push(
+        {
+          source: "bridge",
+          capability: "local_system",
+          perCall: true,
+          spec: {
+            name: "start_dev_server",
+            description: `Start a long-running command (dev server, watcher, API) on the user's machine and keep it running: "npm run dev", "npx vite", "python -m http.server"… Returns once it prints its address, exits, or after 25 s. The user sees it in Running Processes, and a local web server opens in the website builder. Use run_local_command for commands that finish. Default cwd ${home}. Asks the user first.`,
+            parameters: obj({ command: str("The command line."), cwd: str(`Working directory (absolute, or relative to ${home}).`), name: str("Short label, e.g. 'Vite'.") }, ["command"]),
+            writes: true,
+          },
+          summary: (a) => `Start ${s(a, "command")}`,
+          run: async (a, sig) => {
+            const p = await procStart(b, { command: s(a, "command"), cwd: at(s(a, "cwd")) || undefined, name: s(a, "name") || undefined });
+            let info: ProcInfo = p;
+            let log = "";
+            for (let i = 0; i < 50 && !sig?.aborted; i++) {
+              await new Promise((r) => setTimeout(r, 500));
+              const r = await procLogs(b, p.id);
+              info = r.process;
+              log = r.lines.slice(-60).map((l) => l.t).join("\n");
+              if (info.url || info.status !== "running") break;
+            }
+            if (info.url && info.status === "running") ctx.onServer?.(info.url);
+            return { content: `${describeProc(info)}\n\n${log || "(no output yet)"}`, isError: info.status === "failed" };
+          },
+        },
+        {
+          source: "bridge",
+          capability: "local_system",
+          spec: { name: "stop_process", description: "Stop a process from Running Processes.", parameters: obj({ id: str("Process id.") }, ["id"]), writes: true },
+          summary: (a) => `Stop process ${s(a, "id")}`,
+          run: async (a) => {
+            await procStop(b, s(a, "id"));
+            return ok("Stopped.");
+          },
+        }
+      );
+    tools.push({
+      source: "bridge",
+      capability: null,
+      spec: {
+        name: "read_process_logs",
+        description: "Running processes (dev servers, watchers) and their recent output. Without an id: lists them.",
+        parameters: obj({ id: str("Process id (optional).") }),
+      },
+      summary: (a) => (s(a, "id") ? `Read process output` : "List running processes"),
+      run: async (a) => {
+        if (!s(a, "id")) return ok((await procList(b)).map(describeProc).join("\n") || "No processes.");
+        const r = await procLogs(b, s(a, "id"));
+        return ok(`${describeProc(r.process)}\n\n${r.lines.slice(-200).map((l) => l.t).join("\n") || "(no output)"}`);
+      },
+    });
     tools.push(
       {
         source: "bridge",
@@ -435,7 +493,7 @@ export function buildConnectorTools(ctx: RegistryContext): ConnectorTool[] {
         },
       }
     );
-    ["run_local_command", "local_write_file", "local_read_file", "local_list_dir"].forEach((n) => used.add(n));
+    ["run_local_command", "local_write_file", "local_read_file", "local_list_dir", "start_dev_server", "stop_process", "read_process_logs"].forEach((n) => used.add(n));
 
     for (const server of b.mcpServers) {
       if (!server.enabled || !server.tools?.length) continue;
@@ -476,7 +534,7 @@ export function connectorPrompt(ctx: RegistryContext, tools: ConnectorTool[]): s
   if (tools.some((t) => t.source === "supabase")) lines.push(`- Supabase project ${c.supabase.url.replace(/^https:\/\//, "")}. Inspect with list_tables/query_table before mutating.`);
   for (const m of c.mcp.filter((x) => x.enabled && x.tools?.length)) lines.push(`- MCP server “${m.name}”: ${m.tools!.length} tools (prefixed mcp_${slug(m.name)}_).`);
   if (tools.some((t) => t.source === "bridge"))
-    lines.push(`- Local Bridge ONLINE (${ctx.bridge.platform ?? "local"}, cwd ${ctx.folder || (ctx.bridge.cwd ?? "?")}): run_local_command runs real commands (npm, git, tests) — each one asks the user.`);
+    lines.push(`- Local Bridge ONLINE (${ctx.bridge.platform ?? "local"}, cwd ${ctx.folder || (ctx.bridge.cwd ?? "?")}): run_local_command runs real commands (npm, git, tests) and start_dev_server keeps a dev server running — each one asks the user.`);
   else if (c.bridge.enabled) lines.push("- Local Bridge offline: no local terminal; use the browser sandbox.");
   return lines.join("\n");
 }

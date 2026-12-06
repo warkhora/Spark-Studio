@@ -133,3 +133,18 @@ export const IconClock = make(
   </>
 );
 export const IconSliders = make(<path d="M5 6h9M18 6h1M5 12h3M12 12h7M5 18h11M20 18h-1M14 4v4M8 10v4M16 16v4" />);
+export const IconSidebar = make(
+  <>
+    <rect x="3.5" y="4.5" width="17" height="15" rx="3" />
+    <path d="M9.5 4.5v15" />
+  </>
+);
+export const IconDesktop = make(
+  <>
+    <rect x="3" y="4.5" width="18" height="12" rx="2" />
+    <path d="M9 20h6M12 16.5V20" />
+  </>
+);
+export const IconTablet = make(<rect x="5.5" y="3" width="13" height="18" rx="2.5" />);
+export const IconCursor = make(<path d="M5 4l5.6 15 2.3-6.1L19 10.6z" />);
+export const IconExpand = make(<path d="M14.5 4.5h5v5M9.5 19.5h-5v-5M19.5 4.5l-6 6M4.5 19.5l6-6" />);

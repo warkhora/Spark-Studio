@@ -19,15 +19,16 @@ export function TopBar() {
   const running = useStore((s) => s.running === s.activeId);
 
   return (
-    <header className="flex h-12 flex-none items-center gap-2 border-b border-line px-3">
+    <header className="main-header flex h-12 flex-none items-center gap-2 border-b border-line px-3">
       <button onClick={() => newSession()} className="md:hidden grid size-8 place-items-center rounded-lg text-muted hover:bg-hover" aria-label="New session">
         <IconPlus size={16} />
       </button>
-      <div className="flex min-w-0 flex-1 items-center gap-2 px-1">
+      <div data-flip className="flex min-w-0 flex-1 items-center gap-2 px-1">
         <mode.icon size={14} className="flex-none text-faint" />
         <h1 className="truncate text-[13.5px] font-medium text-fg">{session.title}</h1>
       </div>
 
+      <div data-flip="right" className="flex flex-none items-center gap-2">
       {session.mode === "cowork" && !session.buddy && (
         <Button
           size="sm"
@@ -44,12 +45,13 @@ export function TopBar() {
           <BridgePill status={bridge} compact />
         </button>
       )}
-      <IconButton active={panel === "preview"} onClick={() => openPanel(panel === "preview" ? null : "preview")} title="Preview" aria-label="Toggle preview">
+      <IconButton active={panel === "preview"} onClick={() => openPanel(panel === "preview" ? null : "preview")} title="Website builder" aria-label="Toggle website builder">
         <IconEye />
       </IconButton>
       <IconButton active={panel === "files" || panel === "artifact"} onClick={() => openPanel(panel ? null : "files")} title="Workspace panel" aria-label="Toggle workspace panel">
         <IconPanel />
       </IconButton>
+      </div>
     </header>
   );
 }

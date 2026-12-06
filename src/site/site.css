@@ -18,6 +18,8 @@ body,
 #root {
   height: auto;
   min-height: 100%;
+  /* clip, not hidden: hidden would make #root a scroll box and break sticky */
+  overflow-x: clip;
 }
 body {
   font-size: 16px;
@@ -413,6 +415,142 @@ body {
     animation: none;
   }
   [data-demo] {
+    transition: none;
+  }
+}
+
+/* ---------------- builder demo ---------------- */
+
+.builder {
+  display: grid;
+  overflow: hidden;
+}
+@media (min-width: 900px) {
+  .builder {
+    grid-template-columns: minmax(0, 1fr) 340px;
+  }
+}
+.builder-stage {
+  min-height: 460px;
+  padding: 20px;
+  background: color-mix(in srgb, var(--color-tint) 5%, transparent);
+}
+.builder-page {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 18px;
+  min-height: 400px;
+  margin-inline: auto;
+  padding: clamp(24px, 7%, 60px);
+  justify-content: center;
+  border-radius: 14px;
+  background:
+    radial-gradient(90% 70% at 88% 108%, #f2c230 0 42%, transparent 42.4%),
+    #d9e7ea;
+  overflow: hidden;
+  transition: max-width 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.pick {
+  position: relative;
+  border-radius: 6px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  outline: 2px solid transparent;
+  outline-offset: 5px;
+  transition: outline-color 0.15s;
+}
+.pick:hover {
+  outline-color: rgb(43 111 255 / 0.4);
+}
+.pick.is-on,
+.pick:focus-visible {
+  outline: 2px solid #2b6fff;
+  outline-offset: 5px;
+}
+.pick.is-on::after {
+  content: attr(data-tag);
+  position: absolute;
+  left: -7px;
+  top: -25px;
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: #2b6fff;
+  font: 500 11px/17px var(--font-mono);
+  letter-spacing: 0;
+  color: #fff;
+}
+.builder-side {
+  min-width: 0;
+  padding: 24px;
+  border-top: 1px solid var(--color-line);
+}
+@media (min-width: 900px) {
+  .builder-side {
+    border-top: 0;
+    border-left: 1px solid var(--color-line);
+  }
+}
+.swatch {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid rgb(255 255 255 / 0.25);
+}
+.swatch.is-on {
+  outline: 2px solid var(--color-fg);
+  outline-offset: 2px;
+}
+.builder-code {
+  overflow-x: auto;
+  padding: 10px 0;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--color-tint) 5%, transparent);
+  font: 12px/1.6 var(--font-mono);
+}
+.builder-code code {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+  padding: 3px 14px;
+  color: var(--color-faint);
+  transition: color 0.2s;
+}
+.builder-code code.is-on {
+  color: var(--color-fg);
+}
+
+/* ---------------- terminal ---------------- */
+
+.term {
+  min-height: 352px;
+  padding: 24px 26px;
+  overflow-x: auto;
+  border: 1px solid rgb(255 255 255 / 0.1);
+  border-radius: 20px;
+  background: #15171c;
+  font: 14px/1.65 var(--font-mono);
+  color: #dfe3ea;
+}
+.t-dim {
+  color: #8b93a3;
+}
+.t-ok,
+.t-add {
+  color: #7fd18b;
+}
+.t-del {
+  color: #f08a8a;
+}
+.t-caret {
+  display: inline-block;
+  width: 8px;
+  height: 1.1em;
+  vertical-align: text-bottom;
+  background: #dfe3ea;
+}
+@media (prefers-reduced-motion: reduce) {
+  .builder-page {
     transition: none;
   }
 }

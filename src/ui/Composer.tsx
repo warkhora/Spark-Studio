@@ -4,7 +4,7 @@ import type { Attachment } from "@/core/types";
 import { selectModel, useActiveSession, useStore } from "@/state/store";
 import { FolderMenu, ModelPill, ModePill, SearchToggle } from "./ComposerControls";
 import { ComparePill, ContextMeter, SlashMenu, useSlashItems, type SlashItem } from "./ComposerExtras";
-import { IconFile, IconImage, IconPlus, IconSend, IconStop, IconX } from "./icons";
+import { IconDesktop, IconFile, IconImage, IconPlus, IconSend, IconStop, IconX } from "./icons";
 import { EffortPill } from "./EffortPill";
 import { ConfirmDialog, cx, PopoverPanel, useDismiss } from "./primitives";
 
@@ -125,6 +125,7 @@ export function Composer() {
   return (
     <div className="px-5 pb-3">
       <div
+        data-flip
         className={cx(
           "composer glass relative mx-auto w-full max-w-[760px] rounded-2xl border bg-surface transition-colors duration-200",
           drag ? "border-tint/40" : "border-line-strong focus-within:border-tint/25"
@@ -201,57 +202,69 @@ export function Composer() {
           className="block w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[14px] leading-relaxed text-fg placeholder:text-dim outline-none"
         />
 
-        <div className="flex items-end gap-1.5 px-2 pb-2 pt-1">
-          {/* unified toolbar: mode · + · search · model · effort · folder (Code/Cowork) */}
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-            <ModePill />
-            <div className="relative" ref={menuRef}>
-              <button
-                onClick={() => setMenu((m) => !m)}
-                className={cx("grid size-7 place-items-center rounded-full text-muted transition-colors duration-200 hover:bg-hover hover:text-fg", menu && "bg-hover text-fg")}
-                aria-label="Add images or files"
-                aria-expanded={menu}
-              >
-                <IconPlus size={16} className={cx("transition-transform duration-200", menu && "rotate-45")} />
-              </button>
-              <PopoverPanel open={menu} role="menu" className="bottom-9 left-0 w-64 p-1.5">
-                <MenuItem
-                  icon={<IconImage size={15} />}
-                  label="Add images"
-                  hint={vision ? "Sent to the vision model" : "Model can't read images"}
-                  onClick={() => {
-                    imgInput.current?.click();
-                    setMenu(false);
-                  }}
-                />
-                <MenuItem
-                  icon={<IconFile size={15} />}
-                  label="Add files"
-                  hint="Text files are inlined"
-                  onClick={() => {
-                    fileInput.current?.click();
-                    setMenu(false);
-                  }}
-                />
-              </PopoverPanel>
-            </div>
-            <SearchToggle />
-            <ModelPill />
-            <EffortPill />
-            <ComparePill />
-            <FolderMenu />
+        <div className="flex items-end gap-1 px-2 pb-2 pt-1.5">
+          <div className="relative flex-none" ref={menuRef}>
+            <button
+              onClick={() => setMenu((m) => !m)}
+              className={cx("grid size-8 place-items-center rounded-lg text-faint transition-colors duration-200 hover:bg-hover hover:text-fg", menu && "bg-hover text-fg")}
+              aria-label="Add images, files or context"
+              title="Add images, files or context"
+              aria-expanded={menu}
+            >
+              <IconPlus size={18} className={cx("transition-transform duration-300 [transition-timing-function:var(--ease-spring)]", menu && "rotate-45")} />
+            </button>
+            <PopoverPanel open={menu} role="menu" className="bottom-10 left-0 w-64 p-1.5">
+              <MenuItem
+                icon={<IconImage size={15} />}
+                label="Add images"
+                hint={vision ? "Sent to the vision model" : "Model can't read images"}
+                onClick={() => {
+                  imgInput.current?.click();
+                  setMenu(false);
+                }}
+              />
+              <MenuItem
+                icon={<IconFile size={15} />}
+                label="Add files"
+                hint="Text files are inlined"
+                onClick={() => {
+                  fileInput.current?.click();
+                  setMenu(false);
+                }}
+              />
+              <MenuItem
+                icon={<IconDesktop size={15} />}
+                label="Open website builder"
+                hint="Live preview, click to edit"
+                onClick={() => {
+                  useStore.getState().openPreview();
+                  setMenu(false);
+                }}
+              />
+            </PopoverPanel>
           </div>
-          <ContextMeter />
+
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1">
+            <ModePill />
+            <ComparePill />
+            <EffortPill />
+            <SearchToggle />
+            <div className="ml-auto flex min-w-0 items-center gap-x-1">
+              {!compareOn && <ModelPill />}
+              <FolderMenu />
+              <ContextMeter />
+            </div>
+          </div>
 
           {running ? (
-            <button onClick={stop} className="grid size-8 place-items-center rounded-lg bg-fg text-bg hover:opacity-90" aria-label="Stop">
+            <button onClick={stop} className="grid size-8 flex-none place-items-center rounded-lg bg-fg text-bg transition-opacity hover:opacity-90" aria-label="Stop">
               <IconStop size={14} />
             </button>
           ) : (
             <button
               onClick={submit}
               disabled={anyRunning || (!text.trim() && !atts.length)}
-              className="grid size-8 place-items-center rounded-lg bg-fg text-bg hover:opacity-90 disabled:bg-tint/10 disabled:text-dim transition-colors"
+              className="grid size-8 flex-none place-items-center rounded-lg bg-fg text-bg transition-colors duration-200 hover:opacity-90 disabled:bg-tint/10 disabled:text-dim"
               aria-label="Send"
             >
               <IconSend size={16} />

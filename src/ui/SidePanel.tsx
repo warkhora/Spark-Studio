@@ -3,9 +3,12 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import { Markdown } from "./chat/Markdown";
 import type { Artifact } from "@/core/types";
 import { listDir, type Files } from "@/core/workspace/vfs";
+import { useBuilder } from "@/state/builder";
 import { useStore, type PanelTab } from "@/state/store";
-import { IconChevron, IconDownload, IconFile, IconFolder, IconRefresh, IconX } from "./icons";
-import { buildPreview, previewStorageKey } from "./previewBuild";
+import { IconChevron, IconDownload, IconFile, IconFolder, IconSidebar, IconX } from "./icons";
+import { Builder } from "./builder/Builder";
+import { PREVIEW_ALLOW, PREVIEW_SANDBOX } from "./builder/sandbox";
+import { CodeEditor } from "./CodeEditor";
 import { cx, IconButton, Segmented, usePresence } from "./primitives";
 import { Select } from "./pickers";
 
@@ -39,21 +42,23 @@ function saveFrac(f: number) {
 
 export function SplitWorkspace({ children }: { children: ReactNode }) {
   const panel = useStore((s) => s.panel);
+  const sidebar = useStore((s) => s.sidebar);
+  const toggleSidebar = useStore((s) => s.toggleSidebar);
   const ref = useRef<HTMLDivElement>(null);
   const [frac, setFrac] = useState(loadFrac);
   const [dragging, setDragging] = useState(false);
-  // drawer slide: stays mounted while it animates closed, and grows from 0 when opened
-  const { mounted, state } = usePresence(!!panel, 280);
+  // the panel stays mounted while it slides away
+  const { mounted, state } = usePresence(!!panel, 380);
   const lastTab = useRef<PanelTab>("files");
   if (panel) lastTab.current = panel;
-  const [grown, setGrown] = useState(!!panel);
-  // first render at width 0, force a layout pass, then grow (works even when rAF is throttled)
+  const [shown, setShown] = useState(!!panel);
+  // first render off-screen, force a layout pass, then slide in (works even when rAF is throttled)
   useLayoutEffect(() => {
-    if (!panel) return setGrown(false);
+    if (!panel) return setShown(false);
     ref.current?.querySelector(".side-panel")?.getBoundingClientRect();
-    setGrown(true);
+    setShown(true);
   }, [panel]);
-  const open = state === "open" && grown;
+  const open = state === "open" && shown;
 
   const update = (f: number) => setFrac(clampFrac(f));
   const onDown = (e: PointerEvent<HTMLDivElement>) => {
@@ -90,10 +95,26 @@ export function SplitWorkspace({ children }: { children: ReactNode }) {
   useEffect(() => () => document.body.classList.remove("is-resizing"), []);
 
   return (
-    <div ref={ref} className="flex min-w-0 flex-1">
-      <div className="flex min-w-0 flex-1 flex-col">{children}</div>
+    <div
+      ref={ref}
+      className="workspace flex min-w-0 flex-1"
+      data-sidebar={sidebar ? "open" : "closed"}
+      data-panel={panel ? "open" : "closed"}
+      style={{ "--panel": `${frac * 100}%` } as CSSProperties}
+    >
+      {!sidebar && (
+        <button
+          onClick={toggleSidebar}
+          className="fade-in absolute left-2.5 top-2 z-10 hidden size-8 place-items-center rounded-lg text-muted transition-colors hover:bg-hover hover:text-fg md:grid"
+          title="Show sidebar (Ctrl+B)"
+          aria-label="Show sidebar"
+        >
+          <IconSidebar size={16} />
+        </button>
+      )}
+      <div className="main-col main-view flex min-w-0 flex-1 flex-col">{children}</div>
       {mounted && (
-        <>
+        <SidePanel tab={panel ?? lastTab.current} open={open}>
           <div
             role="separator"
             aria-orientation="vertical"
@@ -109,7 +130,7 @@ export function SplitWorkspace({ children }: { children: ReactNode }) {
             onDoubleClick={() => (update(0.5), saveFrac(0.5))}
             onKeyDown={onKey}
             style={{ touchAction: "none" }}
-            className="group relative z-10 hidden w-px flex-none cursor-col-resize bg-line outline-none lg:block"
+            className="group absolute inset-y-0 left-0 z-20 hidden w-px cursor-col-resize outline-none lg:block"
             title="Drag to resize · double-click to reset"
           >
             {/* wide invisible hit area */}
@@ -122,18 +143,19 @@ export function SplitWorkspace({ children }: { children: ReactNode }) {
               )}
             />
           </div>
-          <SidePanel tab={panel ?? lastTab.current} style={{ width: open ? `${frac * 100}%` : "0%", opacity: open ? 1 : 0 }} />
-        </>
+        </SidePanel>
       )}
     </div>
   );
 }
 
-export function SidePanel({ tab, style }: { tab: PanelTab; style?: CSSProperties }) {
+function SidePanel({ tab, open, children }: { tab: PanelTab; open: boolean; children: ReactNode }) {
   const openPanel = useStore((s) => s.openPanel);
   const artifacts = useStore((s) => s.artifacts);
+  const full = useBuilder((s) => s.full) && tab === "preview";
   return (
-    <section style={style} className="side-panel hidden min-w-0 flex-none flex-col overflow-hidden bg-surface lg:flex">
+    <section data-open={open} data-full={full} data-flip className="side-panel flex min-w-0 flex-col overflow-hidden bg-surface">
+      {children}
       <div className="flex h-12 flex-none items-center gap-2 border-b border-line px-3">
         <Segmented<PanelTab>
           size="sm"
@@ -141,7 +163,7 @@ export function SidePanel({ tab, style }: { tab: PanelTab; style?: CSSProperties
           onChange={openPanel}
           options={[
             { value: "files", label: "Files" },
-            { value: "preview", label: "Preview" },
+            { value: "preview", label: "Builder" },
             ...(artifacts.length ? [{ value: "artifact" as const, label: "Artifacts" }] : []),
           ]}
         />
@@ -153,7 +175,7 @@ export function SidePanel({ tab, style }: { tab: PanelTab; style?: CSSProperties
       {/* keyed by tab: switching Files ↔ Preview ↔ Artifacts crossfades the content */}
       <div key={tab} className="tab-in min-h-0 flex-1">
         {tab === "files" && <FilesView />}
-        {tab === "preview" && <WorkspacePreview />}
+        {tab === "preview" && <Builder />}
         {tab === "artifact" && <ArtifactView />}
       </div>
     </section>
@@ -259,162 +281,6 @@ function DirNode({ files, path, name, depth, active, onOpen }: { files: Files; p
       </button>
       {open && <Tree files={files} dir={path} depth={depth + 1} active={active} onOpen={onOpen} />}
     </li>
-  );
-}
-
-function CodeEditor({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-  const lines = value.split("\n").length;
-  return (
-    <div className="flex min-h-0 flex-1 overflow-auto bg-bg font-mono text-[12px] leading-[1.65]">
-      <div className="select-none py-3 pl-3 pr-3 text-right text-dim">
-        {Array.from({ length: lines }, (_, i) => (
-          <div key={i}>{i + 1}</div>
-        ))}
-      </div>
-      <textarea
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        spellCheck={false}
-        wrap="off"
-        className="min-h-full flex-1 resize-none bg-transparent py-3 pr-4 text-code outline-none"
-        style={{ height: `${lines * 19.8 + 24}px` }}
-      />
-    </div>
-  );
-}
-
-/* ---------------- workspace preview ---------------- */
-
-export { previewEntry } from "./previewBuild";
-
-/** sandbox WITHOUT allow-same-origin: preview code must never reach Spark's own storage (API keys) */
-const PREVIEW_SANDBOX = "allow-scripts allow-forms allow-modals allow-popups allow-pointer-lock allow-downloads";
-const PREVIEW_ALLOW = "autoplay; fullscreen; gamepad; clipboard-write; web-share";
-
-/** keys games and interactive demos listen for; forwarded until the frame has real focus */
-const FORWARD_KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space", "Enter", "KeyW", "KeyA", "KeyS", "KeyD", "KeyR"]);
-
-const isEditable = (el: Element | null) =>
-  el instanceof HTMLElement && (el.isContentEditable || el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT");
-
-function WorkspacePreview() {
-  const files = useStore((s) => s.files);
-  const sessionId = useStore((s) => s.activeId);
-  const outerNonce = useStore((s) => s.previewNonce);
-  const [nonce, setNonce] = useState(0);
-  const frame = useRef<HTMLIFrameElement>(null);
-  const wrap = useRef<HTMLDivElement>(null);
-  /** true while the user is "in" the preview: keys typed outside the frame are forwarded */
-  const armed = useRef(true);
-  // each conversation has its own preview localStorage
-  const storageKey = previewStorageKey(sessionId);
-  // rebuilt whenever any file changes (hot reload after every AI write) and on every
-  // manual reload, so the preview boots with its latest saved localStorage
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const html = useMemo(() => buildPreview(files, storageKey), [files, storageKey, nonce, outerNonce]);
-
-  // the preview's localStorage shim persists here (namespaced per session, separate from Spark's own keys)
-  useEffect(() => {
-    const onMsg = (e: MessageEvent) => {
-      if (e.source !== frame.current?.contentWindow || !e.data?.__sparkPreviewStorage) return;
-      try {
-        localStorage.setItem(storageKey, JSON.stringify(e.data.data ?? {}).slice(0, 2_000_000));
-      } catch {
-        /* quota — preview keeps working in memory */
-      }
-    };
-    window.addEventListener("message", onMsg);
-    return () => window.removeEventListener("message", onMsg);
-  }, [storageKey]);
-
-  const focusFrame = () => {
-    frame.current?.focus();
-    try {
-      frame.current?.contentWindow?.focus();
-    } catch {
-      /* cross-origin focus is allowed, but never let it throw */
-    }
-  };
-
-  // keyboard bridge: after clicking "Open Preview" (or anywhere in this panel) the first arrow /
-  // WASD / Space press reaches the game immediately, then the frame takes real focus
-  useEffect(() => {
-    const onPointer = (e: globalThis.PointerEvent) => {
-      armed.current = !!wrap.current?.contains(e.target as Node);
-    };
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      if (!armed.current || !FORWARD_KEYS.has(e.code) || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (isEditable(document.activeElement)) return;
-      const win = frame.current?.contentWindow;
-      if (!win) return;
-      e.preventDefault();
-      e.stopPropagation();
-      win.postMessage(
-        { __sparkKey: true, type: e.type, key: e.key, code: e.code, keyCode: e.keyCode, repeat: e.repeat, shiftKey: e.shiftKey, location: e.location },
-        "*"
-      );
-      if (e.type === "keydown") focusFrame();
-    };
-    window.addEventListener("pointerdown", onPointer, true);
-    window.addEventListener("keydown", onKey, true);
-    window.addEventListener("keyup", onKey, true);
-    return () => {
-      window.removeEventListener("pointerdown", onPointer, true);
-      window.removeEventListener("keydown", onKey, true);
-      window.removeEventListener("keyup", onKey, true);
-    };
-  }, []);
-
-  // on load: focus the game — unless the user is typing in the composer (hot reloads must not steal focus)
-  const onFrameLoad = () => {
-    if (isEditable(document.activeElement)) return;
-    armed.current = true;
-    focusFrame();
-  };
-
-  if (!html) {
-    return (
-      <div className="grid h-full place-items-center p-8 text-center text-[12.5px] text-faint">
-        No index.html in the workspace yet. Ask the agent to build something, or open an artifact.
-      </div>
-    );
-  }
-  return (
-    <div ref={wrap} className="flex h-full flex-col" onPointerDown={() => (armed.current = true)}>
-      <div className="flex h-9 flex-none items-center gap-2 border-b border-line px-3 text-[12px] text-faint">
-        <span className="size-1.5 rounded-full bg-ok" />
-        Live preview · interactive · hot-reloads on every change
-        <button
-          onClick={() => {
-            try {
-              localStorage.removeItem(storageKey);
-            } catch {
-              /* ignore */
-            }
-            setNonce((n) => n + 1);
-          }}
-          className="ml-auto hover:text-muted"
-          title="Clear the preview's localStorage and reload"
-        >
-          reset storage
-        </button>
-        <button onClick={() => setNonce((n) => n + 1)} className="flex items-center gap-1 hover:text-muted">
-          <IconRefresh size={12} /> reload
-        </button>
-      </div>
-      <iframe
-        ref={frame}
-        key={`${outerNonce}-${nonce}`}
-        title="Workspace preview"
-        sandbox={PREVIEW_SANDBOX}
-        allow={PREVIEW_ALLOW}
-        srcDoc={html}
-        tabIndex={0}
-        onLoad={onFrameLoad}
-        onPointerEnter={() => !isEditable(document.activeElement) && focusFrame()}
-        className="flex-1 bg-white outline-none"
-      />
-    </div>
   );
 }
 

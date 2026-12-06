@@ -56,6 +56,18 @@ function createFiles({ granted, grant, trash }) {
   };
 
   return {
+    isGranted: (folder) => typeof folder === "string" && granted().includes(folder),
+    /** raw bytes of a file in a connected folder (null when it isn't there); never a dotfile */
+    async asset(root, parts) {
+      if (parts.some((p) => p.startsWith("."))) return null;
+      try {
+        const full = await resolve(root, parts);
+        const st = await fsp.stat(full);
+        return st.isFile() && st.size < 64 * 1024 * 1024 ? await fsp.readFile(full) : null;
+      } catch {
+        return null;
+      }
+    },
     grant(folder) {
       grant(folder);
       return { path: folder, name: path.basename(folder) || folder };

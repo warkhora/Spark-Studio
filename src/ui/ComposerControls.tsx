@@ -14,20 +14,22 @@ import { selectModel, useActiveSession, useSessionDisk, useStore } from "@/state
 import { IconChat, IconCheck, IconChevronDown, IconCode, IconFolder, IconGlobe, IconMap, IconPlus, IconSearch, IconUsers, IconX } from "./icons";
 import { cx, PopoverPanel, useDismiss } from "./primitives";
 
-/** shared look of every composer pill */
+/** shared look of every composer control: plain text that lights up, no border or fill */
 export const pillCls = (active = false) =>
   cx(
-    "inline-flex h-7 max-w-full items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 text-[11.5px] transition-colors duration-200 disabled:opacity-50",
-    active ? "border-line-strong bg-hover text-fg" : "border-line text-muted hover:border-line-strong hover:text-fg"
+    "composer-ctl inline-flex h-8 max-w-full items-center gap-1 whitespace-nowrap rounded-lg px-1.5 text-[12.5px] transition-colors duration-200 hover:text-fg disabled:pointer-events-none disabled:opacity-45",
+    active ? "text-fg" : "text-faint"
   );
+/** the small arrow after a control's label */
+export const caretCls = (open: boolean) => cx("flex-none opacity-60 transition-transform duration-300 [transition-timing-function:var(--ease-spring)]", open && "rotate-180");
 
 /* ---------------- mode ---------------- */
 
 export const MODES: { value: Mode; label: string; icon: typeof IconCode; title: string }[] = [
   { value: "code", label: "Code", icon: IconCode, title: "Full workspace read/write, verification loop" },
-  { value: "cowork", label: "Cowork", icon: IconUsers, title: "Documents, batching, sub-agents, approvals" },
-  { value: "plan", label: "Plan", icon: IconMap, title: "Read-only architecture & planning" },
   { value: "chat", label: "Chat", icon: IconChat, title: "Conversation + live artifacts" },
+  { value: "plan", label: "Plan", icon: IconMap, title: "Read-only architecture & planning" },
+  { value: "cowork", label: "Cowork", icon: IconUsers, title: "Documents, batching, sub-agents, approvals" },
 ];
 
 export function ModePill() {
@@ -49,9 +51,8 @@ export function ModePill() {
         aria-expanded={open}
         title={running ? "Mode can't change while a task runs" : `${cur.label} mode — click to switch`}
       >
-        <cur.icon size={13} />
-        <span className="font-medium text-fg">{cur.label}</span>
-        <IconChevronDown size={11} className={cx("text-faint transition-transform duration-200", open && "rotate-180")} />
+        <span>{cur.label}</span>
+        <IconChevronDown size={11} className={caretCls(open)} />
       </button>
       <PopoverPanel open={open} role="menu" className="bottom-9 left-0 w-72 p-1.5">
         <div className="px-2.5 pb-1.5 pt-1 text-[11px] text-faint">Mode for this session</div>
@@ -127,17 +128,17 @@ export function ModelPill() {
       <button
         disabled={running}
         onClick={() => (open ? close() : setOpen(true))}
-        className={cx(pillCls(open), "max-w-[260px]")}
+        className={cx(pillCls(open), "max-w-[230px]")}
         title={`${shortOf(provider, cfg)} · ${model || "no model"} — click to change`}
         aria-haspopup="listbox"
         aria-expanded={open}
       >
-        <span className="text-faint">{shortOf(provider, cfg)}</span>
-        <span className="text-dim">·</span>
-        <span className="min-w-0 truncate font-medium text-fg">{model ? prettyModel(model) : "Choose model"}</span>
-        <IconChevronDown size={11} className={cx("flex-none text-faint transition-transform duration-200", open && "rotate-180")} />
+        <span className="composer-wide">{shortOf(provider, cfg)}</span>
+        <span className="composer-wide text-dim">·</span>
+        <span className="min-w-0 truncate">{model ? prettyModel(model) : "Choose model"}</span>
+        <IconChevronDown size={11} className={caretCls(open)} />
       </button>
-      <PopoverPanel open={open} role="listbox" className="bottom-9 left-0 w-[360px] max-w-[calc(100vw-2rem)]">
+      <PopoverPanel open={open} role="listbox" origin="bottom right" className="bottom-9 right-0 w-[360px] max-w-[calc(100vw-2rem)]">
         {connectedProviders.length > 1 && (
           <div className="flex flex-wrap gap-1 border-b border-line p-2">
             {connectedProviders.map((p) => (
@@ -225,11 +226,11 @@ export function SearchToggle() {
       aria-pressed={on}
       disabled={!label}
       onClick={() => updateSettings({ webSearch: !webSearch })}
-      className="search-toggle inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[11.5px] font-medium transition-colors duration-200 disabled:cursor-not-allowed disabled:opacity-60"
+      aria-label="Web search"
+      className="search-toggle grid size-8 place-items-center rounded-lg transition-colors duration-200 disabled:cursor-not-allowed disabled:opacity-45"
       title={!label ? "Web search isn't available for this provider" : on ? `Web search on (${label}) — click to turn off` : "Web search off — click to turn on"}
     >
-      <IconGlobe size={12} />
-      Search
+      <IconGlobe size={15} />
     </button>
   );
 }
@@ -266,17 +267,16 @@ export function FolderMenu() {
     <div className="relative min-w-0" ref={ref}>
       <button
         onClick={() => setOpen((o) => !o)}
-        className={cx(pillCls(open), "max-w-[200px]")}
+        className={cx(pillCls(open), "max-w-[150px]")}
         aria-haspopup="menu"
         aria-expanded={open}
         title={disk.connected ? `This session edits “${disk.name}” directly` : "Connect a local folder to this session"}
       >
         {disk.connected && <span className="size-1.5 flex-none rounded-full bg-ok" />}
-        <IconFolder size={13} className="flex-none" />
         <span className="min-w-0 truncate">{disk.connected ? disk.name : "Folder"}</span>
-        <IconChevronDown size={11} className={cx("flex-none text-faint transition-transform duration-200", open && "rotate-180")} />
+        <IconChevronDown size={11} className={caretCls(open)} />
       </button>
-      <PopoverPanel open={open} role="menu" className="bottom-9 left-0 w-72 p-1.5">
+      <PopoverPanel open={open} role="menu" origin="bottom right" className="bottom-9 right-0 w-72 p-1.5">
         {!supported ? (
           <div className="px-2.5 py-2 text-[12px] text-faint">Local folders need Chrome, Edge or Arc (File System Access API).</div>
         ) : (

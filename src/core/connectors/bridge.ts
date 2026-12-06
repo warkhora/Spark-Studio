@@ -97,6 +97,39 @@ export const bridgeWrite = (cfg: BridgeConfig, path: string, content: string, si
 export const bridgeList = (cfg: BridgeConfig, path: string, signal?: AbortSignal) =>
   call<{ path: string; entries: { name: string; type: "file" | "dir"; size: number }[] }>(cfg, "/fs/list", { path }, signal);
 
+/* ---------------- dev servers and other long-running processes ---------------- */
+
+export interface ProcInfo {
+  id: string;
+  name: string;
+  command: string;
+  cwd: string;
+  status: "running" | "exited" | "failed" | "stopped";
+  /** the address it printed, e.g. http://localhost:5173 */
+  url: string | null;
+  exitCode: number | null;
+  startedAt: number;
+  endedAt: number | null;
+  /** log lines that look like errors */
+  errors: number;
+  /** log lines so far */
+  lines: number;
+}
+
+export interface ProcLine {
+  n: number;
+  s: "out" | "err";
+  /** looks like an error */
+  e: boolean;
+  t: string;
+}
+
+export const procList = (cfg: BridgeConfig) => call<{ processes: ProcInfo[] }>(cfg, "/proc/list", undefined, undefined, 5000).then((r) => r.processes ?? []);
+export const procStart = (cfg: BridgeConfig, p: { command: string; cwd?: string; name?: string }) => call<ProcInfo>(cfg, "/proc/start", p, undefined, 10_000);
+export const procLogs = (cfg: BridgeConfig, id: string, since = 0) => call<{ process: ProcInfo; lines: ProcLine[]; next: number }>(cfg, "/proc/logs", { id, since }, undefined, 8000);
+export const procStop = (cfg: BridgeConfig, id: string) => call<{ ok: boolean }>(cfg, "/proc/stop", { id }, undefined, 8000);
+export const procRemove = (cfg: BridgeConfig, id: string) => call<{ ok: boolean }>(cfg, "/proc/remove", { id }, undefined, 8000);
+
 const serverSpec = (s: LocalMcpConfig) => ({ id: s.id, command: s.command, args: s.args });
 
 export async function bridgeMcpTools(cfg: BridgeConfig, server: LocalMcpConfig, signal?: AbortSignal): Promise<McpToolInfo[]> {

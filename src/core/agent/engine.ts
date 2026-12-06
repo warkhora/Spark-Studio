@@ -59,6 +59,13 @@ export interface RunParams {
   maxSteps?: number;
   /** SparkBuddy steering: messages the user sent while this run was working */
   drainSteering?: () => string[];
+  /** tools this host can't offer (the terminal has no preview) */
+  excludeTools?: string[];
+  /** the spark CLI: what to tell the model about where it runs */
+  terminal?: string;
+  /** auto-verify: called when the model says it's finished. A report means "not yet": the model
+      gets it and keeps working. null = nothing to check, or everything is fine */
+  verify?: () => Promise<string | null>;
   signal: AbortSignal;
   /** UI hooks */
   onText(delta: string): void;
@@ -78,6 +85,8 @@ export interface RunOutcome {
 }
 
 const MAX_STEPS: Record<Mode, number> = { code: 48, cowork: 32, plan: 20, chat: 8 };
+/** how often a run may be sent back to fix what verification found */
+const MAX_VERIFY = 3;
 const uid = () => Math.random().toString(36).slice(2, 10);
 const PATH_IN_ARGS = /"path"\s*:\s*"((?:[^"\\]|\\.)*)"/;
 const FILE_TOOLS = new Set(["write_file", "edit_file", "diff_edit_file"]);
@@ -88,6 +97,8 @@ export async function runAgent(p: RunParams): Promise<RunOutcome> {
   let noServerTools = false;
   let effort = p.effort;
   let steps = 0;
+  let verified = 0;
+  let lastReport = "";
 
   const system = () =>
     buildSystem({
@@ -100,6 +111,7 @@ export async function runAgent(p: RunParams): Promise<RunOutcome> {
       webSearch: p.webTools || (p.webSearch && !noServerTools),
       connectors: p.connectorPrompt,
       skills: p.skillsPrompt,
+      terminal: p.terminal,
     });
   const connectorSpecs = [...p.host.connectorTools.values()].map((t) => t.spec);
   let sys = system();
@@ -182,7 +194,7 @@ export async function runAgent(p: RunParams): Promise<RunOutcome> {
             history,
             tools: textTools
               ? []
-              : toolsForMode(p.mode, { web: p.webTools, memory: p.memoryEnabled, skills: p.skillsAvailable, saveSkill: p.saveSkill, planning: p.planning, extra: connectorSpecs }),
+              : toolsForMode(p.mode, { web: p.webTools, memory: p.memoryEnabled, skills: p.skillsAvailable, saveSkill: p.saveSkill, planning: p.planning, extra: connectorSpecs }).filter((t) => !p.excludeTools?.includes(t.name)),
             webSearch: p.webSearch,
             noServerTools,
             vision: p.vision,
@@ -285,7 +297,11 @@ export async function runAgent(p: RunParams): Promise<RunOutcome> {
       if (call) fileBlocks.set(call.id, info.id);
     }
     for (const call of result.toolCalls) {
-      if (p.signal.aborted) break;
+      // every call needs a result, or the provider rejects the next message
+      if (p.signal.aborted) {
+        history.push({ role: "tool", toolCallId: call.id, name: call.name, content: "Interrupted by the user before it ran.", isError: true });
+        continue;
+      }
       meter.label = FILE_TOOLS.has(call.name) ? `Saving ${String(call.args.path ?? "")}…` : `Running ${call.name}…`;
       const r = await executeTool(call, p.mode, p.host, fileBlocks);
       if (r.attachments?.length) toolImages.push(...r.attachments);
@@ -320,6 +336,23 @@ export async function runAgent(p: RunParams): Promise<RunOutcome> {
         p.onNotice("warn", "The model hit its output limit. Send “continue” to resume.");
       }
       if (!result.text.trim() && steps === 1) p.onNotice("warn", "The model returned an empty response.");
+      if (p.verify && verified < MAX_VERIFY) {
+        meter.label = "Checking the result…";
+        const report = await p.verify().catch(() => null);
+        if (p.signal.aborted) return { status: "stopped", steps };
+        // the same problems again: more rounds won't help
+        if (report && report !== lastReport) {
+          verified++;
+          lastReport = report;
+          history.push({
+            role: "user",
+            content: `[Automatic check — not written by the user] Spark compiled and ran your work in the sandbox and found problems:\n\n${report}\n\nFix them in the source now. Don't ask the user; when you finish, the check runs again.`,
+          });
+          p.onHistory(history);
+          continue;
+        }
+        if (report) p.onNotice("warn", "Some problems are still there after several attempts. They're listed in the check above.");
+      }
       return { status: "done", steps };
     }
     meter.label = "Continuing…";
