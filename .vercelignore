@@ -1,0 +1,16 @@
+# What `vercel --prod` uploads. This file replaces .gitignore for the CLI, because
+# server-secrets/ (the search key, read only by api/search.ts) must be uploaded.
+node_modules
+dist
+dist-desktop
+release
+electron
+build
+.github
+legacy-v1
+graphify-out
+.claude
+.vercel
+.env*
+*.zip
+*.tsbuildinfo

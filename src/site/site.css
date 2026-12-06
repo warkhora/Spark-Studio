@@ -1,0 +1,418 @@
+/* The product website. Loaded after index.css, whose tokens and glass variables it uses. */
+
+:root {
+  --font-display: "Bricolage Grotesque", "Inter", system-ui, sans-serif;
+  --c-chat: #6ea8fe;
+  --c-code: #2dd4bf;
+  --c-plan: #f5b544;
+  --c-cowork: #f0788c;
+  --c-buddy: #8bd450;
+  scroll-behavior: smooth;
+}
+:root[data-theme="black"] {
+  --color-faint: #8a8a93; /* the app's value is too dim for a page people read */
+}
+
+html,
+body,
+#root {
+  height: auto;
+  min-height: 100%;
+}
+body {
+  font-size: 16px;
+  overflow-x: clip;
+  background-attachment: scroll;
+}
+:focus-visible {
+  outline: 2px solid var(--color-fg);
+  outline-offset: 3px;
+}
+
+.site-wrap,
+.site-section {
+  width: 100%;
+  max-width: 1240px;
+  margin-inline: auto;
+  padding-inline: clamp(20px, 4vw, 40px);
+}
+.site-section {
+  padding-block: clamp(72px, 10vw, 136px);
+  scroll-margin-top: 24px;
+}
+.site-skip {
+  position: fixed;
+  left: 16px;
+  top: -80px;
+  z-index: 60;
+  padding: 10px 16px;
+  border-radius: 12px;
+  background: var(--color-fg);
+  color: var(--color-bg);
+}
+.site-skip:focus {
+  top: 16px;
+}
+
+/* ---------------- type ---------------- */
+
+.site-h1,
+.site-h2,
+.site-h3,
+.site-num {
+  font-family: var(--font-display);
+  font-optical-sizing: auto;
+  text-wrap: balance;
+}
+.site-h1 {
+  max-width: 8.5ch;
+  font-size: clamp(56px, 8.4vw, 120px);
+  font-weight: 600;
+  font-stretch: 84%;
+  line-height: 0.9;
+  letter-spacing: -0.022em;
+}
+.site-h2 {
+  font-size: clamp(38px, 5.4vw, 72px);
+  font-weight: 600;
+  font-stretch: 88%;
+  line-height: 1;
+  letter-spacing: -0.025em;
+}
+.site-h3 {
+  font-size: clamp(25px, 2.5vw, 33px);
+  font-weight: 600;
+  line-height: 1.14;
+  letter-spacing: -0.022em;
+}
+.site-num {
+  font-size: clamp(46px, 5vw, 68px);
+  font-weight: 400;
+  font-stretch: 75%;
+  line-height: 0.8;
+  color: var(--color-faint);
+}
+.site-prose {
+  max-width: 62ch;
+  font-size: 16.5px;
+  line-height: 1.65;
+  color: var(--color-muted);
+}
+.site-prose b {
+  font-weight: 500;
+  color: var(--color-fg);
+}
+.site-prose code {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--color-tint) 8%, transparent);
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  color: var(--color-fg);
+  overflow-wrap: anywhere;
+}
+
+/* ---------------- glass ---------------- */
+
+.site-glass {
+  position: relative;
+  border: 1px solid var(--glass-rim);
+  border-radius: 24px;
+  background-color: color-mix(in srgb, var(--color-panel) 72%, transparent);
+  background-image: linear-gradient(180deg, var(--glass-sheen), transparent 40%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  backdrop-filter: blur(18px) saturate(150%);
+  box-shadow:
+    inset 0 1px 0 var(--glass-hi),
+    var(--glass-shadow);
+}
+.site-glass.sticky {
+  position: sticky;
+}
+@media (max-width: 767px) {
+  /* wrapped filters are too tall to pin on a phone */
+  .site-glass.sticky {
+    position: relative;
+    top: 0;
+  }
+}
+.site-nav {
+  border-radius: 999px;
+}
+
+.site-cta {
+  border-radius: 16px;
+  background: var(--color-fg);
+  color: var(--color-bg);
+  transition: opacity 0.2s;
+}
+.site-cta:hover {
+  opacity: 0.88;
+}
+
+/* ---------------- showcase ---------------- */
+
+/* the colour behind the window; the glass picks it up */
+.demo-field {
+  position: absolute;
+  inset: -140px 0 -90px;
+  pointer-events: none;
+  background:
+    radial-gradient(44% 46% at 22% 42%, var(--demo), transparent 72%),
+    radial-gradient(42% 50% at 82% 58%, color-mix(in oklab, var(--demo) 55%, #4a3bff), transparent 74%);
+  filter: blur(50px);
+  opacity: 0.8;
+  mask-image: linear-gradient(180deg, transparent, #000 24%, #000 76%, transparent);
+}
+:root[data-mode="light"] .demo-field {
+  opacity: 0.6;
+}
+@property --demo {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #6ea8fe;
+}
+[data-demo] {
+  transition: --demo 0.7s ease;
+}
+[data-demo="chat"] {
+  --demo: var(--c-chat);
+}
+[data-demo="code"] {
+  --demo: var(--c-code);
+}
+[data-demo="plan"] {
+  --demo: var(--c-plan);
+}
+[data-demo="cowork"] {
+  --demo: var(--c-cowork);
+}
+[data-demo="buddy"] {
+  --demo: var(--c-buddy);
+}
+
+.demo-tabs {
+  display: flex;
+  max-width: 100%;
+  gap: 2px;
+  overflow-x: auto;
+  padding: 5px;
+  border-radius: 999px;
+  scrollbar-width: none;
+}
+.demo-tab {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 42px;
+  padding-inline: 18px;
+  border-radius: 999px;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--color-muted);
+  transition:
+    background-color 0.2s,
+    color 0.2s;
+}
+.demo-tab:hover {
+  color: var(--color-fg);
+}
+.demo-tab.is-on {
+  background: var(--color-fg);
+  color: var(--color-bg);
+}
+.demo-window {
+  display: flex;
+  height: 590px;
+  overflow: hidden;
+  border-radius: 28px;
+  background-color: color-mix(in srgb, var(--color-panel) 74%, transparent);
+  -webkit-backdrop-filter: blur(30px) saturate(170%);
+  backdrop-filter: blur(30px) saturate(170%);
+}
+.demo-view {
+  animation: plain-in 0.3s ease-out both;
+}
+.demo-in,
+.demo-drop {
+  animation: demo-in 0.32s var(--ease-out) both;
+}
+.demo-drop {
+  animation-name: demo-drop;
+}
+.demo-line {
+  animation: demo-line 0.3s ease-out both;
+}
+.demo-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: -0.12em;
+  background: currentColor;
+}
+@keyframes demo-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@keyframes demo-drop {
+  from {
+    opacity: 0;
+    transform: translate(-18px, -6px);
+  }
+}
+@keyframes demo-line {
+  from {
+    opacity: 0;
+    clip-path: inset(0 100% 0 0);
+  }
+}
+@media (max-width: 767px) {
+  .demo-window {
+    height: auto;
+    min-height: 640px;
+  }
+  .demo-tabs {
+    width: 100%;
+    border-radius: 22px;
+  }
+  .demo-tab {
+    height: 44px;
+    flex: 1 0 auto;
+    justify-content: center;
+    padding-inline: 8px;
+    font-size: 14px;
+  }
+}
+
+/* ---------------- where your data goes ---------------- */
+
+.data-lines {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-around;
+  padding-block: 18%;
+}
+.data-lines i {
+  height: 2px;
+  background: repeating-linear-gradient(90deg, var(--color-faint) 0 6px, transparent 6px 14px);
+  background-size: 14px 2px;
+  animation: data-flow 0.9s linear infinite;
+  transition: opacity 0.3s;
+}
+.data-lines i:nth-child(2) {
+  opacity: 0.45;
+  animation-duration: 2.4s;
+}
+.data-lines[data-local="true"] i:first-child {
+  opacity: 0;
+}
+@keyframes data-flow {
+  to {
+    background-position-x: 14px;
+  }
+}
+@media (max-width: 1023px) {
+  .data-lines {
+    flex-direction: row;
+    padding: 0 20%;
+  }
+  .data-lines i {
+    width: 2px;
+    height: 44px;
+    background: repeating-linear-gradient(180deg, var(--color-faint) 0 6px, transparent 6px 14px);
+    background-size: 2px 14px;
+    animation-name: data-flow-y;
+  }
+  @keyframes data-flow-y {
+    to {
+      background-position-y: 14px;
+    }
+  }
+}
+
+/* ---------------- a buddy's day ---------------- */
+
+.buddy-day {
+  position: relative;
+  display: grid;
+  grid-template-columns: 150px 1fr;
+  column-gap: 20px;
+  align-items: center;
+  padding-top: 26px;
+}
+.buddy-row {
+  position: relative;
+  height: 100%;
+  border-bottom: 1px solid var(--color-line);
+  background: repeating-linear-gradient(90deg, var(--color-line) 0 1px, transparent 1px 25%);
+}
+.buddy-row i {
+  position: absolute;
+  top: 50%;
+  width: 9px;
+  height: 22px;
+  margin-top: -11px;
+  border-radius: 5px;
+  opacity: 0.32;
+}
+.buddy-row i[data-past="true"] {
+  opacity: 1;
+}
+.buddy-now-layer {
+  position: absolute;
+  inset: 0 0 24px 170px;
+  pointer-events: none;
+}
+.buddy-now {
+  position: absolute;
+  inset-block: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--color-fg);
+}
+.buddy-now span {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 1px 9px;
+  border-radius: 999px;
+  background: var(--color-fg);
+  color: var(--color-bg);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  .buddy-day {
+    grid-template-columns: 104px 1fr;
+    column-gap: 10px;
+  }
+  .buddy-now-layer {
+    left: 114px;
+  }
+  .buddy-row i {
+    width: 4px;
+    border-radius: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    scroll-behavior: auto;
+  }
+  .demo-view,
+  .demo-in,
+  .demo-drop,
+  .demo-line,
+  .data-lines i {
+    animation: none;
+  }
+  [data-demo] {
+    transition: none;
+  }
+}

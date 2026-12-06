@@ -1,0 +1,14 @@
+node_modules
+dist
+dist-desktop
+release
+.env*
+*.zip
+*.tsbuildinfo
+.vercel
+legacy-v1
+graphify-out
+.claude/settings.local.json
+# server-only keys: shipped to Vercel in the deploy ZIP, never committed
+server-secrets
+electron/server

@@ -1,0 +1,446 @@
+/* ============================================================
+   Spark Studio desktop — Electron main process.
+
+   • Serves the workspace from app://spark/ (a private, secure origin), never
+     from a web server, and never shows the public website.
+   • Runs the Local Bridge engine (terminal, files, stdio MCP servers, SparkBuddy
+     schedules, Telegram) in this process. The page talks to it over IPC, so no
+     port is opened and there is nothing to pair.
+   • Lives in the system tray, so SparkBuddies keep working with the window closed.
+
+   Security model
+   • contextIsolation + sandbox, no Node in the page. Only the top frame of
+     app://spark may use IPC: AI-generated previews run in sandboxed iframes with
+     an opaque origin and are refused.
+   • Every terminal command / file write is approved in Spark Studio's permission
+     cards first (Settings → Permissions), exactly as with the standalone bridge.
+   • Folder sync only reaches folders picked in a native dialog.
+   ============================================================ */
+
+const { app, BrowserWindow, Menu, Notification, Tray, dialog, ipcMain, nativeImage, net, powerSaveBlocker, protocol, session, shell } = require("electron");
+const { randomBytes } = require("node:crypto");
+const { execFile } = require("node:child_process");
+const fs = require("node:fs");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+const { createFiles } = require("./files.cjs");
+const { googleSignIn } = require("./google.cjs");
+
+const ORIGIN = "app://spark";
+const DEV_URL = app.isPackaged ? "" : process.env.SPARK_DEV_URL || (process.argv.includes("--spark-dev") ? "http://localhost:5199" : "");
+const ROOT = path.join(__dirname, "..");
+const DIST = path.join(ROOT, "dist-desktop");
+/** web search runs on Spark's server, which holds the search key */
+const WEB = "https://sparkstudioai.vercel.app";
+/** proves a request came from the app's own page (previews never see it) */
+const PAGE_TOKEN = randomBytes(24).toString("base64url");
+
+const icon = (name) => nativeImage.createFromPath(path.join(__dirname, "assets", name));
+
+let win = null;
+let tray = null;
+let quitting = false;
+let bridge = null;
+let blocker = null;
+
+app.setAppUserModelId("ai.sparkstudio.desktop");
+protocol.registerSchemesAsPrivileged([{ scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true, codeCache: true } }]);
+
+/* ---------------- preferences ---------------- */
+
+const PREFS_FILE = () => path.join(app.getPath("userData"), "desktop.json");
+let prefs = { closeToTray: true, projectsFolder: "", folders: [], trayHintShown: false };
+
+function loadPrefs() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(PREFS_FILE(), "utf8"));
+    prefs = { ...prefs, ...raw, folders: Array.isArray(raw.folders) ? raw.folders.filter((f) => typeof f === "string") : [] };
+  } catch {
+    /* first launch */
+  }
+}
+function savePrefs(patch) {
+  prefs = { ...prefs, ...patch };
+  try {
+    fs.mkdirSync(path.dirname(PREFS_FILE()), { recursive: true });
+    fs.writeFileSync(PREFS_FILE(), JSON.stringify(prefs, null, 2));
+  } catch (e) {
+    console.error("could not save preferences:", e.message);
+  }
+}
+
+/** the suggested projects folder: Documents/Spark Studio Projects */
+const suggestedFolder = () => path.join(app.getPath("documents"), "Spark Studio Projects");
+const isDir = (p) => {
+  try {
+    return fs.statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+};
+const workingDir = () => (prefs.projectsFolder && isDir(prefs.projectsFolder) ? prefs.projectsFolder : app.getPath("home"));
+
+const files = createFiles({
+  granted: () => prefs.folders,
+  grant: (p) => !prefs.folders.includes(p) && savePrefs({ folders: [...prefs.folders, p] }),
+  trash: (p) => shell.trashItem(p),
+});
+
+/* ---------------- app://spark ---------------- */
+
+const apiModules = {};
+async function apiHandler(name) {
+  apiModules[name] ??= (await import(pathToFileURL(path.join(__dirname, "server", `${name}.mjs`)).href)).default;
+  return apiModules[name];
+}
+
+const jsonResponse = (status, body) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
+const bodyOf = async (request) => (request.method === "GET" || request.method === "HEAD" ? undefined : await request.arrayBuffer());
+
+const DROP_RESPONSE = new Set(["content-encoding", "content-length", "transfer-encoding", "set-cookie", "connection"]);
+function relay(res) {
+  const headers = new Headers();
+  res.headers.forEach((v, k) => !DROP_RESPONSE.has(k.toLowerCase()) && headers.set(k, v));
+  headers.set("cache-control", "no-store");
+  const empty = res.status === 204 || res.status === 205 || res.status === 304;
+  return new Response(empty ? null : res.body, { status: res.status, statusText: res.statusText, headers });
+}
+
+/** only the app's own page knows the token: previews (sandboxed iframes) are refused */
+const fromOurPage = (request) => request.headers.get("x-spark-page") === PAGE_TOKEN;
+
+/** CORS-free HTTP for the app: AI providers, GitHub, Google, Supabase, Ollama on localhost… */
+async function handleNet(request) {
+  let url;
+  let headers;
+  try {
+    url = new URL(decodeURIComponent(request.headers.get("x-spark-url") ?? ""));
+    headers = JSON.parse(decodeURIComponent(request.headers.get("x-spark-headers") || "%7B%7D"));
+  } catch {
+    return jsonResponse(400, { error: "bad request" });
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return jsonResponse(400, { error: "only http(s) addresses are allowed" });
+  try {
+    return relay(await net.fetch(url.toString(), { method: request.method, headers, body: await bodyOf(request), credentials: "omit", signal: request.signal }));
+  } catch (e) {
+    // surfaces as a network error in the page, like a normal failed fetch
+    console.error(`[net] ${url.host}: ${e.message}`);
+    return Response.error();
+  }
+}
+
+async function handleApi(request, url) {
+  const name = url.pathname.slice("/api/".length);
+  if (name === "search") {
+    try {
+      return relay(await net.fetch(`${WEB}/api/search${url.search}`, { credentials: "omit", signal: request.signal }));
+    } catch {
+      return jsonResponse(502, { error: "Couldn't reach Spark's search service. Check your internet connection." });
+    }
+  }
+  if (name === "fetch-page" || name === "mcp-proxy") {
+    const handler = await apiHandler(name);
+    // a plain http URL, so the shared handler's checks behave as they do on the web
+    return handler.fetch(new Request(`http://spark.desktop${url.pathname}${url.search}`, { method: request.method, headers: { "content-type": request.headers.get("content-type") ?? "" }, body: await bodyOf(request) }));
+  }
+  return jsonResponse(404, { error: "not found" });
+}
+
+async function handleRequest(request) {
+  const url = new URL(request.url);
+  if (url.host !== "spark") return new Response("not found", { status: 404 });
+  if (url.pathname === "/__net" || url.pathname.startsWith("/api/")) {
+    if (!fromOurPage(request)) return jsonResponse(403, { error: "forbidden" });
+    return url.pathname === "/__net" ? handleNet(request) : handleApi(request, url);
+  }
+  const p = url.pathname === "/" ? "/desktop.html" : decodeURIComponent(url.pathname);
+  if (DEV_URL) return net.fetch(`${DEV_URL}${p}${url.search}`, { headers: request.headers, bypassCustomProtocolHandlers: true });
+  const file = path.normalize(path.join(DIST, p));
+  if (file !== DIST && !file.startsWith(DIST + path.sep)) return new Response("forbidden", { status: 403 });
+  try {
+    return await net.fetch(pathToFileURL(file).href);
+  } catch {
+    return new Response("not found", { status: 404 });
+  }
+}
+
+/* ---------------- window ---------------- */
+
+const ourUrl = (u) => typeof u === "string" && (u === ORIGIN || u.startsWith(`${ORIGIN}/`));
+
+function openOutside(url) {
+  if (/^(https?|mailto):/i.test(url)) void shell.openExternal(url);
+}
+
+function createWindow({ hidden = false } = {}) {
+  win = new BrowserWindow({
+    width: 1380,
+    height: 880,
+    minWidth: 860,
+    minHeight: 600,
+    show: false,
+    title: "Spark Studio",
+    icon: icon("icon.png"),
+    backgroundColor: "#1e1e21",
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, "preload.cjs"),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      webviewTag: false,
+      // agents, schedules and streams keep full speed while the window is in the tray
+      backgroundThrottling: false,
+    },
+  });
+  if (!hidden) win.once("ready-to-show", () => win?.show());
+
+  const wc = win.webContents;
+  wc.setWindowOpenHandler(({ url }) => {
+    openOutside(url);
+    return { action: "deny" };
+  });
+  wc.on("will-navigate", (e, url) => {
+    if (ourUrl(url)) return;
+    e.preventDefault();
+    openOutside(url);
+  });
+  wc.on("render-process-gone", (_e, d) => {
+    if (d.reason !== "clean-exit" && !quitting) win?.reload();
+  });
+  wc.on("context-menu", (_e, p) => {
+    if (!p.isEditable && !p.selectionText) return;
+    Menu.buildFromTemplate([
+      ...(p.misspelledWord ? p.dictionarySuggestions.slice(0, 4).map((w) => ({ label: w, click: () => wc.replaceMisspelling(w) })).concat({ type: "separator" }) : []),
+      ...(p.isEditable ? [{ role: "cut" }] : []),
+      { role: "copy" },
+      ...(p.isEditable ? [{ role: "paste" }, { role: "selectAll" }] : []),
+    ]).popup();
+  });
+
+  win.on("close", (e) => {
+    if (quitting || !prefs.closeToTray || !tray) return;
+    e.preventDefault();
+    win.hide();
+    if (!prefs.trayHintShown) {
+      savePrefs({ trayHintShown: true });
+      new Notification({ title: "Spark Studio is still running", body: "Your SparkBuddies keep working. Right-click the tray icon to quit.", icon: icon("icon.png") }).show();
+    }
+  });
+  win.on("closed", () => {
+    win = null;
+  });
+  void win.loadURL(`${ORIGIN}/`);
+}
+
+function showWindow() {
+  if (!win) return createWindow();
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+/* ---------------- tray ---------------- */
+
+const loginItem = () => app.getLoginItemSettings({ args: ["--hidden"] }).openAtLogin;
+const setLoginItem = (on) => app.setLoginItemSettings({ openAtLogin: !!on, args: ["--hidden"] });
+const canLoginItem = () => app.isPackaged && process.platform !== "linux";
+
+function trayMenu() {
+  tray?.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: "Open Spark Studio", click: showWindow },
+      { type: "separator" },
+      { label: "Keep running when the window is closed", type: "checkbox", checked: prefs.closeToTray, click: (i) => savePrefs({ closeToTray: i.checked }) },
+      ...(canLoginItem() ? [{ label: "Start when I sign in", type: "checkbox", checked: loginItem(), click: (i) => setLoginItem(i.checked) }] : []),
+      { type: "separator" },
+      { label: "Quit Spark Studio", click: () => app.quit() },
+    ])
+  );
+}
+
+function createTray() {
+  try {
+    const img = icon(process.platform === "darwin" ? "trayTemplate.png" : "tray.png");
+    if (process.platform === "darwin") img.setTemplateImage(true);
+    tray = new Tray(img);
+    tray.setToolTip("Spark Studio");
+    tray.on("click", () => (process.platform === "darwin" ? undefined : showWindow()));
+    trayMenu();
+  } catch (e) {
+    // some Linux desktops have no tray: closing the window then quits
+    console.error("no system tray:", e.message);
+    tray = null;
+  }
+}
+
+/* ---------------- permissions ---------------- */
+
+const APP_PERMISSIONS = new Set(["notifications", "clipboard-read", "clipboard-sanitized-write", "fullscreen", "pointerLock", "screen-wake-lock", "fileSystem"]);
+const FRAME_PERMISSIONS = new Set(["fullscreen", "pointerLock"]);
+
+function setupPermissions() {
+  const ok = (permission, url, mainFrame) => (mainFrame && ourUrl(url) ? APP_PERMISSIONS : FRAME_PERMISSIONS).has(permission);
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, done, d) => done(ok(permission, d.requestingUrl, d.isMainFrame)));
+  session.defaultSession.setPermissionCheckHandler((_wc, permission, origin, d) => ok(permission, d.requestingUrl ?? origin, d.isMainFrame && (origin === ORIGIN || origin === `${ORIGIN}/`)));
+}
+
+/* ---------------- IPC ---------------- */
+
+function trusted(event) {
+  const f = event.senderFrame;
+  return !!win && !!f && f === win.webContents.mainFrame && ourUrl(f.url);
+}
+function handle(channel, fn) {
+  ipcMain.handle(channel, (event, ...args) => {
+    if (!trusted(event)) throw new Error("forbidden");
+    return fn(...args);
+  });
+}
+
+function desktopState() {
+  return {
+    closeToTray: prefs.closeToTray,
+    openAtLogin: canLoginItem() ? loginItem() : false,
+    canOpenAtLogin: canLoginItem(),
+    tray: !!tray,
+    projectsFolder: prefs.projectsFolder,
+    suggestedFolder: suggestedFolder(),
+  };
+}
+
+function setupIpc() {
+  ipcMain.on("spark:init", (event) => {
+    event.returnValue = trusted(event) ? { version: app.getVersion(), platform: process.platform, arch: process.arch, pageToken: PAGE_TOKEN } : null;
+  });
+
+  handle("bridge", async (route, body) => {
+    // errors cross IPC as data: Electron would otherwise prefix every message
+    try {
+      if (!bridge) return { ok: false, error: "The Local Bridge is still starting." };
+      return { ok: true, data: await bridge.handle(String(route), body) };
+    } catch (e) {
+      return { ok: false, error: bridge.errorText(e) };
+    }
+  });
+
+  handle("state", () => desktopState());
+  handle("prefs", (patch) => {
+    if (typeof patch?.closeToTray === "boolean") savePrefs({ closeToTray: patch.closeToTray });
+    if (typeof patch?.openAtLogin === "boolean" && canLoginItem()) setLoginItem(patch.openAtLogin);
+    trayMenu();
+    return desktopState();
+  });
+
+  /** native folder picker; the chosen folder becomes readable/writable by folder sync */
+  handle("folder:pick", async (opts) => {
+    const r = await dialog.showOpenDialog(win, { title: opts?.title || "Choose a folder", defaultPath: workingDir(), properties: ["openDirectory", "createDirectory"] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    return files.grant(r.filePaths[0]);
+  });
+  /** projects folder: where terminal commands start. "suggested" creates Documents/Spark Studio Projects */
+  handle("folder:projects", async (choice) => {
+    let folder = null;
+    if (choice === "suggested") {
+      fs.mkdirSync(suggestedFolder(), { recursive: true });
+      folder = suggestedFolder();
+    } else {
+      const r = await dialog.showOpenDialog(win, { title: "Choose your projects folder", defaultPath: app.getPath("documents"), properties: ["openDirectory", "createDirectory"] });
+      folder = r.canceled ? null : r.filePaths[0];
+    }
+    if (folder) {
+      files.grant(folder);
+      savePrefs({ projectsFolder: folder });
+      bridge?.configure({ root: workingDir() });
+    }
+    return desktopState();
+  });
+  handle("folder:op", (root, op, parts, data) => files.run(root, op, parts, data));
+  handle("folder:reveal", (p) => {
+    if (typeof p === "string" && isDir(p)) void shell.openPath(p);
+  });
+
+  handle("google", async (opts) => {
+    try {
+      return { ok: true, data: await googleSignIn(opts, (u) => shell.openExternal(u)) };
+    } catch (e) {
+      return { ok: false, error: e.message };
+    }
+  });
+
+  /** a run is going: don't let the computer sleep in the middle of it */
+  handle("busy", (on, label) => {
+    if (on && blocker == null) blocker = powerSaveBlocker.start("prevent-app-suspension");
+    if (!on && blocker != null) {
+      powerSaveBlocker.stop(blocker);
+      blocker = null;
+    }
+    tray?.setToolTip(on ? `Spark Studio: ${String(label || "working").slice(0, 80)}` : "Spark Studio");
+  });
+  handle("window:show", () => showWindow());
+}
+
+/* ---------------- Local Bridge engine ---------------- */
+
+/** apps started from Finder / a desktop launcher get a minimal PATH: npx, git, uvx would be missing */
+function fixPath() {
+  if (process.platform === "win32" || !app.isPackaged) return Promise.resolve();
+  return new Promise((resolve) => {
+    execFile(process.env.SHELL || "/bin/sh", ["-ilc", 'printf "__SPARK__%s__SPARK__" "$PATH"'], { timeout: 5000 }, (_e, out) => {
+      const m = /__SPARK__(.+?)__SPARK__/s.exec(String(out ?? ""));
+      if (m) process.env.PATH = m[1];
+      resolve();
+    });
+  });
+}
+
+async function startBridge() {
+  await fixPath();
+  const engine = await import(pathToFileURL(path.join(ROOT, "packages", "spark-bridge", "core.js")).href);
+  // separate state from the standalone CLI, so both can exist on one machine
+  engine.configure({ root: workingDir(), stateDir: path.join(app.getPath("userData"), "bridge"), host: "desktop" });
+  await engine.start();
+  bridge = engine;
+}
+
+/* ---------------- menu ---------------- */
+
+function setupMenu() {
+  const mac = process.platform === "darwin";
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      ...(mac ? [{ role: "appMenu" }] : [{ label: "File", submenu: [{ label: "Close window", accelerator: "Ctrl+W", role: "close" }, { type: "separator" }, { label: "Quit", accelerator: "Ctrl+Q", click: () => app.quit() }] }]),
+      { role: "editMenu" },
+      { role: "viewMenu" },
+      { role: "windowMenu" },
+      { role: "help", submenu: [{ label: "Spark Studio website", click: () => openOutside(WEB) }] },
+    ])
+  );
+}
+
+/* ---------------- lifecycle ---------------- */
+
+if (!app.requestSingleInstanceLock()) app.quit();
+else {
+  app.on("second-instance", showWindow);
+  app.on("before-quit", () => {
+    quitting = true;
+  });
+  app.on("will-quit", () => bridge?.stop());
+  app.on("window-all-closed", () => {
+    if (process.platform !== "darwin") app.quit();
+  });
+  app.on("activate", showWindow);
+
+  app.whenReady().then(async () => {
+    loadPrefs();
+    protocol.handle("app", handleRequest);
+    setupPermissions();
+    setupIpc();
+    setupMenu();
+    createTray();
+    const started = startBridge().catch((e) => console.error("Local Bridge failed to start:", e));
+    createWindow({ hidden: process.argv.includes("--hidden") && !!tray });
+    await started;
+  });
+}

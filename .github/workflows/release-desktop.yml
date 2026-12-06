@@ -1,0 +1,65 @@
+# Push a version tag (git tag v4.0.0 && git push origin v4.0.0) to build the desktop
+# app for Windows, macOS and Linux and attach the installers to a GitHub Release.
+# "Run workflow" builds them without making a release (download them from the run).
+name: Release desktop app
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, os: windows-latest, files: "release/Spark-Studio-*.exe" }
+          - { name: macOS, os: macos-latest, files: "release/Spark-Studio-macOS.dmg" }
+          - { name: Linux, os: ubuntu-latest, files: "release/Spark-Studio-Linux.AppImage" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Match the app version to the tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: npm version "${GITHUB_REF_NAME#v}" --no-git-tag-version --allow-same-version
+      - name: Build the installer
+        run: npm run desktop:build
+        env:
+          # no paid signing certificate: Windows builds are unsigned, macOS builds are ad-hoc signed
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.name }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          pattern: desktop-*
+          merge-multiple: true
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "Spark Studio ${GITHUB_REF_NAME#v}" --generate-notes --verify-tag
+          gh release upload "$GITHUB_REF_NAME" out/* --clobber

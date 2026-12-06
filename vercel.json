@@ -1,0 +1,32 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "vite",
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
+  "installCommand": "npm install",
+  "functions": {
+    "api/proxy.ts": {
+      "maxDuration": 300
+    },
+    "api/search.ts": {
+      "maxDuration": 30,
+      "includeFiles": "server-secrets/**"
+    },
+    "api/fetch-page.ts": {
+      "maxDuration": 30
+    },
+    "api/mcp-proxy.ts": {
+      "maxDuration": 120
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/api/proxy/(.*)",
+      "destination": "/api/proxy?__path=$1"
+    },
+    {
+      "source": "/((?!api/).*)",
+      "destination": "/index.html"
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#09090b" />
+    <meta name="description" content="Spark Studio — a multi-provider agentic AI studio. Bring your own key, pick any model, and watch the agent plan, write and sync files to your disk." />
+    <title>Spark Studio</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <!-- Spark Studio desktop workspace (Electron). The public website is index.html. -->
+    <script>
+      // apply the saved theme before first paint (no flash of the default theme)
+      try {
+        var r = document.documentElement;
+        var t = localStorage.getItem("spark.v2.theme") || "ash";
+        var m = localStorage.getItem("spark.v2.mode") || (t === "light" ? "light" : "dark");
+        r.dataset.theme = t;
+        r.dataset.mode = m;
+        r.dataset.glass = localStorage.getItem("spark.v2.glass") || "on";
+        if (t === "custom") {
+          var v = localStorage.getItem("spark.v2.themevars") || "";
+          v.split(";").forEach(function (d) {
+            var i = d.indexOf(":");
+            if (i > 0) r.style.setProperty(d.slice(0, i), d.slice(i + 1));
+          });
+        }
+        if (m === "light") r.classList.remove("dark");
+      } catch (e) {}
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -1,0 +1,40 @@
+/* The only door between the Spark Studio page and the desktop (see main.cjs). */
+
+const { contextBridge, ipcRenderer } = require("electron");
+
+const init = ipcRenderer.sendSync("spark:init");
+
+/** Local Bridge engine route, e.g. bridge("POST /exec", { command }) */
+async function bridge(route, body) {
+  const r = await ipcRenderer.invoke("bridge", route, body);
+  if (!r.ok) throw new Error(r.error);
+  return r.data;
+}
+
+if (init) {
+  contextBridge.exposeInMainWorld("sparkDesktop", {
+    version: init.version,
+    platform: init.platform,
+    arch: init.arch,
+    pageToken: init.pageToken,
+
+    bridge,
+    terminal: { run: (command, opts = {}) => bridge("POST /exec", { ...opts, command }) },
+    fs: {
+      read: (path) => bridge("POST /fs/read", { path }),
+      write: (path, content) => bridge("POST /fs/write", { path, content }),
+      list: (path) => bridge("POST /fs/list", { path }),
+    },
+
+    state: () => ipcRenderer.invoke("state"),
+    setPrefs: (patch) => ipcRenderer.invoke("prefs", patch),
+    pickFolder: (title) => ipcRenderer.invoke("folder:pick", { title }),
+    chooseProjectsFolder: (choice) => ipcRenderer.invoke("folder:projects", choice),
+    folderOp: (root, op, parts, data) => ipcRenderer.invoke("folder:op", root, op, parts, data),
+    revealFolder: (path) => ipcRenderer.invoke("folder:reveal", path),
+
+    googleSignIn: (opts) => ipcRenderer.invoke("google", opts),
+    setBusy: (on, label) => ipcRenderer.invoke("busy", !!on, label),
+    showWindow: () => ipcRenderer.invoke("window:show"),
+  });
+}

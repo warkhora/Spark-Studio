@@ -1,0 +1,2225 @@
+/* ============================================================
+   Application store (zustand).
+   Owns: settings, sessions, workspace, disk link, artifacts, ledger,
+   live HUD + transient UI. All agent runs go through `startRun`.
+   ============================================================ */
+
+import { create } from "zustand";
+import { runAgent } from "@/core/agent/engine";
+import type { AgentHost, Capability } from "@/core/agent/executor";
+import { buildSystem, COMPACT_PROMPT, SUBAGENT_SYSTEM } from "@/core/agent/prompts";
+import {
+  bridgeMcpTools,
+  bridgeStatus,
+  bridgeSyncBuddies,
+  bridgeTakeInbox,
+  bridgeTelegramAsk,
+  bridgeTelegramDecision,
+  bridgeTelegramNotify,
+  bridgeTelegramResolve,
+  DEFAULT_REMOTE,
+  type BuddySnapshot,
+  type InboxItem,
+  type RemoteConfig,
+} from "@/core/connectors/bridge";
+import { listMcpTools } from "@/core/connectors/mcp";
+import { buildConnectorTools, connectorPrompt, type ConnectorTool } from "@/core/connectors/registry";
+import { normalizeConnectors, type BridgeStatus, type ConnectorSettings } from "@/core/connectors/types";
+import { completeOnce, streamTurn } from "@/core/llm/client";
+import { discoverProject, matchSkills, skillSlug, skillsPrompt, slashSkill, type Skill } from "@/core/skills/skills";
+import { effortSupport, resolveEffort, type Effort } from "@/core/effort";
+import { LlmError } from "@/core/llm/errors";
+import { validateKey, type ValidationResult } from "@/core/llm/validate";
+import { prefersTextTools, supportsVision } from "@/core/models";
+import { cacheSavings, costOf, formatUsd, priceFor } from "@/core/pricing";
+import {
+  defOf,
+  isValidKey,
+  kindOf,
+  labelOf,
+  modelListFor,
+  newCustomKey,
+  prettyModel,
+  type ProviderConfig,
+  type ProviderKey,
+} from "@/core/providers";
+import { clearTick, holdWakeLock, isHidden, onVisibility, releaseWakeLock, tickInterval, tickTimeout } from "@/core/runtime/clock";
+import { meter, type MeterSnapshot } from "@/core/runtime/meter";
+import { apiFetch, desktop } from "@/core/platform";
+import { nativePath } from "@/core/workspace/native";
+import { brandIconUrl, NOTIF_PROMPTED_KEY, osNotify, requestNotifications } from "@/core/runtime/notify";
+import { BUILTIN_THEMES, normalizeCustomTheme, type CustomTheme, type ThemeId } from "@/core/theme";
+import { runJavaScript } from "@/core/runtime/sandbox";
+import type {
+  Artifact,
+  Attachment,
+  Block,
+  BuddyConfig,
+  ChatMsg,
+  CompareSide,
+  QuestionAnswer,
+  LedgerEntry,
+  MemoryItem,
+  Mode,
+  PlanStep,
+  Session,
+  Source,
+  UiMessage,
+  Usage,
+} from "@/core/types";
+import { BUDDY_SCHEDULE_MS, buddyEmoji, emptyUsage, newBuddyConfig } from "@/core/types";
+import {
+  diskSupported,
+  ensurePermission,
+  forgetRecentFolder,
+  getSyncRoot,
+  importFolder,
+  loadRecentHandle,
+  makeDiskDir,
+  migrateLegacyHandle,
+  onSync,
+  pickFolder,
+  queueDelete,
+  queueWrite,
+  readDiskFile,
+  recentFolders,
+  rememberFolder,
+  setSyncRoot,
+  type DirHandle,
+  type RecentFolder,
+} from "@/core/workspace/disk";
+import { treeString, type Files } from "@/core/workspace/vfs";
+import { previewStorageKey } from "@/ui/previewBuild";
+import { probePreview } from "@/ui/previewProbe";
+import { KEYS, load, remove, save } from "./persist";
+
+/* ---------------- types ---------------- */
+
+export type ToolMode = "auto" | "native" | "text";
+export type PanelTab = "files" | "preview" | "artifact";
+export type { CustomTheme, ThemeId };
+export type SearchMode = "spark" | "provider";
+export type PermLevel = "ask" | "allow";
+export type Permissions = Record<Capability, PermLevel>;
+
+export interface SpendAlerts {
+  /** USD thresholds; null = disabled */
+  prompt: number | null;
+  session: number | null;
+  lifetime: number | null;
+  /** lifetime threshold already notified (fires once per crossing) */
+  lifetimeNotified: number | null;
+}
+
+export interface Settings {
+  /** provider KEY: a built-in id, or "custom:<slug>" for custom presets */
+  provider: ProviderKey;
+  providers: Record<string, ProviderConfig>;
+  models: Record<string, string>;
+  /** web access on/off (Spark tools or provider-native, per searchMode) */
+  webSearch: boolean;
+  searchMode: SearchMode;
+  /** Settings → Local & Sandbox Permissions */
+  permissions: Permissions;
+  /** Settings → Usage & Alerts */
+  alerts: SpendAlerts;
+  /** default reasoning effort (per-session override in the composer) */
+  effort: Effort;
+  theme: ThemeId;
+  /** Settings → Appearance: translucent liquid-glass surfaces (off = solid flat cards) */
+  liquidGlass: boolean;
+  /** Settings → Appearance → Create Custom Theme (saved gradients) */
+  customThemes: CustomTheme[];
+  version: number;
+  autoApproveEdits: boolean;
+  toolMode: ToolMode;
+  subagentModel: string;
+  /** Settings → Memory: share a lightweight preference profile across sessions (opt-in) */
+  crossSessionMemory: boolean;
+  /** the cross-session profile: high-level preferences only, never code or transcripts */
+  memory: MemoryItem[];
+  /** Settings → Connectors */
+  connectors: ConnectorSettings;
+  /** Settings → Skills: the global skills library */
+  skills: Skill[];
+  /** multi-model compare: the two contenders (provider key + model id) */
+  compare: { a: CompareSlot; b: CompareSlot };
+  /** SparkBuddy → Remote Control (Telegram via the Local Bridge) */
+  remote: RemoteConfig;
+}
+
+export interface CompareSlot {
+  provider: ProviderKey;
+  model: string;
+}
+
+export interface Toast {
+  id: string;
+  text: string;
+  tone: "info" | "success" | "error";
+  /** "notice" = a context-aware event toast (bottom-right, clickable) */
+  kind?: "notice";
+  title?: string;
+  /** session / SparkBuddy to open when clicked */
+  target?: string | null;
+  /** "studio" (brand logo) or a buddy icon */
+  icon?: string;
+}
+
+/** something worth telling the user about (routed by notify: OS / in-app toast / nothing) */
+export interface NotifyEvent {
+  kind: "done" | "failed" | "paused" | "approval" | "question" | "spend" | "compare";
+  title: string;
+  body: string;
+  sessionId?: string | null;
+}
+
+interface DiskState {
+  name: string | null;
+  connected: boolean;
+  /** the session the folder is attached to — other sessions never see it */
+  owner: string | null;
+  syncing: number;
+}
+
+interface State {
+  settings: Settings;
+  sessions: Session[];
+  activeId: string;
+  /** the ACTIVE session's workspace (every session has its own, see filesOf) */
+  files: Files;
+  disk: DiskState;
+  /** previously connected folders (names only; handles live in IndexedDB) */
+  recentFolders: RecentFolder[];
+  artifacts: Artifact[];
+  activeArtifact: string | null;
+  panel: PanelTab | null;
+  openFile: string | null;
+  ledger: LedgerEntry[];
+  running: string | null; // session id currently running
+  hud: MeterSnapshot;
+  hidden: boolean;
+  toasts: Toast[];
+  modal: "settings" | "usage" | null;
+  settingsTab: "providers" | "agent" | "permissions" | "connectors" | "skills" | "alerts" | "appearance" | "desktop" | "memory" | "data";
+  /** Local Bridge connection status (polled while enabled) */
+  bridge: BridgeStatus;
+  /** composer Compare toggle: the next prompt goes to Model A and Model B side by side */
+  compareOn: boolean;
+  /** a confirmation the UI should show (/clear) */
+  confirm: "clear" | null;
+  /** bumped to force the preview iframe to reload */
+  previewNonce: number;
+  /** top-level view: the Studio (chats/code/plan/cowork) or SparkBuddy (agents) */
+  view: "studio" | "buddy";
+}
+
+interface Actions {
+  // settings
+  updateSettings(patch: Partial<Settings>): void;
+  setProviderConfig(id: ProviderKey, patch: Partial<ProviderConfig>): void;
+  removeProvider(id: ProviderKey): void;
+  validateProvider(id: ProviderKey): Promise<ValidationResult>;
+  addCustomProvider(): ProviderKey;
+  setModel(model: string): void;
+  setTheme(theme: ThemeId): void;
+  saveCustomTheme(t: CustomTheme): void;
+  deleteCustomTheme(id: string): void;
+  setSessionEffort(effort: Effort | undefined): void;
+  // sessions
+  newSession(mode?: Mode): void;
+  selectSession(id: string): void;
+  deleteSession(id: string): void;
+  setMode(mode: Mode): void;
+  // agent
+  send(text: string, attachments: Attachment[]): Promise<void>;
+  stop(): void;
+  answerAsk(messageId: string, blockId: string, answers: string[]): void;
+  decideApproval(blockId: string, approved: boolean): void;
+  decidePermission(blockId: string, decision: "once" | "forever" | "deny"): void;
+  /** continue a paused run from where it stopped */
+  resume(messageId: string): void;
+  setPermission(cap: Capability, level: PermLevel): void;
+  setAlerts(patch: Partial<SpendAlerts>): Promise<void>;
+  commitPlan(messageId: string): void;
+  compact(): Promise<void>;
+  /** ask_user_question answer */
+  answerQuestion(messageId: string, blockId: string, answer: QuestionAnswer): void;
+  /** reset the active session's conversation (files stay) */
+  clearHistory(): void;
+  setConfirm(c: State["confirm"]): void;
+  /** multi-model compare */
+  setCompareOn(on: boolean): void;
+  setCompareSlot(slot: "a" | "b", v: CompareSlot): void;
+  chooseCompare(messageId: string, index: number): void;
+  /** ask the agent to distill this session into a reusable SKILL.md */
+  saveWorkflowAsSkill(): void;
+  /** connectors */
+  updateConnectors(fn: (c: ConnectorSettings) => ConnectorSettings): void;
+  refreshBridge(): Promise<BridgeStatus>;
+  refreshMcpServer(id: string): Promise<void>;
+  refreshLocalMcp(id: string): Promise<void>;
+  /** skills library */
+  upsertSkill(skill: Skill): void;
+  deleteSkill(id: string): void;
+  // workspace (always scoped to the active session)
+  connectFolder(): Promise<void>;
+  connectRecentFolder(id: string): Promise<void>;
+  forgetRecentFolder(id: string): Promise<void>;
+  disconnectFolder(): Promise<void>;
+  setFileContent(path: string, content: string): void;
+  clearWorkspace(): void;
+  // ui
+  openPanel(tab: PanelTab | null): void;
+  openArtifact(id: string): void;
+  /** open the panel on Preview and reload the latest workspace state */
+  openPreview(): void;
+  setOpenFile(path: string | null): void;
+  toast(text: string, tone?: Toast["tone"]): void;
+  /** context-aware notification: OS when the tab isn't active, a toast when you're elsewhere in the app, nothing when you're watching */
+  notify(ev: NotifyEvent): void;
+  /** jump to a session or SparkBuddy (notification clicks) */
+  openTarget(sid: string): void;
+  dismissToast(id: string): void;
+  setModal(m: State["modal"], tab?: State["settingsTab"]): void;
+  // data
+  forgetMemory(id: string): void;
+  clearLedger(): void;
+  resetAll(): void;
+  // SparkBuddy
+  setView(v: State["view"]): void;
+  createBuddy(p?: Partial<BuddyConfig>): void;
+  /** turn the active (Cowork) session — context and files — into a SparkBuddy */
+  convertToBuddy(): void;
+  updateBuddy(sid: string, patch: Partial<BuddyConfig>): void;
+  /** start a buddy run (manual, scheduled, from Telegram, or leftover steering) */
+  runBuddy(sid: string, task?: string, source?: "manual" | "schedule" | "telegram" | "steer"): Promise<void>;
+  /** scheduler + daemon sync heartbeat (every ~20 s) */
+  buddyTick(): Promise<void>;
+}
+
+export type Store = State & Actions;
+
+/* ---------------- helpers ---------------- */
+
+const uid = () => (crypto.randomUUID?.() ?? Math.random().toString(36).slice(2)).replace(/-/g, "").slice(0, 12);
+
+const IDLE_HUD: MeterSnapshot = {
+  active: false,
+  phase: "idle",
+  input: 0,
+  output: 0,
+  cached: 0,
+  tps: null,
+  cost: null,
+  savings: null,
+  priced: false,
+  free: false,
+  elapsedMs: 0,
+  steps: 0,
+  label: "",
+};
+
+/** desktop app: the guided setup has been completed (or skipped) */
+export const SETUP_KEY = "spark_desktop_setup_complete";
+
+const DEFAULT_SETTINGS: Settings = {
+  provider: "openrouter",
+  providers: {},
+  models: { arena: "coding-router-preview", anthropic: "claude-opus-5-5", openrouter: "anthropic/claude-sonnet-5.5" },
+  webSearch: true,
+  searchMode: "spark",
+  // safe defaults: everything that changes or leaves the user's machine asks first
+  permissions: {
+    delete: "ask",
+    overwrite: "ask",
+    run_code: "ask",
+    web: "allow",
+    clipboard: "ask",
+    github_write: "ask",
+    database_write: "ask",
+    mcp: "ask",
+    local_system: "ask",
+    email_send: "ask",
+    drive_write: "ask",
+  },
+  alerts: { prompt: null, session: null, lifetime: null, lifetimeNotified: null },
+  effort: "auto",
+  theme: "ash",
+  liquidGlass: true,
+  customThemes: [],
+  version: 2,
+  autoApproveEdits: true,
+  toolMode: "auto",
+  subagentModel: "",
+  crossSessionMemory: false,
+  memory: [],
+  connectors: normalizeConnectors(undefined),
+  skills: [],
+  compare: { a: { provider: "openrouter", model: "" }, b: { provider: "openrouter", model: "" } },
+  remote: DEFAULT_REMOTE,
+};
+
+/* ---------------- per-session workspaces ----------------
+   Every session owns its files (and preview storage, and connected folder).
+   The active session's files live in React state; other sessions' files are
+   loaded lazily from their own localStorage key and cached here. */
+
+const fileKey = (sid: string) => `${KEYS.files}.${sid}`;
+/** files of sessions that are NOT active (loaded on demand) */
+const filesCache = new Map<string, Files>();
+/** inactive sessions whose cached files changed since the last save */
+const dirtyFiles = new Set<string>();
+/** the files object last written per session (skip unchanged writes) */
+const lastSavedFiles = new Map<string, Files>();
+
+function readSessionFiles(sid: string): Files {
+  const f = load<Files>(fileKey(sid), {});
+  lastSavedFiles.set(sid, f);
+  return f;
+}
+
+/** profile memory holds preferences, not payloads */
+function profileMemoryProblem(text: string): string | null {
+  if (text.length > 240) return "too long — keep it to one short sentence";
+  if (/```|<\/?[a-z][\w-]*[\s>]|=>|\bfunction\s*\(|\b(import|export)\s|[{};]\s*$/im.test(text) || text.split("\n").length > 2)
+    return "it looks like code or file contents";
+  return null;
+}
+
+function makeSession(mode: Mode = "code"): Session {
+  const t = Date.now();
+  return { id: uid(), title: "New session", mode, createdAt: t, updatedAt: t, messages: [], history: [] };
+}
+
+
+function loadSettings(): Settings {
+  const s = load<Partial<Settings>>(KEYS.settings, {});
+  const providers: Record<string, ProviderConfig> = { ...(s.providers ?? {}) };
+  const models: Record<string, string> = { ...DEFAULT_SETTINGS.models, ...(s.models ?? {}) };
+  let provider = s.provider as string | undefined;
+  // v1 → v2: the single "custom" provider becomes the first custom preset
+  if (providers.custom) {
+    providers["custom:default"] = { name: "Custom endpoint", ...providers.custom };
+    delete providers.custom;
+    if (models.custom) models["custom:default"] = models.custom;
+    delete models.custom;
+    if (provider === "custom") provider = "custom:default";
+  }
+  const migrated = (s.version ?? 1) < 2;
+  const customThemes = (Array.isArray(s.customThemes) ? s.customThemes : []).map(normalizeCustomTheme).filter((t): t is CustomTheme => !!t).slice(0, 24);
+  return {
+    ...DEFAULT_SETTINGS,
+    ...s,
+    provider: isValidKey(provider) ? provider : DEFAULT_SETTINGS.provider,
+    providers,
+    models,
+    // web tools became Spark's own and are on by default in v2
+    webSearch: migrated ? true : (s.webSearch ?? true),
+    customThemes,
+    theme: (BUILTIN_THEMES as string[]).includes(String(s.theme)) || customThemes.some((t) => t.id === s.theme) ? (s.theme as ThemeId) : "ash",
+    permissions: { ...DEFAULT_SETTINGS.permissions, ...(s.permissions ?? {}) },
+    alerts: { ...DEFAULT_SETTINGS.alerts, ...(s.alerts ?? {}) },
+    version: 2,
+    memory: Array.isArray(s.memory) ? s.memory : [],
+    connectors: normalizeConnectors(s.connectors),
+    skills: Array.isArray(s.skills) ? s.skills.filter((k) => k && typeof k.name === "string").map((k) => ({ ...k, source: "global" as const })) : [],
+    remote: { ...DEFAULT_REMOTE, ...(s.remote ?? {}) },
+    compare: {
+      a: { ...DEFAULT_SETTINGS.compare.a, ...(s.compare?.a ?? {}) },
+      b: { ...DEFAULT_SETTINGS.compare.b, ...(s.compare?.b ?? {}) },
+    },
+  };
+}
+
+function loadSessions(): { sessions: Session[]; activeId: string } {
+  const sessions = load<Session[]>(KEYS.sessions, []).filter((s) => s && Array.isArray(s.messages));
+  // a run interrupted by a reload / crash is resumable: its history was saved after each step
+  for (const s of sessions) for (const m of s.messages) if (m.status === "streaming") m.status = "paused";
+  if (!sessions.length) sessions.push(makeSession());
+  const active = load<string>(KEYS.active, sessions[0].id);
+  return { sessions, activeId: sessions.some((s) => s.id === active) ? active : sessions[0].id };
+}
+
+/* transient run plumbing (not in React state) */
+let controller: AbortController | null = null;
+const approvalWaiters = new Map<string, (ok: boolean) => void>();
+const permissionWaiters = new Map<string, (d: "once" | "forever" | "deny") => void>();
+/** SparkBuddy steering: messages typed while that buddy's run is working */
+const steering = new Map<string, string[]>();
+/** daemon inbox items not run yet (one runs per idle tick) */
+const inboxQueue: InboxItem[] = [];
+/** last daemon sync (ms) */
+let lastBuddySync = 0;
+const sleep = (ms: number) => new Promise<void>((r) => tickTimeout(() => r(), ms));
+
+/** a buddy only sees the connectors its scope allows */
+function scopeConnectors(c: ConnectorSettings, b: BuddyConfig): ConnectorSettings {
+  const sc = b.connectors;
+  return {
+    ...c,
+    github: { ...c.github, enabled: c.github.enabled && sc.github },
+    google: { ...c.google, enabled: c.google.enabled && sc.google },
+    supabase: { ...c.supabase, enabled: c.supabase.enabled && sc.supabase },
+    mcp: sc.mcp ? c.mcp : [],
+    bridge: { ...c.bridge, enabled: c.bridge.enabled && sc.bridge },
+  };
+}
+
+function buddyPrompt(b: BuddyConfig): string {
+  return [
+    `You are the SparkBuddy “${b.name}” — a persistent autonomous agent working for the user.`,
+    b.mission.trim() ? `Your mission (follow it on every run):\n${b.mission.trim()}` : "",
+    "Work autonomously: for multi-step work call create_plan first, report each step with update_task_status, and finish with a short summary of what you did and what (if anything) needs the user. Actions that change things outside the workspace ask the user automatically — never try to work around a denial. Prefer drafts over sending when unsure.",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+export type BuddyStatus = "running" | "waiting" | "paused" | "scheduled" | "idle";
+
+/** live status badge for a SparkBuddy session */
+export function buddyStatus(s: Session, running: string | null): BuddyStatus {
+  const last = [...s.messages].reverse().find((m) => m.role === "assistant");
+  const open = !!last?.blocks?.some(
+    (b) => (b.type === "permission" && !b.decision) || (b.type === "approval" && !b.decision) || (b.type === "question" && !b.answer) || (b.type === "ask" && !b.answers)
+  );
+  if (running === s.id) return open ? "waiting" : "running";
+  if (s.pendingAsk || last?.status === "awaiting") return "waiting";
+  if (s.buddy?.paused) return "paused";
+  if (s.buddy && s.buddy.schedule !== "manual") return "scheduled";
+  return "idle";
+}
+let hudTimer: number | null = null;
+/** set by the global error handlers: abort the run, but mark it paused (resumable) */
+let crashReason: string | null = null;
+
+/* ---------------- store ---------------- */
+
+const initial = loadSessions();
+
+/* v2.2 kept ONE global workspace: it becomes the workspace of the session that was active */
+(() => {
+  const legacy = load<Files | null>(KEYS.files, null);
+  if (!legacy) return;
+  if (!localStorage.getItem(fileKey(initial.activeId)) && Object.keys(legacy).length) save(fileKey(initial.activeId), legacy, 3_000_000);
+  remove(KEYS.files);
+  remove("spark.v2.previewStorage");
+})();
+
+export const useStore = create<Store>()((set, get) => {
+  /* ----- message mutation helpers ----- */
+  const patchSession = (sid: string, fn: (s: Session) => Session) =>
+    set((st) => ({ sessions: st.sessions.map((s) => (s.id === sid ? fn(s) : s)) }));
+
+  const patchMessage = (sid: string, mid: string, fn: (m: UiMessage) => UiMessage) =>
+    patchSession(sid, (s) => ({ ...s, updatedAt: Date.now(), messages: s.messages.map((m) => (m.id === mid ? fn(m) : m)) }));
+
+  const activeSession = () => get().sessions.find((s) => s.id === get().activeId)!;
+
+  const providerCfg = (id: ProviderKey = get().settings.provider): ProviderConfig => get().settings.providers[id] ?? { apiKey: "" };
+
+  const currentModel = () => selectModel(get());
+
+  /* ----- per-session files ----- */
+  const filesOf = (sid: string): Files => {
+    if (sid === get().activeId) return get().files;
+    let f = filesCache.get(sid);
+    if (!f) {
+      f = readSessionFiles(sid);
+      filesCache.set(sid, f);
+    }
+    return f;
+  };
+  const setFilesOf = (sid: string, next: Files) => {
+    if (sid === get().activeId) return set({ files: next });
+    filesCache.set(sid, next);
+    dirtyFiles.add(sid);
+    schedulePersist();
+  };
+  const patchFiles = (sid: string, fn: (f: Files) => Files) => setFilesOf(sid, fn(filesOf(sid)));
+
+  /** make `id` the active session, swapping workspaces (the old one is cached, never shared) */
+  const activate = (id: string, extra: Partial<State> = {}) => {
+    const st = get();
+    if (st.activeId !== id && st.sessions.some((s) => s.id === st.activeId)) {
+      filesCache.set(st.activeId, st.files);
+      if (lastSavedFiles.get(st.activeId) !== st.files) dirtyFiles.add(st.activeId);
+    }
+    let next = filesCache.get(id);
+    filesCache.delete(id);
+    dirtyFiles.delete(id);
+    if (!next) next = readSessionFiles(id);
+    set({ ...extra, activeId: id, files: next, openFile: null });
+  };
+
+  /** the connected folder belongs to exactly one session */
+  const diskOwnedBy = (sid: string) => !!getSyncRoot() && get().disk.connected && get().disk.owner === sid;
+
+  /* ----- Spark web tools: same-origin /api/search (LangSearch) + /api/fetch-page ----- */
+  const getJson = async <T,>(url: string, signal: AbortSignal): Promise<T> => {
+    const res = await apiFetch(url, { signal });
+    const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+    if (!res.ok) throw new Error(data.error ?? `Request failed (${res.status})`);
+    return data;
+  };
+  const webSearch = async (query: string, max: number, freshness: string, signal: AbortSignal) => {
+    const res = await apiFetch(`/api/search?q=${encodeURIComponent(query)}&n=${max}&freshness=${encodeURIComponent(freshness)}`, { signal });
+    type R = { title: string; url: string; snippet: string; summary?: string; datePublished?: string };
+    const data = (await res.json().catch(() => ({}))) as { engine?: string; results?: R[]; error?: string };
+    if (!res.ok && !data.results?.length) throw new Error(data.error ?? `Search failed (${res.status})`);
+    return { results: data.results ?? [], engine: data.engine ?? "web" };
+  };
+  const fetchPage = (url: string, signal: AbortSignal) => getJson<import("@/core/agent/executor").PageResult>(`/api/fetch-page?url=${encodeURIComponent(url)}`, signal);
+  const inspectDesign = (url: string, signal: AbortSignal) => getJson<Record<string, unknown>>(`/api/fetch-page?mode=design&url=${encodeURIComponent(url)}`, signal);
+  const fetchImage = (url: string, signal: AbortSignal) =>
+    getJson<{ url: string; mime: string; bytes: number; dataUrl: string }>(`/api/fetch-page?mode=image&url=${encodeURIComponent(url)}`, signal);
+
+  /* ----- spend alerts (native OS notification, toast fallback; never blocks the run) ----- */
+  const spendAlert = (title: string, body: string, sessionId: string | null) => get().notify({ kind: "spend", title, body, sessionId });
+
+  /* ----- approval / permission requests ----- */
+  const notifyApprovalNeeded = (sid: string, action: string, target: string) =>
+    get().notify({ kind: "approval", title: `${whoOf(sid)} needs your approval`, body: `${action}: ${target.split("\n")[0].slice(0, 120)}`, sessionId: sid });
+
+  /** "Inbox triage" (buddy) or the conversation's title */
+  const whoOf = (sid: string | null | undefined) => {
+    const x = sid ? get().sessions.find((y) => y.id === sid) : undefined;
+    return x?.buddy ? x.buddy.name : x?.title && x.title !== "New session" ? `“${x.title.slice(0, 48)}”` : "Spark Studio";
+  };
+
+  /* ----- SparkBuddy remote control (Telegram through the Local Bridge) ----- */
+  const remoteReady = () => {
+    const st = get();
+    const b = st.settings.connectors.bridge;
+    return st.settings.remote.enabled && b.enabled && !!b.token.trim() && st.bridge.state === "online" ? b : null;
+  };
+  const remoteNotify = (text: string) => {
+    const b = remoteReady();
+    if (b) void bridgeTelegramNotify(b, text).catch(() => {});
+  };
+  /** mirror a permission card to the phone; the first answer (app or phone) wins */
+  const remoteAsk = (id: string, title: string, detail: string, signal: AbortSignal) => {
+    const b = remoteReady();
+    if (!b) return;
+    void bridgeTelegramAsk(b, id, title, detail)
+      .then(async () => {
+        while (permissionWaiters.has(id) && !signal.aborted) {
+          await sleep(2500);
+          const d = await bridgeTelegramDecision(b, id).catch(() => null);
+          if (d?.decision && permissionWaiters.has(id)) {
+            get().decidePermission(id, d.decision);
+            return;
+          }
+        }
+      })
+      .catch(() => {});
+  };
+
+  /* ----- streaming text buffer (flushed on the worker clock) ----- */
+  let textBuf: { sid: string; mid: string; kind: "text" | "reasoning"; text: string }[] = [];
+  let flushScheduled = false;
+  const flush = () => {
+    flushScheduled = false;
+    const pending = textBuf;
+    textBuf = [];
+    for (const chunk of pending) {
+      patchMessage(chunk.sid, chunk.mid, (m) => {
+        const blocks = [...(m.blocks ?? [])];
+        const last = blocks[blocks.length - 1];
+        if (last && last.type === chunk.kind) blocks[blocks.length - 1] = { ...last, text: last.text + chunk.text };
+        else blocks.push({ id: uid(), type: chunk.kind, text: chunk.text } as Block);
+        return { ...m, blocks };
+      });
+    }
+  };
+  const pushText = (sid: string, mid: string, kind: "text" | "reasoning", text: string) => {
+    const last = textBuf[textBuf.length - 1];
+    if (last && last.sid === sid && last.mid === mid && last.kind === kind) last.text += text;
+    else textBuf.push({ sid, mid, kind, text });
+    if (!flushScheduled) {
+      flushScheduled = true;
+      tickTimeout(flush, 40);
+    }
+  };
+  const addBlockNow = (sid: string, mid: string, b: Block) => {
+    flush(); // keep ordering: pending text lands before the new block
+    patchMessage(sid, mid, (m) => ({ ...m, blocks: [...(m.blocks ?? []), b] }));
+  };
+
+  /* ----- disk sync status → HUD counter ----- */
+  onSync((e) => {
+    set((st) => ({
+      disk: {
+        ...st.disk,
+        syncing: Math.max(0, st.disk.syncing + (e.state === "queued" ? 1 : e.state === "synced" || e.state === "failed" ? -1 : 0)),
+      },
+    }));
+  });
+
+  /* ----- direct local editing helpers ----- */
+  let lastDiskRefresh = 0;
+
+  /* ----- one agent run (new prompt or resume) ----- */
+  /** skills visible to a session: enabled global ones + those discovered in its workspace */
+  const skillsFor = (sid: string, mode: Mode) => {
+    const project = mode === "code" || mode === "cowork" ? discoverProject(filesOf(sid)) : { skills: [] as Skill[], rules: [] };
+    const names = new Set(project.skills.map((s) => s.name));
+    const global = get().settings.skills.filter((s) => s.enabled && !names.has(s.name));
+    return { skills: [...project.skills, ...global], rules: project.rules };
+  };
+
+  /** connectors: make sure the bridge status and MCP tool lists are fresh enough for a run */
+  const prepareConnectors = async () => {
+    const c = get().settings.connectors;
+    let bridge = get().bridge;
+    if (c.bridge.enabled && c.bridge.token.trim()) bridge = await get().refreshBridge().catch(() => get().bridge);
+    const pending: Promise<void>[] = [];
+    for (const srv of c.mcp) if (srv.enabled && !srv.tools && !srv.lastError) pending.push(get().refreshMcpServer(srv.id));
+    if (bridge.state === "online")
+      for (const srv of c.bridge.mcpServers) if (srv.enabled && !srv.tools && !srv.lastError) pending.push(get().refreshLocalMcp(srv.id));
+    await Promise.allSettled(pending);
+    return bridge;
+  };
+
+  async function startRun(sid: string, mid: string, history: ChatMsg[], opts: { activeSkills?: Skill[]; saveSkill?: boolean } = {}) {
+    if (get().settings.connectors.bridge.enabled || get().settings.connectors.mcp.some((m) => m.enabled && !m.tools)) {
+      set({ running: sid });
+      patchMessage(sid, mid, (m) => ({ ...m, status: "streaming" }));
+      await prepareConnectors();
+    }
+    const st = get();
+    const session = st.sessions.find((s) => s.id === sid)!;
+    const buddy = session.buddy;
+    // a SparkBuddy may pin its own provider + model (falls back to the global choice)
+    const provider: ProviderKey = buddy?.provider && providerReady(buddy.provider) ? buddy.provider : st.settings.provider;
+    const kind = kindOf(provider);
+    const cfg = providerCfg(provider);
+    const model =
+      (buddy?.provider === provider && buddy.model) ||
+      (provider === st.settings.provider ? currentModel() : st.settings.models[provider] || modelListFor(kind, cfg)[0]?.id || "");
+    const price = priceFor(model, cfg.livePrices);
+    const mode = session.mode;
+    const vision = supportsVision(model, cfg);
+    const textTools = st.settings.toolMode === "text" || (st.settings.toolMode === "auto" && prefersTextTools(model));
+    const runStarted = performance.now();
+
+    controller = new AbortController();
+    const signal = controller.signal;
+    crashReason = null;
+    set({ running: sid });
+    meter.startRun(price);
+    void holdWakeLock();
+
+    // spend-alert baselines (this prompt adds on top of them)
+    const priorSessionCost = session.messages.reduce((n, m) => n + (typeof m.cost === "number" ? m.cost : 0), 0);
+    const priorLifetimeCost = get().ledger.reduce((n, e) => n + (e.cost ?? 0), 0);
+    let promptAlerted = false;
+    const checkAlerts = (cost: number | null) => {
+      if (cost == null) return;
+      const al = get().settings.alerts;
+      if (al.prompt != null && !promptAlerted && cost >= al.prompt) {
+        promptAlerted = true;
+        spendAlert("Spark Studio — spend alert", `This prompt has spent ${formatUsd(cost)} (alert at ${formatUsd(al.prompt)}). Still working.`, sid);
+      }
+      const sess = get().sessions.find((x) => x.id === sid);
+      if (al.session != null && sess && sess.alertedSession !== al.session && priorSessionCost + cost >= al.session) {
+        patchSession(sid, (x) => ({ ...x, alertedSession: al.session ?? undefined }));
+        spendAlert("Spark Studio — session spend alert", `This session has spent ${formatUsd(priorSessionCost + cost)} (alert at ${formatUsd(al.session)}).`, sid);
+      }
+      if (al.lifetime != null && al.lifetimeNotified !== al.lifetime && priorLifetimeCost + cost >= al.lifetime) {
+        set((x) => ({ settings: { ...x.settings, alerts: { ...x.settings.alerts, lifetimeNotified: al.lifetime } } }));
+        spendAlert("Spark Studio — lifetime spend alert", `Total spend has reached ${formatUsd(priorLifetimeCost + cost)} (alert at ${formatUsd(al.lifetime)}).`, null);
+      }
+    };
+    if (hudTimer != null) clearTick(hudTimer);
+    hudTimer = tickInterval(() => {
+      const snap = meter.snapshot();
+      set({ hud: snap });
+      checkAlerts(snap.cost);
+    }, 150);
+    const grantedThisPrompt = new Set<Capability>();
+
+    // ---- connectors (GitHub, Supabase, remote MCP, Local Bridge) ----
+    const regCtx = { connectors: buddy ? scopeConnectors(st.settings.connectors, buddy) : st.settings.connectors, bridge: st.bridge, mode, folder: diskOwnedBy(sid) ? nativePath(getSyncRoot()) : null };
+    const connList = buildConnectorTools(regCtx);
+    const connectorTools = new Map<string, ConnectorTool>(connList.map((t) => [t.spec.name, t]));
+
+    // ---- skills + project rules (CLAUDE.md / SPARK.md) ----
+    const found = skillsFor(sid, mode);
+    const skills = buddy ? found.skills.filter((x) => !buddy.disabledSkills.includes(x.name)) : found.skills;
+    const rules = found.rules;
+    const lastTurn = history[history.length - 1];
+    const lastUserText = lastTurn?.role === "user" && !lastTurn.content.startsWith("<tool_result") ? lastTurn.content : "";
+    const active: Skill[] = [];
+    for (const s of [...(opts.activeSkills ?? []), ...(lastUserText ? matchSkills(skills, lastUserText) : [])])
+      if (!active.some((x) => x.name === s.name)) active.push(s);
+
+    let stepUsage: Usage = emptyUsage();
+    let subUsage: Usage = emptyUsage();
+    let subCost: number | null = 0;
+
+    // this run only ever touches ITS session's workspace (and only its own connected folder),
+    // even if the user switches to another conversation while it works
+    const diskOn = () => diskOwnedBy(sid);
+    const host: AgentHost = {
+      getFiles: () => filesOf(sid),
+      setFiles: (next) => setFilesOf(sid, next),
+      // ---- direct local editing: the connected folder is the source of truth ----
+      diskConnected: diskOn,
+      refreshFromDisk: async () => {
+        if (!diskOn() || performance.now() - lastDiskRefresh < 2500) return;
+        lastDiskRefresh = performance.now();
+        const { files } = await importFolder(getSyncRoot()!);
+        setFilesOf(sid, files);
+      },
+      readFile: async (path) => {
+        if (!diskOn()) return filesOf(sid)[path]?.content ?? null;
+        const content = await readDiskFile(path);
+        if (content == null) {
+          if (filesOf(sid)[path]) patchFiles(sid, (f) => omit(f, path));
+          return null;
+        }
+        if (filesOf(sid)[path]?.content !== content) patchFiles(sid, (f) => ({ ...f, [path]: { content, updatedAt: Date.now() } }));
+        return content;
+      },
+      writeFile: async (path, content) => {
+        if (diskOn()) {
+          const r = await queueWrite(path, content); // disk first …
+          if (!r.ok) return { ok: false, error: r.error };
+          patchFiles(sid, (f) => ({ ...f, [path]: { content, updatedAt: Date.now() } })); // … then the cache
+          return { ok: true, bytes: r.bytes };
+        }
+        patchFiles(sid, (f) => ({ ...f, [path]: { content, updatedAt: Date.now() } }));
+        return { ok: true, bytes: new Blob([content]).size };
+      },
+      deleteFile: async (path) => {
+        if (diskOn()) {
+          const r = await queueDelete(path);
+          if (!r.ok) return { ok: false, error: r.error };
+        }
+        patchFiles(sid, (f) => omit(f, path));
+        return { ok: true };
+      },
+      makeDir: async (path) => {
+        if (diskOn()) return makeDiskDir(path);
+        return { ok: true }; // in-browser folders exist implicitly once a file is written inside
+      },
+      addBlock: (b) => {
+        addBlockNow(sid, mid, b);
+        if (b.type === "question" || b.type === "ask")
+          get().notify({
+            kind: "question",
+            title: `${whoOf(sid)} has a question for you`,
+            body: b.type === "question" ? b.title : b.questions[0]?.question ?? "The agent needs your input.",
+            sessionId: sid,
+          });
+        if (buddy?.remote && (b.type === "question" || b.type === "ask" || b.type === "approval"))
+          remoteNotify(`❓ ${buddyEmoji(buddy.icon)} ${buddy.name} needs you: ${b.type === "question" ? b.title : b.type === "ask" ? b.questions[0]?.question ?? "" : b.action}\nAnswer in Spark Studio.`);
+      },
+      updateBlock: (id, patch) => {
+        flush();
+        patchMessage(sid, mid, (m) => ({
+          ...m,
+          blocks: (m.blocks ?? []).map((b) => (b.id === id ? ({ ...b, ...patch } as Block) : b)),
+        }));
+      },
+      setPlan: (steps: PlanStep[]) => patchMessage(sid, mid, (m) => ({ ...m, plan: steps })),
+      getPlan: () => get().sessions.find((x) => x.id === sid)?.messages.find((m) => m.id === mid)?.plan ?? [],
+      addArtifact: (a) => set((s) => ({ artifacts: [a, ...s.artifacts].slice(0, 30), activeArtifact: a.id, panel: "artifact" })),
+      remember: (text) => {
+        if (!get().settings.crossSessionMemory)
+          return { ok: false, message: "Cross-session memory is off (Settings → Memory), so nothing was saved. Keep the preference in mind for this conversation only." };
+        const problem = profileMemoryProblem(text);
+        if (problem) return { ok: false, message: `Not saved: ${problem}. The profile stores only high-level preferences (style, tools, workflow) — never code, file contents or transcripts.` };
+        set((s) => ({ settings: { ...s.settings, memory: [...s.settings.memory, { id: uid(), text, createdAt: Date.now() }].slice(-60) } }));
+        return { ok: true, message: "Saved to the cross-session profile." };
+      },
+      proposePlan: (title, steps) =>
+        patchMessage(sid, mid, (m) => ({ ...m, committable: true, plan: steps.map((t) => ({ title: t, status: "pending" as const })), text: title })),
+      requestApproval: (action, detail) =>
+        new Promise<boolean>((resolve) => {
+          const id = uid();
+          approvalWaiters.set(id, resolve);
+          addBlockNow(sid, mid, { id, type: "approval", action, detail });
+          meter.label = "Waiting for approval…";
+          notifyApprovalNeeded(sid, action, detail);
+          signal.addEventListener("abort", () => {
+            if (approvalWaiters.delete(id)) resolve(false);
+          });
+        }),
+      permit: async (cap, action, target, perCall) => {
+        // a SparkBuddy's own rule wins over Settings → Permissions
+        const rule = buddy?.permissions[cap];
+        if (rule === "deny") {
+          addBlockNow(sid, mid, { id: uid(), type: "notice", tone: "warn", text: `${buddy!.name} isn't allowed to do this (its permissions deny it): ${action}` });
+          return false;
+        }
+        if (rule === "allow") return true;
+        // per-call capabilities (local commands, database writes) are never cached for the prompt
+        if ((rule !== "ask" && get().settings.permissions[cap] === "allow") || (!perCall && grantedThisPrompt.has(cap))) return true;
+        const decision = await new Promise<"once" | "forever" | "deny">((resolve) => {
+          const id = uid();
+          permissionWaiters.set(id, resolve);
+          addBlockNow(sid, mid, { id, type: "permission", capability: cap, action, target });
+          meter.label = "Waiting for permission…";
+          notifyApprovalNeeded(sid, action, target);
+          if (buddy?.remote) remoteAsk(id, `${buddyEmoji(buddy.icon)} ${buddy.name}: ${action}`, target, signal);
+          signal.addEventListener("abort", () => {
+            if (permissionWaiters.delete(id)) resolve("deny");
+          });
+        });
+        meter.label = "Working…";
+        if (decision === "deny") return false;
+        if (decision === "forever" && cap !== "local_system" && cap !== "email_send") get().setPermission(cap, "allow");
+        if (!perCall) grantedThisPrompt.add(cap);
+        return true;
+      },
+      connectorTools,
+      previewProbe: (o) => probePreview(filesOf(sid), { ...o, storageKey: previewStorageKey(sid), signal }),
+      loadSkill: (name) => {
+        const slug = skillSlug(name);
+        const s = skills.find((x) => x.name === slug) ?? get().settings.skills.find((x) => x.name === slug);
+        return s ? `Skill “${s.name}”${s.path ? ` (${s.path})` : ""}\n${s.description ? `${s.description}\n\n` : "\n"}${s.body}` : null;
+      },
+      saveSkill: ({ name, description, triggers, body }) => {
+        const slug = skillSlug(name);
+        if (!body.trim()) return { ok: false, message: "save_skill needs instructions." };
+        const existing = get().settings.skills.find((x) => x.name === slug);
+        get().upsertSkill({
+          id: existing?.id ?? uid(),
+          name: slug,
+          description: description.trim().slice(0, 300),
+          triggers: triggers.map((t) => t.trim()).filter(Boolean).slice(0, 12),
+          body: body.trim(),
+          enabled: true,
+          source: "global",
+          updatedAt: Date.now(),
+        });
+        return { ok: true, message: `${existing ? "Updated" : "Saved"} skill “${slug}” in Settings → Skills. Invoke it later with /${slug}.` };
+      },
+      autoApproveEdits: st.settings.autoApproveEdits,
+      webSearch: (q, max, freshness) => webSearch(q, max, freshness, signal),
+      fetchPage: (url) => fetchPage(url, signal),
+      inspectDesign: (url) => inspectDesign(url, signal),
+      fetchImage: (url) => fetchImage(url, signal),
+      runJavaScript: (code, ms) => runJavaScript(code, ms),
+      download: (filename, content, mime = "text/plain") => {
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([content], { type: mime }));
+        a.download = filename;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      },
+      copyToClipboard: async (text) => {
+        try {
+          await navigator.clipboard.writeText(text);
+          return { ok: true };
+        } catch (e) {
+          return { ok: false, error: `${(e as Error).message} (the tab may need focus)` };
+        }
+      },
+      vision,
+      runSubagent: async (task) => {
+        const subModel = get().settings.subagentModel.trim() || model;
+        meter.label = "Sub-agent working…";
+        const r = await completeOnce({
+          provider: kind,
+          providerName: labelOf(provider, cfg),
+          config: cfg,
+          model: subModel,
+          system: SUBAGENT_SYSTEM,
+          history: [{ role: "user", content: task }],
+          vision: false,
+          signal,
+        });
+        const c = costOf(priceFor(subModel, cfg.livePrices), r.usage);
+        meter.extra(r.usage, c);
+        subUsage = addUsage(subUsage, r.usage);
+        subCost = subCost == null || c == null ? null : subCost + c;
+        return r;
+      },
+      price,
+      modelLabel: prettyModel(model),
+    };
+
+    patchMessage(sid, mid, (m) => ({ ...m, status: "streaming", model, provider }));
+
+    let outcome;
+    try {
+      outcome = await runAgent({
+        host,
+        provider: kind,
+        providerName: labelOf(provider, cfg),
+        config: cfg,
+        model,
+        mode,
+        history,
+        memory: st.settings.crossSessionMemory ? st.settings.memory : [],
+        memoryEnabled: st.settings.crossSessionMemory,
+        webTools: st.settings.webSearch && st.settings.searchMode === "spark" && (!buddy || buddy.connectors.web),
+        webSearch: st.settings.webSearch && st.settings.searchMode === "provider" && defOf(provider).webSearchLabel != null && (!buddy || buddy.connectors.web),
+        effort: resolveEffort(buddy?.effort ?? session.effort ?? st.settings.effort, effortSupport(kind, model, cfg)),
+        textTools,
+        vision,
+        workspaceSummary: mode === "chat" ? "" : treeString(filesOf(sid), 120),
+        diskName: diskOwnedBy(sid) ? get().disk.name : null,
+        connectorPrompt: connectorPrompt(regCtx, connList),
+        skillsPrompt: [buddy ? buddyPrompt(buddy) : "", skillsPrompt(skills, rules, active)].filter(Boolean).join("\n\n"),
+        skillsAvailable: skills.length > 0,
+        saveSkill: !!opts.saveSkill,
+        planning: !!buddy,
+        maxSteps: buddy ? Math.max(8, Math.min(120, buddy.maxSteps || 40)) : undefined,
+        drainSteering: buddy
+          ? () => {
+              const q = steering.get(sid) ?? [];
+              steering.delete(sid);
+              return q;
+            }
+          : undefined,
+        signal,
+        onText: (d) => pushText(sid, mid, "text", d),
+        onReasoning: (d) => pushText(sid, mid, "reasoning", d),
+        onSources: (src: Source[]) =>
+          patchMessage(sid, mid, (m) => {
+            const seen = new Set((m.sources ?? []).map((s) => normUrl(s.url)));
+            const fresh = src.filter((s) => {
+              const k = normUrl(s.url);
+              if (seen.has(k)) return false;
+              seen.add(k);
+              return true;
+            });
+            return fresh.length ? { ...m, sources: [...(m.sources ?? []), ...fresh] } : m;
+          }),
+        onNotice: (tone, text) => addBlockNow(sid, mid, { id: uid(), type: "notice", tone, text }),
+        onHistory: (h) => patchSession(sid, (s) => ({ ...s, history: h })),
+        onStepUsage: (u) => (stepUsage = addUsage(stepUsage, u)),
+      });
+    } catch (e) {
+      outcome = { status: "error" as const, steps: 0, error: e instanceof LlmError ? e.friendly : (e as Error).message };
+    }
+    // aborted by the global error handler → resumable pause, not a user stop
+    if (outcome.status === "stopped" && crashReason) outcome = { ...outcome, status: "paused" as const, error: crashReason };
+    crashReason = null;
+
+    flush();
+    const { activeMs } = meter.endRun();
+    const finalSnap = meter.snapshot();
+    if (hudTimer != null) clearTick(hudTimer);
+    hudTimer = null;
+    releaseWakeLock();
+    controller = null;
+    for (const [id, resolve] of approvalWaiters) {
+      resolve(false);
+      approvalWaiters.delete(id);
+    }
+    for (const [id, resolve] of permissionWaiters) {
+      resolve("deny");
+      permissionWaiters.delete(id);
+    }
+
+    const mainCost = costOf(price, stepUsage);
+    const cost = mainCost == null || subCost == null ? null : mainCost + subCost;
+    const runUsage = addUsage(stepUsage, subUsage);
+    patchMessage(sid, mid, (m) => {
+      const usage = m.usage ? addUsage(m.usage, runUsage) : runUsage;
+      const totalCost = cost == null || m.cost === null ? null : (m.cost ?? 0) + cost;
+      const blocks = [...(m.blocks ?? [])];
+      if (outcome.status === "error" && outcome.error) blocks.push({ id: uid(), type: "notice", tone: "error", text: outcome.error });
+      if (outcome.status === "paused")
+        blocks.push({ id: uid(), type: "notice", tone: "warn", text: `Paused — ${outcome.error ?? "the connection was interrupted"}. Everything so far is saved; click Resume to continue.` });
+      const plan =
+        outcome.status === "stopped" || outcome.status === "error"
+          ? m.plan?.map((p) => (p.status === "in_progress" ? { ...p, status: "failed" as const } : p))
+          : m.plan;
+      return {
+        ...m,
+        blocks,
+        plan,
+        usage,
+        cost: totalCost,
+        durationMs: (m.durationMs ?? 0) + (performance.now() - runStarted),
+        status:
+          outcome.status === "awaiting" ? "awaiting" : outcome.status === "error" ? "error" : outcome.status === "stopped" ? "stopped" : outcome.status === "paused" ? "paused" : "done",
+        committable: m.committable && outcome.status !== "error",
+      };
+    });
+    patchSession(sid, (s) => ({ ...s, pendingAsk: outcome.status === "awaiting" ? outcome.pendingAsk : undefined }));
+
+    if (runUsage.input + runUsage.output + runUsage.cacheRead > 0) {
+      const entry: LedgerEntry = {
+        id: uid(),
+        at: Date.now(),
+        sessionId: sid,
+        title: get().sessions.find((s) => s.id === sid)?.title ?? "Session",
+        mode,
+        provider,
+        model,
+        usage: runUsage,
+        cost,
+        savings: cacheSavings(price, stepUsage),
+        activeMs,
+        steps: outcome.steps,
+      };
+      set((s) => ({ ledger: [entry, ...s.ledger].slice(0, 2000) }));
+    }
+    set({ running: null, hud: { ...finalSnap, active: false, phase: "idle" } });
+    checkAlerts(cost);
+    if (buddy) {
+      patchSession(sid, (x) => (x.buddy ? { ...x, buddy: { ...x.buddy, lastRunAt: Date.now() } } : x));
+      if (buddy.remote) {
+        const text = finalTextOf(get().sessions.find((x) => x.id === sid)?.messages.find((m) => m.id === mid));
+        const head = outcome.status === "error" ? "❌ failed" : outcome.status === "awaiting" ? "⏸ waiting for you" : outcome.status === "stopped" ? "⏹ stopped" : outcome.status === "paused" ? "⏸ paused" : "✅ done";
+        remoteNotify(`${buddyEmoji(buddy.icon)} ${buddy.name} — ${head}${cost != null ? ` · ${formatUsd(cost)}` : ""}${text ? `\n\n${text.slice(0, 1200)}${text.length > 1200 ? "…" : ""}` : outcome.error ? `\n\n${outcome.error}` : ""}`);
+      }
+      const left = steering.get(sid);
+      steering.delete(sid);
+      if (left?.length && outcome.status === "done") tickTimeout(() => void get().runBuddy(sid, left.join("\n"), "steer"), 50);
+    }
+    persistNow();
+    if (outcome.status === "done" || outcome.status === "error" || outcome.status === "paused") {
+      const final = finalTextOf(get().sessions.find((x) => x.id === sid)?.messages.find((m) => m.id === mid))
+        .replace(/[*`#>]+/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+      const who = whoOf(sid);
+      get().notify(
+        outcome.status === "error"
+          ? { kind: "failed", title: `${who} — task failed`, body: (outcome.error ?? final ?? "The run stopped with an error.").slice(0, 160), sessionId: sid }
+          : outcome.status === "paused"
+            ? { kind: "paused", title: `${who} — paused`, body: "The run paused. Open it and click Resume to continue.", sessionId: sid }
+            : { kind: "done", title: `${who} — finished`, body: final.slice(0, 160) || "The task is done.", sessionId: sid }
+      );
+    }
+  }
+
+  /** is a provider usable (key / base URL present)? */
+  const providerReady = (id: ProviderKey) => {
+    const cfg = get().settings.providers[id];
+    return !!cfg && (kindOf(id) === "custom" ? !!cfg.baseUrl?.trim() : !!cfg.apiKey?.trim());
+  };
+
+  /* ----- multi-model compare: two models answer the same prompt side by side (no tools) ----- */
+  async function runCompare(text: string, attachments: Attachment[]) {
+    const session = activeSession();
+    const sid = session.id;
+    const { settings } = get();
+    const slots = [settings.compare.a, settings.compare.b];
+    for (const [i, slot] of slots.entries()) {
+      if (!slot.model.trim() || !providerReady(slot.provider)) {
+        get().toast(`Compare: pick a connected provider and model for Model ${i ? "B" : "A"}.`, "error");
+        return;
+      }
+    }
+    const sides: CompareSide[] = slots.map((slot) => ({
+      provider: slot.provider,
+      providerLabel: labelOf(slot.provider, settings.providers[slot.provider]),
+      model: slot.model,
+      text: "",
+      status: "streaming",
+    }));
+    const userMsg: UiMessage = { id: uid(), role: "user", mode: session.mode, createdAt: Date.now(), text, attachments };
+    const mid = uid();
+    const asstMsg: UiMessage = { id: mid, role: "assistant", mode: session.mode, createdAt: Date.now(), blocks: [], status: "streaming", compare: { prompt: text, sides } };
+    patchSession(sid, (s) => ({
+      ...s,
+      title: s.messages.length ? s.title : `Compare: ${text}`.slice(0, 60),
+      messages: [...s.messages, userMsg, asstMsg],
+      updatedAt: Date.now(),
+    }));
+    const history: ChatMsg[] = [...session.history, { role: "user", content: text || "(see attachments)", attachments }];
+    const system = `${buildSystem({
+      mode: "chat",
+      textTools: false,
+      memory: settings.crossSessionMemory ? settings.memory : [],
+      memoryEnabled: false,
+      workspaceSummary: "",
+      diskName: null,
+      webSearch: false,
+    })}\n\nThis answer is shown side by side with another model's answer to the same prompt. No tools are available — answer directly.`;
+
+    controller = new AbortController();
+    const signal = controller.signal;
+    set({ running: sid });
+    void holdWakeLock();
+    const live = sides.map((s) => ({ ...s }));
+    const sync = () =>
+      patchMessage(sid, mid, (m) => (m.compare ? { ...m, compare: { ...m.compare, sides: live.map((s) => ({ ...s })) } } : m));
+    const timer = tickInterval(sync, 120);
+
+    await Promise.all(
+      slots.map(async (slot, i) => {
+        const cfg = settings.providers[slot.provider] ?? { apiKey: "" };
+        const kind = kindOf(slot.provider);
+        const started = performance.now();
+        let ttft: number | undefined;
+        try {
+          const r = await streamTurn(
+            {
+              provider: kind,
+              providerName: labelOf(slot.provider, cfg),
+              config: cfg,
+              model: slot.model,
+              system,
+              history,
+              tools: [],
+              webSearch: false,
+              noServerTools: true,
+              vision: supportsVision(slot.model, cfg),
+              effort: resolveEffort(settings.effort, effortSupport(kind, slot.model, cfg)),
+              signal,
+            },
+            {
+              onFirstToken: () => (ttft ??= performance.now() - started),
+              onText: (d) => (live[i].text += d),
+            }
+          );
+          const dur = performance.now() - started;
+          const genSecs = (dur - (ttft ?? 0)) / 1000;
+          const cost = costOf(priceFor(slot.model, cfg.livePrices), r.usage);
+          live[i] = {
+            ...live[i],
+            text: r.text || live[i].text,
+            status: "done",
+            usage: r.usage,
+            cost,
+            durationMs: dur,
+            ttftMs: ttft,
+            tps: r.usage.output > 0 && genSecs > 0.05 ? r.usage.output / genSecs : null,
+          };
+          if (r.usage.input + r.usage.output + r.usage.cacheRead > 0) {
+            const entry: LedgerEntry = {
+              id: uid(),
+              at: Date.now(),
+              sessionId: sid,
+              title: `${get().sessions.find((s) => s.id === sid)?.title ?? "Session"} (compare)`,
+              mode: session.mode,
+              provider: slot.provider,
+              model: slot.model,
+              usage: r.usage,
+              cost,
+              savings: cacheSavings(priceFor(slot.model, cfg.livePrices), r.usage),
+              activeMs: dur,
+              steps: 1,
+            };
+            set((s) => ({ ledger: [entry, ...s.ledger].slice(0, 2000) }));
+          }
+        } catch (e) {
+          live[i] = {
+            ...live[i],
+            status: signal.aborted ? "stopped" : "error",
+            error: signal.aborted ? undefined : e instanceof LlmError ? e.friendly : (e as Error).message,
+            durationMs: performance.now() - started,
+            ttftMs: ttft,
+          };
+        }
+        sync();
+      })
+    );
+
+    clearTick(timer);
+    releaseWakeLock();
+    controller = null;
+    const costs = live.map((s) => s.cost);
+    patchMessage(sid, mid, (m) => ({
+      ...m,
+      status: live.every((s) => s.status === "error") ? "error" : signal.aborted ? "stopped" : "done",
+      cost: costs.some((c) => c == null) ? null : costs.reduce<number>((n, c) => n + (c ?? 0), 0),
+      usage: live.reduce((u, s) => (s.usage ? addUsage(u, s.usage) : u), emptyUsage()),
+      compare: m.compare ? { ...m.compare, sides: live.map((s) => ({ ...s })) } : m.compare,
+    }));
+    set({ running: null });
+    persistNow();
+    get().notify({ kind: "compare", title: "Comparison ready", body: `Both models answered in ${whoOf(sid)} — pick the one to keep.`, sessionId: sid });
+  }
+
+  /** append a user turn + empty assistant turn and run the agent */
+  async function dispatch(display: string, content: string, attachments: Attachment[], opts: { activeSkills?: Skill[]; saveSkill?: boolean } = {}) {
+    const session = activeSession();
+    const userMsg: UiMessage = { id: uid(), role: "user", mode: session.mode, createdAt: Date.now(), text: display, attachments };
+    const asstMsg: UiMessage = { id: uid(), role: "assistant", mode: session.mode, createdAt: Date.now(), blocks: [], status: "streaming" };
+    const history: ChatMsg[] = [...session.history, { role: "user", content: content || "(see attachments)", attachments }];
+    patchSession(session.id, (s) => ({
+      ...s,
+      title: s.messages.length ? s.title : (display || attachments[0]?.name || "New session").slice(0, 60),
+      messages: [...s.messages, userMsg, asstMsg],
+      history,
+      updatedAt: Date.now(),
+    }));
+    await startRun(session.id, asstMsg.id, history, opts);
+  }
+
+  /** the configured provider + model are usable; toasts and returns false otherwise */
+  const readyToRun = (attachments: Attachment[]) => {
+    const { settings } = get();
+    const cfg = settings.providers[settings.provider];
+    if (!providerReady(settings.provider)) {
+      get().toast(`Connect ${labelOf(settings.provider, cfg)} first.`, "error");
+      get().setModal("settings", "providers");
+      return false;
+    }
+    const model = currentModel();
+    if (!model) {
+      get().toast("Pick a model first.", "error");
+      return false;
+    }
+    if (attachments.some((a) => a.kind === "image") && !supportsVision(model, cfg)) {
+      get().toast(`${prettyModel(model)} can't read images — they'll be described as omitted. Pick a vision model to analyze them.`, "error");
+    }
+    return true;
+  };
+
+  return {
+    settings: loadSettings(),
+    sessions: initial.sessions,
+    activeId: initial.activeId,
+    files: readSessionFiles(initial.activeId),
+    disk: { name: null, connected: false, owner: null, syncing: 0 },
+    recentFolders: recentFolders(),
+    artifacts: load<Artifact[]>(KEYS.artifacts, []),
+    activeArtifact: null,
+    panel: null,
+    openFile: null,
+    ledger: load<LedgerEntry[]>(KEYS.ledger, []),
+    running: null,
+    hud: IDLE_HUD,
+    hidden: isHidden(),
+    toasts: [],
+    modal: null,
+    settingsTab: "providers",
+    previewNonce: 0,
+    view: load<"studio" | "buddy">("spark.v3.view", "studio") === "buddy" ? "buddy" : "studio",
+    bridge: { state: "off" },
+    compareOn: false,
+    confirm: null,
+
+    /* ---------- settings ---------- */
+    updateSettings: (patch) => set((s) => ({ settings: { ...s.settings, ...patch } })),
+    setProviderConfig: (id, patch) =>
+      set((s) => ({
+        settings: {
+          ...s.settings,
+          providers: { ...s.settings.providers, [id]: { ...(s.settings.providers[id] ?? { apiKey: "" }), ...patch } },
+        },
+      })),
+    removeProvider: (id) =>
+      set((s) => {
+        const providers = { ...s.settings.providers };
+        delete providers[id];
+        return { settings: { ...s.settings, providers } };
+      }),
+    validateProvider: async (id) => {
+      const cfg = providerCfg(id);
+      const r = await validateKey(kindOf(id), cfg, labelOf(id, cfg));
+      if (r.ok) {
+        get().setProviderConfig(id, {
+          validatedAt: Date.now(),
+          ...(r.models?.length ? { models: r.models } : {}),
+          ...(r.visionModels?.length ? { visionModels: r.visionModels } : {}),
+          ...(r.livePrices && Object.keys(r.livePrices).length ? { livePrices: r.livePrices } : {}),
+          ...(r.reasoning && Object.keys(r.reasoning).length ? { reasoning: r.reasoning } : {}),
+        });
+        // pick a sensible default model when none chosen yet
+        const s = get().settings;
+        if (!s.models[id]) {
+          const first = modelListFor(kindOf(id), s.providers[id])[0]?.id;
+          if (first) set({ settings: { ...s, models: { ...s.models, [id]: first } } });
+        }
+      }
+      return r;
+    },
+    addCustomProvider: () => {
+      const key = newCustomKey();
+      const n = Object.keys(get().settings.providers).filter((k) => k.startsWith("custom:")).length + 1;
+      get().setProviderConfig(key, { apiKey: "", name: `Custom endpoint ${n}` });
+      return key;
+    },
+    setModel: (model) => set((s) => ({ settings: { ...s.settings, models: { ...s.settings.models, [s.settings.provider]: model } } })),
+    setTheme: (theme) => set((s) => ({ settings: { ...s.settings, theme } })),
+    saveCustomTheme: (t) =>
+      set((s) => {
+        const list = s.settings.customThemes.some((x) => x.id === t.id) ? s.settings.customThemes.map((x) => (x.id === t.id ? t : x)) : [...s.settings.customThemes, t];
+        return { settings: { ...s.settings, customThemes: list.slice(-24), theme: t.id } };
+      }),
+    deleteCustomTheme: (id) =>
+      set((s) => ({
+        settings: { ...s.settings, customThemes: s.settings.customThemes.filter((x) => x.id !== id), theme: s.settings.theme === id ? "ash" : s.settings.theme },
+      })),
+    setSessionEffort: (effort) => patchSession(get().activeId, (s) => ({ ...s, effort })),
+
+    /* ---------- sessions ---------- */
+    newSession: (mode) => {
+      const cur = activeSession();
+      // reuse the current session only when it's still a genuinely blank slate
+      if (cur && !cur.buddy && !cur.messages.length && !Object.keys(get().files).length && get().disk.owner !== cur.id) {
+        if (mode) patchSession(cur.id, (s) => ({ ...s, mode }));
+        return;
+      }
+      // a brand-new conversation is a blank slate: no files, no folder, no preview state
+      const s = makeSession(mode ?? (cur?.buddy ? "code" : cur?.mode) ?? "code");
+      const all = [s, ...get().sessions];
+      // SparkBuddies are persistent: only regular conversations age out
+      const regular = all.filter((x) => !x.buddy);
+      const drop = new Set(regular.slice(60).map((x) => x.id));
+      for (const id of drop) purgeSessionData(id);
+      activate(s.id, { sessions: all.filter((x) => !drop.has(x.id)), view: "studio" });
+    },
+    selectSession: (id) => {
+      if (id !== get().activeId && get().sessions.some((s) => s.id === id)) activate(id);
+    },
+    deleteSession: (id) => {
+      if (get().running === id) get().stop();
+      if (get().disk.owner === id) {
+        setSyncRoot(null);
+        set({ disk: { name: null, connected: false, owner: null, syncing: 0 } });
+      }
+      const st = get();
+      let sessions = st.sessions.filter((s) => s.id !== id);
+      if (!sessions.length) sessions = [makeSession()];
+      if (st.activeId === id) activate(sessions[0].id, { sessions });
+      else set({ sessions });
+      purgeSessionData(id);
+    },
+    setMode: (mode) => patchSession(get().activeId, (s) => ({ ...s, mode })),
+
+    /* ---------- agent ---------- */
+    send: async (raw, attachments) => {
+      const text = raw.trim();
+      if (!text && !attachments.length) return;
+      const session = activeSession();
+      // steer a working SparkBuddy: shown now, folded into its very next model turn
+      if (session.buddy && get().running === session.id && text && !text.startsWith("/")) {
+        steering.set(session.id, [...(steering.get(session.id) ?? []), text]);
+        const note: UiMessage = { id: uid(), role: "user", mode: session.mode, createdAt: Date.now(), text };
+        set((st) => ({
+          sessions: st.sessions.map((x) => {
+            if (x.id !== session.id) return x;
+            // keep the streaming assistant turn last so its output keeps flowing into it
+            const msgs = [...x.messages];
+            const lastIdx = msgs.length - 1;
+            return msgs[lastIdx]?.role === "assistant" ? { ...x, messages: [...msgs.slice(0, lastIdx), note, msgs[lastIdx]] } : { ...x, messages: [...msgs, note] };
+          }),
+        }));
+        get().toast(`Steering ${session.buddy.name} — it'll read this on its next step.`, "info");
+        return;
+      }
+      if (get().running) return get().toast("A task is already running — stop it first.", "error");
+
+      // slash commands
+      if (text === "/compact") return get().compact();
+      if (text === "/clear") return get().setConfirm("clear");
+      if (text === "/new") return get().newSession();
+      if (text === "/preview") return get().openPreview();
+      if (text === "/help") {
+        get().toast("Commands: /compact · /clear · /compare · /preview · /new · /memory · /usage · /<skill-name>", "info");
+        return;
+      }
+      if (text === "/memory") return get().setModal("settings", "memory");
+      if (text === "/usage") return get().setModal("usage");
+      if (text === "/skills") return get().setModal("settings", "skills");
+      const cmp = text.match(/^\/compare(?:\s+([\s\S]+))?$/);
+      if (cmp) {
+        if (!cmp[1]) {
+          get().setCompareOn(!get().compareOn);
+          return;
+        }
+        get().setCompareOn(true);
+        return runCompare(cmp[1].trim(), attachments);
+      }
+
+      // pending question answered by free text
+      if (session.pendingAsk && text) {
+        const msg = [...session.messages].reverse().find((m) => m.role === "assistant" && m.status === "awaiting");
+        const q = msg?.blocks?.find((b): b is Extract<Block, { type: "question" }> => b.type === "question" && !b.answer);
+        if (msg && q) return get().answerQuestion(msg.id, q.id, { optionIds: [], labels: [], text });
+        const ask = msg?.blocks?.find((b): b is Extract<Block, { type: "ask" }> => b.type === "ask" && !b.answers);
+        if (msg && ask) return get().answerAsk(msg.id, ask.id, [text]);
+      }
+
+      if (get().compareOn) return runCompare(text, attachments);
+      if (!readyToRun(attachments)) return;
+
+      // /skill-name … → run with that skill's instructions active
+      const hit = text.startsWith("/") ? slashSkill(skillsFor(session.id, session.mode).skills, text) : null;
+      if (hit) {
+        const content = `[Using skill /${hit.skill.name}]\n${hit.rest || `Run the “${hit.skill.name}” skill.`}`;
+        return dispatch(text, content, attachments, { activeSkills: [hit.skill] });
+      }
+      if (/^\/[\w-]+$/.test(text) && !text.includes("/", 1)) {
+        get().toast(`Unknown command ${text} — type / to see commands and skills.`, "error");
+        return;
+      }
+      await dispatch(text, text, attachments);
+    },
+
+    stop: () => {
+      controller?.abort();
+    },
+
+    answerAsk: (messageId, blockId, answers) => {
+      const session = activeSession();
+      const msg = session.messages.find((m) => m.id === messageId);
+      const block = msg?.blocks?.find((b) => b.id === blockId);
+      if (!msg || !block || block.type !== "ask" || get().running) return;
+      patchMessage(session.id, messageId, (m) => ({
+        ...m,
+        blocks: (m.blocks ?? []).map((b) => (b.id === blockId ? ({ ...b, answers } as Block) : b)),
+      }));
+      const formatted = block.questions.map((q, i) => `Q: ${q.question}\nA: ${answers[i] ?? answers[0] ?? "(no answer)"}`).join("\n\n");
+      const history: ChatMsg[] = block.toolCallId.startsWith("tag_")
+        ? [...session.history, { role: "user", content: `<tool_result name="ask_user">\n${formatted}\n</tool_result>` }]
+        : [...session.history, { role: "tool", toolCallId: block.toolCallId, name: "ask_user", content: formatted }];
+      patchSession(session.id, (s) => ({ ...s, history, pendingAsk: undefined }));
+      void startRun(session.id, messageId, history);
+    },
+
+    answerQuestion: (messageId, blockId, answer) => {
+      const session = activeSession();
+      const msg = session.messages.find((m) => m.id === messageId);
+      const block = msg?.blocks?.find((b) => b.id === blockId);
+      if (!msg || !block || block.type !== "question" || block.answer || get().running) return;
+      patchMessage(session.id, messageId, (m) => ({
+        ...m,
+        blocks: (m.blocks ?? []).map((b) => (b.id === blockId ? ({ ...b, answer } as Block) : b)),
+      }));
+      const lines = [`Question: ${block.title}`];
+      if (answer.labels.length) lines.push(`${block.mode === "multi_choice" ? "Selected" : "Chose"}: ${answer.labels.join(", ")}`);
+      if (answer.text?.trim()) lines.push(`User wrote: ${answer.text.trim()}`);
+      if (!answer.labels.length && !answer.text?.trim()) lines.push("The user dismissed the question without answering.");
+      if (block.mode === "permission_gate" && answer.actionType) {
+        const verdict = {
+          allow_once: "ALLOWED for this one action only — ask again next time.",
+          allow_forever: "ALLOWED, and the user doesn't need to be asked again for this kind of action in this conversation.",
+          deny: "DENIED — do not perform the action; continue without it or propose an alternative.",
+          answer: "Answered.",
+        }[answer.actionType];
+        lines.push(`Decision: ${verdict}`);
+      }
+      const formatted = lines.join("\n");
+      const history: ChatMsg[] = block.toolCallId.startsWith("tag_")
+        ? [...session.history, { role: "user", content: `<tool_result name="ask_user_question">\n${formatted}\n</tool_result>` }]
+        : [...session.history, { role: "tool", toolCallId: block.toolCallId, name: "ask_user_question", content: formatted }];
+      patchSession(session.id, (s) => ({ ...s, history, pendingAsk: undefined }));
+      void startRun(session.id, messageId, history);
+    },
+
+    clearHistory: () => {
+      if (get().running) return get().toast("Stop the running task first.", "error");
+      patchSession(get().activeId, (s) => ({ ...s, messages: [], history: [], pendingAsk: undefined, updatedAt: Date.now() }));
+      set({ confirm: null });
+      persistNow();
+      get().toast("Conversation cleared — files and settings are untouched.", "success");
+    },
+    setConfirm: (confirm) => set({ confirm }),
+
+    setCompareOn: (on) => {
+      if (on) {
+        const { a, b } = get().settings.compare;
+        if (!a.model || !b.model) {
+          // sensible defaults: the current model vs. the next connected provider's model
+          const st = get().settings;
+          const connected = (Object.keys(st.providers) as ProviderKey[]).filter(providerReady);
+          const pick = (p: ProviderKey) => st.models[p] || modelListFor(kindOf(p), st.providers[p])[0]?.id || "";
+          const slotA = a.model ? a : { provider: st.provider, model: currentModel() };
+          const other = connected.find((p) => p !== slotA.provider) ?? slotA.provider;
+          const list = modelListFor(kindOf(other), st.providers[other]).map((m) => m.id);
+          const slotB = b.model ? b : { provider: other, model: other === slotA.provider ? list.find((m) => m !== slotA.model) ?? pick(other) : pick(other) };
+          set((s) => ({ settings: { ...s.settings, compare: { a: slotA, b: slotB } } }));
+        }
+      }
+      set({ compareOn: on });
+    },
+    setCompareSlot: (slot, v) => set((s) => ({ settings: { ...s.settings, compare: { ...s.settings.compare, [slot]: v } } })),
+    chooseCompare: (messageId, index) => {
+      const session = activeSession();
+      const msg = session.messages.find((m) => m.id === messageId);
+      const side = msg?.compare?.sides[index];
+      if (!msg?.compare || !side || side.status !== "done" || get().running) return;
+      const prev = msg.compare.chosen;
+      patchMessage(session.id, messageId, (m) => ({ ...m, compare: m.compare ? { ...m.compare, chosen: index } : m.compare }));
+      const userTurn = [...session.messages].reverse().find((m) => m.role === "user" && session.messages.indexOf(m) < session.messages.indexOf(msg));
+      const reply: ChatMsg = { role: "assistant", content: side.text };
+      patchSession(session.id, (s) => {
+        const h = [...s.history];
+        if (prev != null && h[h.length - 1]?.role === "assistant") h[h.length - 1] = reply;
+        else h.push({ role: "user", content: msg.compare!.prompt || "(see attachments)", attachments: userTurn?.attachments }, reply);
+        return { ...s, history: h };
+      });
+      get().toast(`Using ${prettyModel(side.model)}'s response — the conversation continues from it.`, "success");
+    },
+
+    saveWorkflowAsSkill: () => {
+      const session = activeSession();
+      if (get().running) return get().toast("Wait for the current task to finish.", "error");
+      if (session.history.length < 2) return get().toast("Do some work first — then save the workflow as a skill.", "info");
+      if (!readyToRun([])) return;
+      void dispatch(
+        "Save this workflow as a reusable skill",
+        "Turn the workflow from this conversation into a reusable, Claude-compatible skill. Generalize it: strip one-off details (specific file names, values) and keep the steps, conventions, checks and pitfalls that would apply next time. Then call save_skill exactly once with a short kebab-case name, a one-sentence description that says WHEN to use it, a few trigger phrases, and the instructions as clear Markdown steps. Reply with one line confirming the name.",
+        [],
+        { saveSkill: true }
+      );
+    },
+
+    updateConnectors: (fn) => set((s) => ({ settings: { ...s.settings, connectors: fn(s.settings.connectors) } })),
+    refreshBridge: async () => {
+      const cfg = get().settings.connectors.bridge;
+      if (!cfg.enabled) {
+        set({ bridge: { state: "off" } });
+        return get().bridge;
+      }
+      if (get().bridge.state !== "online") set({ bridge: { state: "checking" } });
+      const status = await bridgeStatus(cfg);
+      set({ bridge: status });
+      return status;
+    },
+    refreshMcpServer: async (id) => {
+      const srv = get().settings.connectors.mcp.find((m) => m.id === id);
+      if (!srv) return;
+      const patch = (p: Partial<typeof srv>) => get().updateConnectors((c) => ({ ...c, mcp: c.mcp.map((m) => (m.id === id ? { ...m, ...p } : m)) }));
+      try {
+        const { tools } = await listMcpTools(srv, AbortSignal.timeout(30_000));
+        patch({ tools, checkedAt: Date.now(), lastError: undefined });
+      } catch (e) {
+        patch({ checkedAt: Date.now(), lastError: (e as Error).message || "Couldn't reach the server." });
+      }
+    },
+    refreshLocalMcp: async (id) => {
+      const c = get().settings.connectors;
+      const srv = c.bridge.mcpServers.find((m) => m.id === id);
+      if (!srv) return;
+      const patch = (p: Partial<typeof srv>) =>
+        get().updateConnectors((x) => ({ ...x, bridge: { ...x.bridge, mcpServers: x.bridge.mcpServers.map((m) => (m.id === id ? { ...m, ...p } : m)) } }));
+      try {
+        const tools = await bridgeMcpTools(c.bridge, srv, AbortSignal.timeout(45_000));
+        patch({ tools, lastError: undefined });
+      } catch (e) {
+        patch({ lastError: (e as Error).message || "The bridge couldn't start this server." });
+      }
+    },
+
+    upsertSkill: (skill) =>
+      set((s) => {
+        const list = s.settings.skills;
+        const i = list.findIndex((x) => x.id === skill.id);
+        const next = { ...skill, source: "global" as const, updatedAt: Date.now() };
+        return { settings: { ...s.settings, skills: i >= 0 ? list.map((x, j) => (j === i ? next : x)) : [...list, next] } };
+      }),
+    deleteSkill: (id) => set((s) => ({ settings: { ...s.settings, skills: s.settings.skills.filter((x) => x.id !== id) } })),
+
+    decidePermission: (blockId, decision) => {
+      const resolve = permissionWaiters.get(blockId);
+      permissionWaiters.delete(blockId);
+      const rb = remoteReady();
+      if (rb && resolve) void bridgeTelegramResolve(rb, blockId, decision).catch(() => {});
+      for (const s of get().sessions) {
+        for (const m of s.messages) {
+          if (m.blocks?.some((b) => b.id === blockId)) {
+            patchMessage(s.id, m.id, (mm) => ({
+              ...mm,
+              blocks: (mm.blocks ?? []).map((b) => (b.id === blockId ? ({ ...b, decision } as Block) : b)),
+            }));
+          }
+        }
+      }
+      resolve?.(decision);
+    },
+
+    resume: (messageId) => {
+      const session = activeSession();
+      const msg = session.messages.find((m) => m.id === messageId);
+      if (!msg || msg.status !== "paused" || get().running) return;
+      const last = session.history[session.history.length - 1];
+      // nothing left to do if the model had already answered
+      if (!last || (last.role === "assistant" && !last.toolCalls?.length)) {
+        patchMessage(session.id, messageId, (m) => ({ ...m, status: "done" }));
+        return;
+      }
+      void startRun(session.id, messageId, session.history);
+    },
+
+    setPermission: (cap, level) => set((s) => ({ settings: { ...s.settings, permissions: { ...s.settings.permissions, [cap]: level } } })),
+
+    setAlerts: async (patch) => {
+      const next = { ...get().settings.alerts, ...patch };
+      // a changed lifetime threshold may fire again
+      if (patch.lifetime !== undefined && patch.lifetime !== get().settings.alerts.lifetime) next.lifetimeNotified = null;
+      set((s) => ({ settings: { ...s.settings, alerts: next } }));
+      const enabled = next.prompt != null || next.session != null || next.lifetime != null;
+      if (enabled) {
+        const perm = await requestNotifications();
+        try {
+          localStorage.setItem(NOTIF_PROMPTED_KEY, "true");
+        } catch {
+          /* optional */
+        }
+        if (perm === "denied" || perm === "unsupported") get().toast("OS notifications are blocked — spend alerts will show as in-app toasts instead.", "info");
+      }
+    },
+
+    decideApproval: (blockId, approved) => {
+      const resolve = approvalWaiters.get(blockId);
+      approvalWaiters.delete(blockId);
+      for (const s of get().sessions) {
+        for (const m of s.messages) {
+          if (m.blocks?.some((b) => b.id === blockId)) {
+            patchMessage(s.id, m.id, (mm) => ({
+              ...mm,
+              blocks: (mm.blocks ?? []).map((b) => (b.id === blockId ? ({ ...b, decision: approved ? "approved" : "denied" } as Block) : b)),
+            }));
+          }
+        }
+      }
+      meter.label = "Working…";
+      resolve?.(approved);
+    },
+
+    commitPlan: (messageId) => {
+      const session = activeSession();
+      const msg = session.messages.find((m) => m.id === messageId);
+      if (!msg?.plan?.length) return;
+      patchMessage(session.id, messageId, (m) => ({ ...m, committable: false }));
+      patchSession(session.id, (s) => ({ ...s, mode: "code" }));
+      const steps = msg.plan.map((p, i) => `${i + 1}. ${p.title}`).join("\n");
+      void get().send(
+        `Execute the approved plan${msg.text ? ` “${msg.text}”` : ""}. Track progress with update_plan using exactly these steps, verify with run_checks, and summarize at the end.\n\n${steps}`,
+        []
+      );
+    },
+
+    compact: async () => {
+      const session = activeSession();
+      if (get().running) return;
+      if (session.history.length < 3) return get().toast("Nothing to compact yet.", "info");
+      const { settings } = get();
+      const cfg = providerCfg();
+      // the ACTIVE model writes the checkpoint (it knows what matters for its own continuation)
+      const model = currentModel();
+      const mid = uid();
+      patchSession(session.id, (s) => ({
+        ...s,
+        messages: [...s.messages, { id: mid, role: "assistant", mode: s.mode, createdAt: Date.now(), blocks: [], status: "streaming" }],
+      }));
+      set({ running: session.id });
+      controller = new AbortController();
+      try {
+        const transcript = session.history
+          .map((m) =>
+            m.role === "tool"
+              ? `[tool ${m.name}] ${m.content.slice(0, 400)}`
+              : `[${m.role}] ${m.content.slice(0, 4000)}${m.role === "assistant" && m.toolCalls?.length ? ` (called: ${m.toolCalls.map((c) => c.name).join(", ")})` : ""}`
+          )
+          .join("\n\n");
+        const files = filesOf(session.id);
+        const { rules } = skillsFor(session.id, session.mode);
+        const context = [
+          Object.keys(files).length ? `WORKSPACE FILES (current):\n${treeString(files, 150)}` : "",
+          rules.length ? `PROJECT RULES (always re-applied automatically; list them under Constraints):\n${rules.map((r) => `${r.path}:\n${r.content.slice(0, 3000)}`).join("\n\n")}` : "",
+        ]
+          .filter(Boolean)
+          .join("\n\n");
+        const r = await completeOnce({
+          provider: kindOf(settings.provider),
+          providerName: labelOf(settings.provider, cfg),
+          config: cfg,
+          model,
+          system: COMPACT_PROMPT,
+          history: [{ role: "user", content: context ? `${transcript}
+
+---
+${context}` : transcript }],
+          vision: false,
+          signal: controller.signal,
+        });
+        const before = JSON.stringify(session.history).length;
+        const history: ChatMsg[] = [
+          { role: "user", content: `Summary of our conversation so far (compacted):\n\n${r.text}` },
+          { role: "assistant", content: "Got it — I have the full context from the summary and will continue from here." },
+        ];
+        const saved = Math.max(0, Math.round((before - JSON.stringify(history).length) / 3.8));
+        patchSession(session.id, (s) => ({ ...s, history }));
+        const price = priceFor(model, cfg.livePrices);
+        patchMessage(session.id, mid, (m) => ({
+          ...m,
+          status: "done",
+          model,
+          usage: r.usage,
+          cost: costOf(price, r.usage),
+          blocks: [{ id: uid(), type: "notice", tone: "info", text: `Context compacted — about ${saved.toLocaleString()} tokens removed from future requests.` }],
+        }));
+      } catch (e) {
+        patchMessage(session.id, mid, (m) => ({
+          ...m,
+          status: "error",
+          blocks: [{ id: uid(), type: "notice", tone: "error", text: `Compaction failed: ${e instanceof LlmError ? e.friendly : (e as Error).message}` }],
+        }));
+      } finally {
+        controller = null;
+        set({ running: null });
+      }
+    },
+
+    /* ---------- workspace ---------- */
+    connectFolder: async () => {
+      if (!diskSupported()) return get().toast("Your browser doesn't support local folder access (use Chrome, Edge or Arc).", "error");
+      const handle = await pickFolder();
+      if (!handle) return;
+      await attachFolder(handle);
+    },
+    connectRecentFolder: async (id) => {
+      if (!diskSupported()) return get().toast("Your browser doesn't support local folder access (use Chrome, Edge or Arc).", "error");
+      const handle = await loadRecentHandle(id);
+      if (!handle) {
+        set({ recentFolders: await forgetRecentFolder(id) });
+        return get().toast("That folder is no longer available — connect it again.", "error");
+      }
+      await attachFolder(handle);
+    },
+    forgetRecentFolder: async (id) => {
+      set({ recentFolders: await forgetRecentFolder(id) });
+    },
+    disconnectFolder: async () => {
+      const owner = get().disk.owner;
+      const root = getSyncRoot();
+      if (!owner || !root) return;
+      // hand off: snapshot the real folder into THIS session's sandbox so work can continue here
+      try {
+        const { files } = await importFolder(root);
+        setFilesOf(owner, files);
+      } catch {
+        /* keep the cache as-is if the folder became unreadable */
+      }
+      setSyncRoot(null);
+      set({ disk: { name: null, connected: false, owner: null, syncing: 0 } });
+      persistNow();
+      get().toast(`Folder disconnected — a snapshot of ${Object.keys(filesOf(owner)).length} files stays in this session's sandbox.`, "info");
+    },
+    setFileContent: (path, content) => {
+      const sid = get().activeId;
+      patchFiles(sid, (f) => ({ ...f, [path]: { content, updatedAt: Date.now() } }));
+      if (diskOwnedBy(sid)) void queueWrite(path, content);
+    },
+    clearWorkspace: () => set({ files: {}, openFile: null }),
+
+    /* ---------- ui ---------- */
+    openPanel: (tab) => set({ panel: tab }),
+    openArtifact: (id) => set({ activeArtifact: id, panel: "artifact" }),
+    openPreview: () => set((s) => ({ panel: "preview", previewNonce: s.previewNonce + 1 })),
+    setOpenFile: (path) => set({ openFile: path, panel: path ? "files" : get().panel }),
+    toast: (text, tone = "info") => {
+      const id = uid();
+      set((s) => ({ toasts: [...s.toasts, { id, text, tone }].slice(-4) }));
+      tickTimeout(() => get().dismissToast(id), tone === "error" ? 6000 : 3500);
+    },
+    dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
+    notify: (ev) => {
+      const st = get();
+      const target = ev.sessionId ? st.sessions.find((x) => x.id === ev.sessionId) : undefined;
+      // 1 · the Spark Studio tab isn't active → OS notification (never a duplicate toast)
+      if (document.hidden || !document.hasFocus()) {
+        const sid = target?.id;
+        const shown = osNotify(ev.title, ev.body, {
+          tag: `spark-${sid ?? ev.kind}`,
+          icon: brandIconUrl(),
+          onClick: sid ? () => get().openTarget(sid) : undefined,
+        });
+        // no OS permission: keep it and show it in-app when the user comes back
+        if (!shown) {
+          pendingNotices.push(ev);
+          if (pendingNotices.length > 4) pendingNotices.shift();
+        }
+        if (ev.kind === "done" || ev.kind === "failed" || ev.kind === "paused" || ev.kind === "compare" || ev.kind === "approval" || ev.kind === "question")
+          document.title = `● ${ev.title} — Spark Studio`;
+        return;
+      }
+      // 2 · already watching that exact conversation / SparkBuddy → nothing
+      const watching = !!target && st.modal == null && st.activeId === target.id && st.view === (target.buddy ? "buddy" : "studio");
+      if (watching) return;
+      // 3 · active, but somewhere else (another chat, Settings, Studio while a buddy works) → in-app toast
+      const id = uid();
+      const tone: Toast["tone"] = ev.kind === "failed" ? "error" : ev.kind === "done" || ev.kind === "compare" ? "success" : "info";
+      set((s) => ({
+        toasts: [...s.toasts, { id, kind: "notice" as const, title: ev.title, text: ev.body, tone, target: target?.id ?? null, icon: target?.buddy ? target.buddy.icon : "studio" }].slice(-6),
+      }));
+      tickTimeout(() => get().dismissToast(id), ev.kind === "approval" || ev.kind === "question" ? 12_000 : 8000);
+    },
+    openTarget: (sid) => {
+      const s = get().sessions.find((x) => x.id === sid);
+      if (!s) return;
+      try {
+        window.focus();
+      } catch {
+        /* optional */
+      }
+      const view = s.buddy ? "buddy" : "studio";
+      save("spark.v3.view", view);
+      activate(sid, { view, modal: null, toasts: get().toasts.filter((t) => t.target !== sid) });
+    },
+    setModal: (modal, tab) => set((s) => ({ modal, settingsTab: tab ?? s.settingsTab })),
+
+    /* ---------- data ---------- */
+    forgetMemory: (id) => set((s) => ({ settings: { ...s.settings, memory: s.settings.memory.filter((m) => m.id !== id) } })),
+    clearLedger: () => set({ ledger: [] }),
+    /* ---------- SparkBuddy ---------- */
+    setView: (v) => {
+      save("spark.v3.view", v);
+      const st = get();
+      const cur = activeSession();
+      if (v === "buddy" && !cur?.buddy) {
+        const b = st.sessions.find((x) => x.buddy);
+        if (b) activate(b.id, { view: v });
+        else set({ view: v });
+        return;
+      }
+      if (v === "studio" && cur?.buddy) {
+        const r = st.sessions.find((x) => !x.buddy);
+        if (r) activate(r.id, { view: v });
+        else {
+          const s = makeSession("code");
+          activate(s.id, { sessions: [s, ...st.sessions], view: v });
+        }
+        return;
+      }
+      set({ view: v });
+    },
+    createBuddy: (p = {}) => {
+      const s: Session = { ...makeSession("cowork"), title: p.name ?? "New SparkBuddy", buddy: newBuddyConfig(p) };
+      save("spark.v3.view", "buddy");
+      activate(s.id, { sessions: [s, ...get().sessions], view: "buddy" });
+    },
+    convertToBuddy: () => {
+      const cur = activeSession();
+      if (!cur || cur.buddy) return;
+      if (get().running === cur.id) return get().toast("Wait for the current task to finish first.", "error");
+      const name = (cur.title && cur.title !== "New session" ? cur.title : "Cowork buddy").slice(0, 40);
+      const firstAsk = cur.messages.find((m) => m.role === "user")?.text ?? "";
+      patchSession(cur.id, (x) => ({
+        ...x,
+        mode: "cowork",
+        title: name,
+        buddy: newBuddyConfig({ name, icon: "🧑‍💻", mission: `Carry on the work started in this conversation${firstAsk ? ` (“${firstAsk.slice(0, 200)}”)` : ""}. Keep its files and context, and pick up the next useful step on each run.` }),
+      }));
+      save("spark.v3.view", "buddy");
+      set({ view: "buddy" });
+      get().toast(`“${name}” is now a SparkBuddy — its conversation and files came with it.`, "success");
+    },
+    updateBuddy: (sid, patch) =>
+      patchSession(sid, (x) => {
+        if (!x.buddy) return x;
+        const next = { ...x.buddy, ...patch };
+        // a (re)set schedule starts counting from now
+        if (patch.schedule !== undefined && patch.schedule !== x.buddy.schedule) next.nextRunAt = patch.schedule === "manual" ? undefined : Date.now() + BUDDY_SCHEDULE_MS[patch.schedule];
+        return { ...x, buddy: next, title: patch.name !== undefined ? patch.name || "SparkBuddy" : x.title };
+      }),
+    runBuddy: async (sid, task, source = "manual") => {
+      const st = get();
+      const s = st.sessions.find((x) => x.id === sid);
+      if (!s?.buddy) return;
+      if (st.running) {
+        if (source === "manual") get().toast("Another task is running — wait for it or stop it first.", "error");
+        return;
+      }
+      const b = s.buddy;
+      const provider = b.provider && providerReady(b.provider) ? b.provider : st.settings.provider;
+      if (!providerReady(provider)) {
+        if (source === "manual") {
+          get().toast(`Connect ${labelOf(provider, st.settings.providers[provider])} first (or pick another provider for ${b.name}).`, "error");
+          get().setModal("settings", "providers");
+        }
+        return;
+      }
+      const text = (task ?? "").trim() || b.scheduledTask.trim() || b.mission.trim() || "Check in: review your mission and do the next useful step.";
+      const content =
+        source === "schedule"
+          ? `[Scheduled run — ${new Date().toLocaleString()}]\n${text}`
+          : source === "telegram"
+            ? `[Sent from the user's phone via Telegram]\n${text}`
+            : text;
+      const display = source === "schedule" ? `⏰ Scheduled run\n${text}` : source === "telegram" ? `📱 From Telegram\n${text}` : text;
+      const userMsg: UiMessage | null = source === "steer" ? null : { id: uid(), role: "user", mode: s.mode, createdAt: Date.now(), text: display };
+      const asstMsg: UiMessage = { id: uid(), role: "assistant", mode: s.mode, createdAt: Date.now(), blocks: [], status: "streaming" };
+      const history: ChatMsg[] = [...s.history, { role: "user", content }];
+      patchSession(sid, (x) => ({
+        ...x,
+        messages: [...x.messages, ...(userMsg ? [userMsg] : []), asstMsg],
+        history,
+        updatedAt: Date.now(),
+        buddy: x.buddy && x.buddy.schedule !== "manual" ? { ...x.buddy, nextRunAt: Date.now() + BUDDY_SCHEDULE_MS[x.buddy.schedule] } : x.buddy,
+      }));
+      await startRun(sid, asstMsg.id, history);
+    },
+    buddyTick: async () => {
+      const st = get();
+      const buddies = st.sessions.filter((x) => x.buddy);
+      const b = st.settings.connectors.bridge;
+      const bridgeOn = b.enabled && !!b.token.trim() && st.bridge.state === "online";
+      // 1 · keep the daemon's copy of schedules + statuses fresh, and collect queued work
+      if (bridgeOn && (buddies.length || st.settings.remote.enabled) && Date.now() - lastBuddySync > 15_000) {
+        lastBuddySync = Date.now();
+        const snap: BuddySnapshot[] = buddies.map((x) => ({
+          id: x.id,
+          name: x.buddy!.name,
+          icon: buddyEmoji(x.buddy!.icon),
+          status: buddyStatus(x, st.running),
+          intervalMs: BUDDY_SCHEDULE_MS[x.buddy!.schedule],
+          nextRunAt: x.buddy!.nextRunAt,
+          lastRunAt: x.buddy!.lastRunAt,
+          paused: x.buddy!.paused,
+        }));
+        await bridgeSyncBuddies(b, snap, st.settings.remote).catch(() => null);
+        if (!get().running) {
+          const r = await bridgeTakeInbox(b).catch(() => null);
+          if (r?.items?.length) inboxQueue.push(...r.items);
+        }
+      }
+      if (get().running) return;
+      // 2 · queued work from the daemon (Telegram tasks, schedules that came due while closed)
+      while (inboxQueue.length) {
+        const item = inboxQueue.shift()!;
+        const s = get().sessions.find((x) => x.id === item.buddyId && x.buddy);
+        if (!s || s.buddy!.paused) continue;
+        if (item.source === "schedule" && (s.buddy!.schedule === "manual" || (s.buddy!.lastRunAt ?? 0) > item.at)) continue;
+        await get().runBuddy(s.id, item.source === "telegram" ? item.text : undefined, item.source);
+        return;
+      }
+      // 3 · local schedules (catch-up runs once if one was missed)
+      const now = Date.now();
+      for (const s of buddies) {
+        const cfg = s.buddy!;
+        if (cfg.schedule === "manual" || cfg.paused) continue;
+        if (cfg.nextRunAt == null) {
+          get().updateBuddy(s.id, { nextRunAt: now + BUDDY_SCHEDULE_MS[cfg.schedule] });
+          continue;
+        }
+        if (cfg.nextRunAt <= now) {
+          await get().runBuddy(s.id, undefined, "schedule");
+          return;
+        }
+      }
+    },
+
+    resetAll: () => {
+      Object.values(KEYS).forEach(remove);
+      // per-session workspaces, preview storage, recent-folder list …
+      try {
+        for (const k of Object.keys(localStorage)) if (k.startsWith("spark.v2.") || k === SETUP_KEY) remove(k);
+      } catch {
+        /* ignore */
+      }
+      location.reload();
+    },
+  };
+
+  /** connect a folder to the ACTIVE session (it never leaks into other sessions) */
+  async function attachFolder(handle: DirHandle) {
+    const sid = get().activeId;
+    const prevOwner = get().disk.connected ? get().disk.owner : null;
+    if (prevOwner && prevOwner !== sid && get().running === prevOwner) {
+      get().toast("Another session's running task is using the connected folder — stop it first.", "error");
+      return;
+    }
+    if (!(await ensurePermission(handle))) {
+      get().toast("Write permission is required to sync files.", "error");
+      return;
+    }
+    // a folder attached to another session stays with that session as a sandbox snapshot
+    if (prevOwner && prevOwner !== sid && filesCache.has(prevOwner)) dirtyFiles.add(prevOwner);
+    setSyncRoot(handle);
+    const { files: imported, skipped } = await importFolder(handle);
+    const local = filesOf(sid);
+    // this session's sandbox files that don't exist on disk yet get written out
+    const toWrite = Object.keys(local).filter((p) => !(p in imported));
+    setFilesOf(sid, { ...imported, ...Object.fromEntries(toWrite.map((p) => [p, local[p]])) });
+    set({ disk: { name: handle.name, connected: true, owner: sid, syncing: 0 } });
+    for (const p of toWrite) void queueWrite(p, local[p].content);
+    set({ recentFolders: await rememberFolder(handle) });
+    get().toast(
+      `Connected “${handle.name}” to this session · ${Object.keys(imported).length} files imported${skipped ? `, ${skipped} skipped` : ""}${toWrite.length ? ` · ${toWrite.length} written` : ""}`,
+      "success"
+    );
+  }
+});
+
+/** forget everything stored for a deleted session */
+function purgeSessionData(sid: string) {
+  filesCache.delete(sid);
+  dirtyFiles.delete(sid);
+  lastSavedFiles.delete(sid);
+  remove(fileKey(sid));
+  remove(previewStorageKey(sid));
+}
+
+/* ---------------- helpers ---------------- */
+
+function addUsage(a: Usage, b: Usage): Usage {
+  return {
+    input: a.input + b.input,
+    output: a.output + b.output,
+    cacheRead: a.cacheRead + b.cacheRead,
+    cacheWrite: a.cacheWrite + b.cacheWrite,
+    reportedCost: a.reportedCost != null || b.reportedCost != null ? (a.reportedCost ?? 0) + (b.reportedCost ?? 0) : undefined,
+  };
+}
+
+function omit<T>(obj: Record<string, T>, key: string): Record<string, T> {
+  const next = { ...obj };
+  delete next[key];
+  return next;
+}
+
+function normUrl(u: string): string {
+  try {
+    const url = new URL(u);
+    return `${url.hostname.replace(/^www\./, "")}${url.pathname.replace(/\/+$/, "")}`.toLowerCase();
+  } catch {
+    return u.toLowerCase();
+  }
+}
+
+/** the answer an assistant turn ended with (its last text block) */
+function finalTextOf(m: UiMessage | undefined): string {
+  if (!m) return "";
+  const block = [...(m.blocks ?? [])].reverse().find((b) => b.type === "text");
+  return ((block && block.type === "text" ? block.text : "") || m.text || "").trim();
+}
+
+/** events that arrived while the tab was in the background without OS permission: shown on return */
+const pendingNotices: NotifyEvent[] = [];
+
+/* ---------------- persistence & lifecycle ---------------- */
+
+let saveTimer: number | null = null;
+/** last object written per localStorage key (identity check; the store is immutable) */
+const lastSaved = new Map<string, unknown>();
+
+/** write everything to localStorage right now (pause, disconnect, page hide, crashes) */
+function persistNow(): void {
+  if (saveTimer != null) clearTick(saveTimer);
+  saveTimer = null;
+  const st = useStore.getState();
+  // only re-serialise the slices that changed since the last write: typing a key in
+  // Settings must not re-stringify every session transcript
+  const changed = (k: string, v: unknown) => {
+    if (lastSaved.get(k) === v) return false;
+    lastSaved.set(k, v);
+    return true;
+  };
+  if (changed(KEYS.settings, st.settings)) save(KEYS.settings, st.settings);
+  if (changed(KEYS.active, st.activeId)) save(KEYS.active, st.activeId);
+  if (changed(KEYS.ledger, st.ledger)) save(KEYS.ledger, st.ledger);
+  if (changed(KEYS.artifacts, st.artifacts)) save(KEYS.artifacts, st.artifacts, 1_500_000);
+  // sessions: drop attachment payloads beyond the newest sessions to respect quota
+  if (changed(KEYS.sessions, st.sessions)) {
+    // SparkBuddies always survive; regular conversations are capped
+    let n = 0;
+    const keep = (cap: number) => st.sessions.filter((x) => x.buddy || n++ < cap);
+    if (!save(KEYS.sessions, keep(40))) {
+      n = 0;
+      save(KEYS.sessions, keep(10).map(stripHeavy));
+    }
+  }
+  // workspaces: one key per session, written only when that session's files changed.
+  // A session attached to a local folder isn't cached here — the folder is the source of truth.
+  const owned = (sid: string) => st.disk.connected && st.disk.owner === sid;
+  const writeFiles = (sid: string, files: Files) => {
+    if (owned(sid) || lastSavedFiles.get(sid) === files) return;
+    if (!Object.keys(files).length) remove(fileKey(sid));
+    else if (!save(fileKey(sid), files, 2_500_000)) return;
+    lastSavedFiles.set(sid, files);
+  };
+  writeFiles(st.activeId, st.files);
+  for (const sid of dirtyFiles) {
+    const f = filesCache.get(sid);
+    if (f && st.sessions.some((s) => s.id === sid)) writeFiles(sid, f);
+  }
+  dirtyFiles.clear();
+}
+
+function schedulePersist() {
+  if (saveTimer != null) clearTick(saveTimer);
+  saveTimer = tickTimeout(persistNow, 600);
+}
+
+/* desktop: while an agent works, keep the computer awake and say so on the tray icon */
+if (desktop)
+  useStore.subscribe((s, prev) => {
+    if (s.running === prev.running) return;
+    const run = s.sessions.find((x) => x.id === s.running);
+    void desktop?.setBusy(!!s.running, run?.buddy ? `${run.buddy.name} is working` : "working");
+  });
+
+useStore.subscribe((s, prev) => {
+  if (s.sessions === prev.sessions && s.settings === prev.settings && s.files === prev.files && s.ledger === prev.ledger && s.artifacts === prev.artifacts && s.activeId === prev.activeId) return;
+  schedulePersist();
+});
+
+/* ---------------- crash / suspend resilience ----------------
+   An unexpected runtime error during a run aborts it as a resumable PAUSE
+   (history is saved after every step), and state is flushed immediately.
+   pagehide/freeze flush too, so a killed or discarded tab loses nothing. */
+
+const BENIGN_ERROR = /ResizeObserver loop|Script error\.?$|chrome-extension:|moz-extension:|AbortError/i;
+
+/** called by window error handlers and the React error boundary */
+export function pauseForCrash(reason: string): void {
+  if (BENIGN_ERROR.test(reason)) return;
+  if (useStore.getState().running && controller) {
+    crashReason = `an unexpected error occurred (${reason.slice(0, 140)})`;
+    controller.abort();
+  }
+  persistNow();
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("error", (e) => pauseForCrash(String(e.message || e.error || "error")));
+  window.addEventListener("unhandledrejection", (e) => pauseForCrash(String((e.reason as Error)?.message ?? e.reason ?? "unhandled rejection")));
+  window.addEventListener("pagehide", persistNow);
+  document.addEventListener("freeze", persistNow);
+  document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && persistNow());
+}
+
+function stripHeavy(s: Session): Session {
+  const strip = (a?: Attachment[]) => a?.map((x) => ({ ...x, dataUrl: undefined, text: x.text?.slice(0, 2000) }));
+  return {
+    ...s,
+    messages: s.messages.map((m) => ({ ...m, attachments: strip(m.attachments) })),
+    history: s.history.map((h) => (h.role === "user" ? { ...h, attachments: strip(h.attachments) } : h)),
+  };
+}
+
+const flushNotices = () => {
+  if (document.hidden || !document.hasFocus()) return;
+  document.title = "Spark Studio";
+  const queued = pendingNotices.splice(0);
+  for (const ev of queued) useStore.getState().notify(ev);
+};
+
+onVisibility((hidden) => {
+  useStore.setState({ hidden });
+  if (!hidden) {
+    flushNotices();
+    if (useStore.getState().running) void holdWakeLock();
+  }
+});
+window.addEventListener("focus", () => flushNotices());
+
+/* folders are never auto-connected: a v2.2 auto-restore handle just becomes a "recent folder" */
+void (async () => {
+  if (!diskSupported()) return;
+  const list = await migrateLegacyHandle();
+  if (list) useStore.setState({ recentFolders: list });
+})();
+
+/* convenience selectors */
+export const useActiveSession = () => useStore((s) => s.sessions.find((x) => x.id === s.activeId)!);
+/** the connected folder as seen by the ACTIVE session (another session's folder is invisible) */
+export const useSessionDisk = () => {
+  const connected = useStore((s) => s.disk.connected && s.disk.owner === s.activeId);
+  const name = useStore((s) => s.disk.name);
+  const syncing = useStore((s) => s.disk.syncing);
+  return { connected, name: connected ? name : null, syncing: connected ? syncing : 0 };
+};
+export function selectModel(s: { settings: Settings }): string {
+  const list = modelListFor(kindOf(s.settings.provider), s.settings.providers[s.settings.provider]);
+  return s.settings.models[s.settings.provider] || list[0]?.id || "";
+}
