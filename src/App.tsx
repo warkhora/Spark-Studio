@@ -15,12 +15,16 @@ import { useApplyTheme } from "./ui/themes";
 import { TopBar } from "./ui/TopBar";
 import { UsageModal } from "./ui/UsageModal";
 import { SetupWizard, setupPending } from "./ui/SetupWizard";
+import { startAccount } from "./state/account";
 import { useStore } from "./state/store";
 
 export default function App() {
   const setModal = useStore((s) => s.setModal);
   const hasProvider = useStore((s) => Object.values(s.settings.providers).some((p) => p?.apiKey || p?.baseUrl));
   useApplyTheme();
+
+  // a saved sign-in: reconnect and sync (nothing loads when signed out)
+  useEffect(startAccount, []);
 
   // Local Bridge status pill: poll while enabled (cheap GET /info on 127.0.0.1)
   const bridgeOn = useStore((s) => s.settings.connectors.bridge.enabled && !!s.settings.connectors.bridge.token.trim());

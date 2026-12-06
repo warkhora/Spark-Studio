@@ -34,6 +34,8 @@ if (init) {
     revealFolder: (path) => ipcRenderer.invoke("folder:reveal", path),
 
     googleSignIn: (opts) => ipcRenderer.invoke("google", opts),
+    accountSignIn: (config) => ipcRenderer.invoke("account:google", config),
+    cancelAccountSignIn: () => ipcRenderer.invoke("account:cancel"),
     setBusy: (on, label) => ipcRenderer.invoke("busy", !!on, label),
     showWindow: () => ipcRenderer.invoke("window:show"),
   });

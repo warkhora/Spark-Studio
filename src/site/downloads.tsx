@@ -6,8 +6,8 @@ import { IconChevronDown, IconDownload, IconTerminal } from "@/ui/icons";
 import { Button, cx, Modal, Segmented } from "@/ui/primitives";
 
 /** "owner/name" of the GitHub repository whose Releases hold the installers.
-    Set VITE_GITHUB_REPO when building (Vercel → Settings → Environment Variables). */
-export const REPO = String(import.meta.env.VITE_GITHUB_REPO ?? "")
+    A fork can point elsewhere by setting VITE_GITHUB_REPO when building. */
+export const REPO = String(import.meta.env.VITE_GITHUB_REPO || "warkhora/Spark-Studio")
   .trim()
   .replace(/^https:\/\/github\.com\//, "")
   .replace(/\.git$|\/+$/g, "");

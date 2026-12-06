@@ -25,6 +25,7 @@ const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { createFiles } = require("./files.cjs");
 const { googleSignIn } = require("./google.cjs");
+const { accountSignIn, cancelAccountSignIn } = require("./account.cjs");
 
 const ORIGIN = "app://spark";
 const DEV_URL = app.isPackaged ? "" : process.env.SPARK_DEV_URL || (process.argv.includes("--spark-dev") ? "http://localhost:5199" : "");
@@ -367,6 +368,13 @@ function setupIpc() {
       return { ok: false, error: e.message };
     }
   });
+
+  handle("account:google", async (config) => {
+    const r = await accountSignIn(config, (u) => shell.openExternal(u));
+    if (r.ok) showWindow();
+    return r;
+  });
+  handle("account:cancel", () => cancelAccountSignIn());
 
   /** a run is going: don't let the computer sleep in the middle of it */
   handle("busy", (on, label) => {

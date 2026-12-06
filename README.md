@@ -1,4 +1,4 @@
-# Spark Studio v4.0
+# Spark Studio v4.1
 
 A multi-provider, agentic AI workspace for Windows, macOS and Linux. Bring your own key and pick any model. The agent plans, writes, patches and verifies files in your real folders.
 
@@ -22,13 +22,33 @@ npm run build           # typecheck + website → dist/
 ### Releasing the desktop app
 
 1. Push the project to GitHub, then push a tag such as `v4.0.0`. `.github/workflows/release-desktop.yml` builds the Windows, macOS and Linux installers and attaches them to a GitHub Release.
-2. In Vercel, set the environment variable `VITE_GITHUB_REPO` to `owner/name` and redeploy. The website's download buttons then point at the newest release. Until it's set, they open a build-it-yourself guide.
+2. That's it: the website's download buttons always point at the newest release of `warkhora/Spark-Studio`. To use another repository, set `VITE_GITHUB_REPO` to `owner/name` in Vercel and redeploy.
 
 The installers aren't code-signed, so Windows and macOS show a warning the first time. `server-secrets/` is git-ignored; on Vercel, set `LANGSEARCH_API_KEY` if you deploy from GitHub.
+
+### Cloud accounts and sync
+
+Optional; signed-out use never loads Firebase. Accounts live in the Firebase project `webify-ff374` (`src/core/firebase.ts`). Override any value with `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID` and so on in `.env`.
+
+- **What syncs:** custom themes and appearance, SparkBuddies (not their conversations), skills, and model and search preferences, in `users/{uid}/spark/*`. Conversations, files, tokens and permission rules don't. API keys only if the user turns it on, encrypted on the device with a passphrase.
+- **Rules:** `firestore.rules`. Publishing **replaces every Firestore rule in the project**, so merge first if another app uses it:
+
+  ```bash
+  npx firebase-tools login
+  npx firebase-tools deploy --only firestore:rules --project webify-ff374
+  ```
+
+- **Google sign-in on the desktop** opens a one-shot page on `http://localhost` in the system browser (`electron/account.cjs`), so `localhost` must stay in Firebase → Authentication → Settings → Authorized domains.
+- **Testing without the real project:** `npx firebase-tools emulators:start --project demo-spark` (needs Java), then build with `VITE_FIREBASE_EMULATOR=1 VITE_FIREBASE_PROJECT_ID=demo-spark`.
 
 ### Deploying the website
 
 Run `vercel --prod`, or upload `spark-studio-vercel-deploy.zip`. `vercel.json` pins `npm run build` → `dist/`.
+
+## What's new in v4.1
+
+- **Optional account and cloud sync** (Settings → Account & sync): sign in with Google or an email and password, and your themes, SparkBuddies, skills and preferences follow you to your other computers, live. Chats, files and tokens stay on the computer.
+- **API key sync**, off by default, encrypted on the device with a passphrase only you know.
 
 ## What's new in v4.0
 
@@ -154,7 +174,7 @@ LangSearch server-side web search (`/api/search`, the key stays on the server), 
 ## Architecture
 
 ```
-electron/                    desktop shell: main process, preload, native files, Google sign-in
+electron/                    desktop shell: main process, preload, native files, Google sign-in (connector + account)
 src/site/                    the product website
 src/
   core/                      framework-free domain logic
@@ -181,6 +201,7 @@ src/
     runtime/
       clock.ts               Web-Worker timers + performance.now() (background-tab immune), wake lock
       meter.ts               live telemetry (tokens, t/s, cost) sampled by the HUD
+  state/cloud.ts             accounts + Firestore sync (merge rules in core/cloud/)
   state/store.ts             zustand store: sessions, runs, approvals, ledger, persistence
   ui/                        components (chat blocks, composer, HUD, panels, modals)
 ```

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Mode } from "@/core/types";
 import { useStore } from "@/state/store";
+import { AccountPill } from "./AccountPill";
 import { BrandLogo } from "./BrandLogo";
 import { BuddyList } from "./buddy/BuddyList";
 import { IconChart, IconChat, IconCode, IconMap, IconPlus, IconSettings, IconTrash, IconUsers } from "./icons";
@@ -35,7 +36,7 @@ export function Sidebar() {
       <div className="flex h-12 items-center gap-2.5 px-4">
         <BrandLogo variant="studio" size={24} />
         <span className="text-[14px] font-semibold tracking-tight">Spark Studio</span>
-        <span className="ml-auto rounded border border-line px-1.5 text-[10px] text-faint">v4.0</span>
+        <span className="ml-auto rounded border border-line px-1.5 text-[10px] text-faint">v4.1</span>
       </div>
 
       {/* top-level view switcher: the Studio (chats, code, plan, cowork) ↔ SparkBuddy (agents) */}
@@ -124,6 +125,7 @@ export function Sidebar() {
       )}
 
       <div className="border-t border-line p-2.5 space-y-0.5">
+        <AccountPill />
         <button onClick={() => setModal("usage")} className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-[13px] text-muted hover:text-fg hover:bg-hover">
           <IconChart size={15} />
           Usage & cost

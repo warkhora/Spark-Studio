@@ -7,9 +7,11 @@ import { downloadBackup, restoreBackup } from "@/core/backup";
 import { desktop, HERE, isDesktop, type DesktopState } from "@/core/platform";
 import { formatUsd } from "@/core/pricing";
 import { notificationPermission } from "@/core/runtime/notify";
+import { signOut, useAccount } from "@/state/account";
 import { SETUP_KEY, useSessionDisk, useStore, type PermLevel, type ToolMode } from "@/state/store";
 import { IconCheck, IconKey, IconPlus, IconTrash } from "./icons";
 import { Button, cx, DraftInput, Field, inputCls, Modal, Segmented, Toggle } from "./primitives";
+import { AccountTab } from "./settings/AccountTab";
 import { ConnectorsTab } from "./settings/ConnectorsTab";
 import { SkillsTab } from "./settings/SkillsTab";
 import { ThemeStudio } from "./settings/ThemeStudio";
@@ -19,12 +21,13 @@ export function SettingsModal() {
   const open = useStore((s) => s.modal === "settings");
   const tab = useStore((s) => s.settingsTab);
   const setModal = useStore((s) => s.setModal);
+  const keysSynced = useAccount((s) => s.keys === "on");
   return (
     <Modal
       open={open}
       onClose={() => setModal(null)}
       title="Settings"
-      subtitle={`Keys are stored only ${HERE} and sent only to the provider you select.`}
+      subtitle={keysSynced ? "Keys are sent only to the provider you select, and synced encrypted with your passphrase." : `Keys are stored only ${HERE} and sent only to the provider you select.`}
       // ~25% larger than v2.2: rendered 960×700 (max 92vw × 88vh). The panel is laid out at
       // 873×636 and scaled ×1.1 (.settings-modal { zoom }), so type, padding and controls grow with it.
       panelClassName="settings-modal h-[min(636px,80vh)] max-w-[min(873px,83.6vw)]"
@@ -33,6 +36,7 @@ export function SettingsModal() {
       <nav className="settings-nav w-[190px] flex-none overflow-y-auto border-r border-line p-2" aria-label="Settings sections">
         {(
           [
+            ["account", "Account & sync"],
             ["providers", "Providers"],
             ["agent", "Agent & search"],
             ["permissions", "Permissions"],
@@ -60,6 +64,7 @@ export function SettingsModal() {
       </nav>
       {/* keyed by tab: each switch crossfades + slides the new section in */}
       <div key={tab} className="settings-body tab-in min-w-0 flex-1 overflow-y-auto">
+        {tab === "account" && <AccountTab />}
         {tab === "providers" && <ProvidersTab />}
         {tab === "agent" && <AgentTab />}
         {tab === "permissions" && <PermissionsTab />}
@@ -674,6 +679,7 @@ function DataTab() {
   const clearWorkspace = useStore((s) => s.clearWorkspace);
   const clearLedger = useStore((s) => s.clearLedger);
   const resetAll = useStore((s) => s.resetAll);
+  const signedIn = useAccount((s) => !!s.user);
   const toast = useStore((s) => s.toast);
   const disk = useSessionDisk();
   const disconnect = useStore((s) => s.disconnectFolder);
@@ -721,9 +727,9 @@ function DataTab() {
           Clear ledger
         </Button>
       </Row>
-      <Row title="Reset Spark Studio" desc={`Deletes all keys, sessions, memory and settings stored ${HERE}.`}>
+      <Row title="Reset Spark Studio" desc={`Deletes all keys, sessions, memory and settings stored ${HERE}${signedIn ? ", and signs you out. Your cloud copy stays in your account" : ""}.`}>
         {confirm ? (
-          <Button variant="danger" onClick={resetAll}>
+          <Button variant="danger" onClick={() => void signOut(true).catch(() => undefined).finally(resetAll)}>
             Confirm reset
           </Button>
         ) : (

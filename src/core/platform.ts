@@ -29,6 +29,14 @@ export interface SparkDesktop {
   folderOp: (root: string, op: FolderOp, parts: string[], data?: string) => Promise<FolderResult>;
   revealFolder: (path: string) => Promise<void>;
   googleSignIn: (opts: { clientId: string; clientSecret?: string; scopes: string[] }) => Promise<{ ok: true; data: { accessToken: string; expiresAt: number } } | { ok: false; error: string }>;
+  /** Google sign-in for the Spark account, in the system browser */
+  accountSignIn: (config: {
+    apiKey: string;
+    authDomain: string;
+    projectId: string;
+    emulator?: string;
+  }) => Promise<{ ok: true; data: { idToken: string; accessToken: string } } | { ok: false; error: string; cancelled?: boolean }>;
+  cancelAccountSignIn: () => Promise<void>;
   setBusy: (on: boolean, label?: string) => Promise<void>;
   showWindow: () => Promise<void>;
 }

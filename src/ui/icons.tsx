@@ -35,6 +35,12 @@ export const IconUsers = make(
     <path d="M16 5.2a3 3 0 0 1 0 5.6M17.5 14.6c1.7.6 2.8 2.1 3 4.4" />
   </>
 );
+export const IconUser = make(
+  <>
+    <circle cx="12" cy="8" r="3.6" />
+    <path d="M4.8 20a7.2 7.2 0 0 1 14.4 0" />
+  </>
+);
 export const IconMap = make(<path d="M9 4 3.5 6v14L9 18l6 2 5.5-2V4L15 6 9 4zM9 4v14M15 6v14" />);
 export const IconChat = make(<path d="M20 12a8 8 0 0 1-11.7 7.1L4 20l1-4.1A8 8 0 1 1 20 12z" />);
 export const IconFolder = make(<path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-10z" />);

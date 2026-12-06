@@ -201,7 +201,7 @@ interface State {
   hidden: boolean;
   toasts: Toast[];
   modal: "settings" | "usage" | null;
-  settingsTab: "providers" | "agent" | "permissions" | "connectors" | "skills" | "alerts" | "appearance" | "desktop" | "memory" | "data";
+  settingsTab: "account" | "providers" | "agent" | "permissions" | "connectors" | "skills" | "alerts" | "appearance" | "desktop" | "memory" | "data";
   /** Local Bridge connection status (polled while enabled) */
   bridge: BridgeStatus;
   /** composer Compare toggle: the next prompt goes to Model A and Model B side by side */
@@ -2093,7 +2093,7 @@ let saveTimer: number | null = null;
 const lastSaved = new Map<string, unknown>();
 
 /** write everything to localStorage right now (pause, disconnect, page hide, crashes) */
-function persistNow(): void {
+export function persistNow(): void {
   if (saveTimer != null) clearTick(saveTimer);
   saveTimer = null;
   const st = useStore.getState();

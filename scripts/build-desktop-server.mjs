@@ -11,3 +11,14 @@ await build({
   format: "esm",
   target: "node22",
 });
+
+/* The page that signs in to a Spark account with Google, shown in the system browser (electron/account.cjs). */
+await build({
+  entryPoints: { signin: "src/desktop-signin/page.ts" },
+  outdir: "electron/server",
+  bundle: true,
+  minify: true,
+  platform: "browser",
+  format: "esm",
+  target: "es2022",
+});
