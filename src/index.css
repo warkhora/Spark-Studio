@@ -120,7 +120,6 @@
   --color-dim: #62585a;
   --color-code: #e9ddd2;
   --code-bg: rgb(10 8 16 / 0.6);
-  --surface-blur: blur(12px);
 }
 
 /* ---- Cyberpunk Neon ---- */
@@ -141,7 +140,6 @@
   --color-code: #d7e3ff;
   --color-spark: #f472d0;
   --code-bg: rgb(4 4 10 / 0.7);
-  --surface-blur: blur(10px);
 }
 
 /* ---- Forest Moss ---- */
@@ -160,7 +158,6 @@
   --color-dim: #56665a;
   --color-code: #d9e6dc;
   --code-bg: rgb(4 10 7 / 0.6);
-  --surface-blur: blur(10px);
 }
 
 /* ---- Ocean Abyss ---- */
@@ -179,24 +176,23 @@
   --color-dim: #506878;
   --color-code: #d4e7f3;
   --code-bg: rgb(3 9 16 / 0.6);
-  --surface-blur: blur(10px);
 }
 
 /* ---- Light ---- */
 :root[data-mode="light"] {
   color-scheme: light;
-  --app-bg: #f8f9fa;
-  --color-bg: #f3f4f6;
-  --color-surface: #ffffff;
-  --color-raised: #f6f7f8;
-  --color-hover: #eef0f2;
-  --color-panel: #ffffff;
-  --color-line: #e5e7eb;
-  --color-line-strong: #d1d5db;
-  --color-fg: #111827;
-  --color-muted: #4b5563;
-  --color-faint: #6b7280;
-  --color-dim: #9ca3af;
+  --app-bg: #eaedf1;
+  --color-bg: #e6e9ee;
+  --color-surface: #f5f7f9;
+  --color-raised: #eef1f4;
+  --color-hover: #e2e6eb;
+  --color-panel: #f9fafb;
+  --color-line: #d3d9e0;
+  --color-line-strong: #b8c1cc;
+  --color-fg: #10161f;
+  --color-muted: #3f4a59;
+  --color-faint: #586475;
+  --color-dim: #7b8695;
   --color-tint: #000000;
   --color-code: #1f2937;
   --color-ok: #16a34a;
@@ -208,7 +204,7 @@
   --color-warn-fg: #92400e;
   --color-step-done: #374151;
   --color-step-check: #ffffff;
-  --code-bg: #f3f4f6;
+  --code-bg: #e9ecf1;
 }
 
 html,
@@ -236,22 +232,10 @@ body {
   background: var(--app-bg);
 }
 
-/* atmospheric themes: frosted-glass panels over the gradient */
-:root[data-theme="sunset"] .bg-surface,
-:root[data-theme="cyber"] .bg-surface,
-:root[data-theme="forest"] .bg-surface,
-:root[data-theme="ocean"] .bg-surface,
-:root[data-theme="night"] .bg-surface,
-:root[data-theme="aurora"] .bg-surface,
-:root[data-theme="custom"] .bg-surface {
-  -webkit-backdrop-filter: var(--surface-blur, blur(10px));
-  backdrop-filter: var(--surface-blur, blur(10px));
-}
-
 /* ============================================================
    Liquid Glass & Flowing Bubbles (Settings → Appearance)
    <html data-glass="on|off">. ON: translucent floating surfaces, blur
-   capped at 8px + saturate(135%), a 1px specular rim, 18–22px radii and
+   (--glass-blur) + saturate(135%), a 1px specular rim, 18–22px radii and
    soft pill-shaped message bubbles. OFF: solid flat rounded-xl cards with
    no blur and no rim.
    ============================================================ */
@@ -262,18 +246,28 @@ body {
   --glass-hi: rgb(255 255 255 / 0.09);
   --glass-sheen: rgb(255 255 255 / 0.05);
   --glass-shadow: 0 18px 44px -20px rgb(0 0 0 / 0.65);
+  /* how light catches its edges; --glass-light is the refraction strength, 0–1 */
+  --glass-edge: 0 0 #0000;
+  --glass-soft: blur(var(--glass-blur, 8px)) saturate(135%);
+  --glass-filter: var(--glass-soft);
+}
+:root[data-refract="on"] {
+  --glass-filter: blur(var(--glass-blur, 8px)) url(#liquid-glass) saturate(150%);
+  --glass-edge:
+    inset 1.5px 1.5px 2px -1px rgb(255 255 255 / calc(0.1 + 0.4 * var(--glass-light, 0.4))), inset -1.5px -1.5px 2px -1px rgb(255 255 255 / calc(0.05 + 0.28 * var(--glass-light, 0.4))),
+    inset 0 0 14px -2px rgb(255 255 255 / calc(0.1 * var(--glass-light, 0.4)));
 }
 :root[data-mode="light"] {
-  --glass-rim: rgb(15 23 42 / 0.1);
+  --glass-rim: rgb(30 41 59 / 0.2);
   --glass-hi: rgb(255 255 255 / 0.9);
-  --glass-sheen: rgb(255 255 255 / 0.55);
-  --glass-shadow: 0 18px 44px -22px rgb(15 23 42 / 0.25);
+  --glass-sheen: rgb(255 255 255 / 0.4);
+  --glass-shadow: 0 1px 2px rgb(15 23 42 / 0.07), 0 16px 40px -20px rgb(15 23 42 / 0.28);
 }
 
-/* atmospheric surfaces: ON caps the blur at 8px, OFF makes them solid */
+/* atmospheric surfaces: ON frosts them, OFF makes them solid */
 :root[data-glass="on"]:is([data-theme="sunset"], [data-theme="cyber"], [data-theme="forest"], [data-theme="ocean"], [data-theme="night"], [data-theme="aurora"], [data-theme="custom"]) .bg-surface {
-  -webkit-backdrop-filter: blur(8px) saturate(135%);
-  backdrop-filter: blur(8px) saturate(135%);
+  -webkit-backdrop-filter: var(--glass-soft);
+  backdrop-filter: var(--glass-soft);
 }
 :root[data-glass="off"]:is([data-theme="sunset"], [data-theme="cyber"], [data-theme="forest"], [data-theme="ocean"], [data-theme="night"], [data-theme="aurora"], [data-theme="custom"]) .bg-surface {
   background-color: var(--color-panel);
@@ -282,15 +276,16 @@ body {
 }
 
 :root[data-glass="on"] .glass {
-  background-color: color-mix(in srgb, var(--color-panel) 76%, transparent);
+  background-color: color-mix(in srgb, var(--color-panel) var(--glass-fill, 65%), transparent);
   background-image: linear-gradient(180deg, var(--glass-sheen), transparent 44%);
-  -webkit-backdrop-filter: blur(8px) saturate(135%);
-  backdrop-filter: blur(8px) saturate(135%);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
   border-color: var(--glass-rim);
   border-radius: 20px;
   box-shadow:
     inset 0 1px 0 var(--glass-hi),
     inset 0 -1px 0 rgb(255 255 255 / 0.02),
+    var(--glass-edge),
     var(--glass-shadow);
 }
 /* specular rim: a brighter top-left / bottom-right edge, like light refracting on glass */
@@ -309,7 +304,7 @@ body {
   pointer-events: none;
 }
 :root[data-glass="on"][data-mode="light"] .glass::before {
-  background: linear-gradient(140deg, rgb(255 255 255 / 0.95), rgb(255 255 255 / 0.2) 40%, rgb(15 23 42 / 0.04) 70%, rgb(255 255 255 / 0.6));
+  background: linear-gradient(140deg, rgb(255 255 255 / 0.7), rgb(71 85 105 / 0.16) 30%, rgb(71 85 105 / 0.2) 75%, rgb(255 255 255 / 0.35));
 }
 :root[data-glass="on"] .modal-panel {
   border-radius: 22px;
@@ -325,6 +320,10 @@ body {
 }
 
 /* message bubbles */
+:root[data-glass="on"] :is(.bubble, .card).glass {
+  -webkit-backdrop-filter: var(--glass-soft);
+  backdrop-filter: var(--glass-soft);
+}
 :root[data-glass="on"] .bubble.glass {
   background-color: color-mix(in srgb, var(--color-raised) 82%, transparent);
   border-radius: 20px 20px 6px 20px;
@@ -470,6 +469,32 @@ body {
   .terminal-panel[data-sidebar="open"] {
     margin-left: 244px;
   }
+  :root[data-float="on"] :is(.workspace, .terminal-panel)[data-sidebar="open"] {
+    margin-left: 264px;
+  }
+}
+/* lifted off the window's edges */
+:root[data-float="on"] .sidebar {
+  inset: 10px auto 10px 10px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 18px;
+  box-shadow: var(--glass-shadow);
+}
+:root[data-float="on"] .sidebar[data-open="false"] {
+  transform: translateX(calc(-100% - 12px));
+}
+:root[data-float="on"][data-motion="reduced"] .sidebar {
+  transform: none;
+}
+:root[data-float="on"][data-glass="on"] .sidebar {
+  background-image: linear-gradient(160deg, var(--glass-sheen), transparent 40%);
+  border-color: var(--glass-rim);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
+  box-shadow:
+    inset 0 1px 0 var(--glass-hi),
+    var(--glass-edge),
+    var(--glass-shadow);
 }
 .workspace[data-sidebar="closed"] .main-header {
   padding-left: 48px;
@@ -501,6 +526,7 @@ body {
 }
 @media (max-width: 1023px) {
   .side-panel {
+    background-color: var(--color-panel);
     box-shadow: -24px 0 60px -30px rgb(0 0 0 / 0.7);
   }
 }
@@ -564,14 +590,17 @@ body {
 :root {
   --pop-rim: rgb(255 255 255 / 0.12);
 }
+:root[data-glass="on"] {
+  --pop-fill: calc(var(--glass-fill, 65%) + 8%);
+}
 :root[data-mode="light"] {
-  --pop-rim: rgb(15 23 42 / 0.12);
+  --pop-rim: rgb(30 41 59 / 0.22);
 }
 .pop-panel.glass,
 :root[data-glass="on"] .pop-panel.glass {
-  background-color: color-mix(in srgb, var(--color-panel) 90%, transparent);
-  -webkit-backdrop-filter: blur(8px) saturate(135%);
-  backdrop-filter: blur(8px) saturate(135%);
+  background-color: color-mix(in srgb, var(--color-panel) var(--pop-fill, 90%), transparent);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
   border: 1px solid var(--pop-rim);
   border-radius: 14px;
 }
@@ -610,7 +639,7 @@ body {
   background: rgb(15 23 42 / 0.45);
 }
 .modal-root .modal-panel {
-  background-color: var(--color-panel);
+  background: var(--panel-bg, var(--color-panel));
   will-change: transform, opacity;
   contain: layout paint style;
   animation: modal-in 380ms var(--ease-out) both;
@@ -1191,13 +1220,14 @@ body.is-resizing iframe {
 
 /* in-app notices: bottom-right, slide in from the right */
 .notice-toast {
-  background-color: color-mix(in srgb, var(--color-panel) 84%, transparent);
-  -webkit-backdrop-filter: blur(8px) saturate(135%);
-  backdrop-filter: blur(8px) saturate(135%);
+  background-color: color-mix(in srgb, var(--color-panel) var(--pop-fill, 84%), transparent);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
   border: 1px solid var(--pop-rim);
   border-radius: 16px;
   box-shadow:
     inset 0 1px 0 var(--glass-hi),
+    var(--glass-edge),
     var(--glass-shadow);
   animation: notice-in 320ms var(--ease-out) both;
 }

@@ -6,6 +6,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
 import type { AssetSpec, ControlOp, FrameStatus, LoadArgs, PhysicsSpec, Quality, SceneDoc, SceneObject, StudioView, V3, WorldSpec } from "../types";
+import { QUALITY } from "../types";
 import { applyValue, buildAsset, geometryFor, place, pose, rest, sampleKeys, SKIES, skyTexture, statsOf, type BuiltAsset } from "./build";
 import { startChess } from "./chess";
 import { buildMaterial } from "./materials";
@@ -48,7 +49,7 @@ export class Engine {
   assets: Record<string, AssetSpec> = {};
   playing = false;
   time = 0;
-  quality: Quality = { mode: "realtime", samples: 1, bounces: 1 };
+  quality: Quality = QUALITY.realtime;
   hud = "";
   selected: string | null = null;
   timeline = { time: 0, playing: false };
@@ -71,13 +72,11 @@ export class Engine {
   /** goes up whenever something in the scene changes */
   private version = 0;
   private traced = -1;
-  private quietSince = 0;
   private acc = 0;
   private last = performance.now();
   private slow = 16;
   private fps = 60;
-  private tiles = 1;
-  private camKey = "";
+  private tracing = false;
   private follow: { id: string; last: THREE.Vector3 } | null = null;
   private down: { x: number; y: number } | null = null;
   private fixedSize: { w: number; h: number } | null = null;
@@ -176,7 +175,6 @@ export class Engine {
   /** something changed: the picture has to start over */
   touch() {
     this.version++;
-    this.quietSince = performance.now();
   }
 
   fail(where: string, e: unknown) {
@@ -197,8 +195,6 @@ export class Engine {
       c.aspect = w / h;
       c.updateProjectionMatrix();
     }
-    this.quietSince = performance.now();
-    this.tracer?.reset();
   }
   /** a fixed picture size while recording */
   lockSize(size: { w: number; h: number } | null) {
@@ -1042,7 +1038,8 @@ export class Engine {
   /* ---------------- drawing ---------------- */
 
   setQuality(q: Partial<Quality>) {
-    this.quality = { mode: q.mode ?? this.quality.mode, samples: Math.min(4000, Math.max(1, q.samples ?? this.quality.samples)), bounces: Math.min(16, Math.max(1, q.bounces ?? this.quality.bounces)) };
+    const within = (v: number | undefined, d: number, hi: number) => Math.min(hi, Math.max(1, Math.round(v ?? d) || 1));
+    this.quality = { mode: q.mode ?? this.quality.mode, rays: within(q.rays, this.quality.rays, 16), samples: within(q.samples, this.quality.samples, 4000), bounces: within(q.bounces, this.quality.bounces, 16) };
     if (this.quality.mode !== "realtime") this.prepareTracer();
     this.traced = -1;
     this.touch();
@@ -1085,12 +1082,38 @@ export class Engine {
     return this.studio.on ? { scene: this.studio.scene, camera: this.studio.camera } : { scene: this.scene, camera: this.camera };
   }
 
-  private traceUpdate(t: PathTracer) {
-    if (this.traced === this.version) return;
-    const s = this.renderer.getSize(new THREE.Vector2());
-    t.setSize(Math.max(2, Math.round(s.x)), Math.max(2, Math.round(s.y)));
-    t.update(this.view.scene, this.traceWorld(), (o) => this.hidden(o) || o instanceof THREE.LineSegments);
+  /** one path traced frame; false when it isn't ready yet */
+  private trace(t: PathTracer, o: { full?: boolean; samples?: number } = {}): boolean {
+    if (!t.compiled) return false;
+    if (!t.update(this.view.scene, this.traceWorld(), (x) => this.hidden(x) || x instanceof THREE.LineSegments, this.traced !== this.version, o.full)) return false;
     this.traced = this.version;
+    const s = this.renderer.getSize(new THREE.Vector2());
+    this.expose();
+    t.render(this.view.camera, { width: s.x, height: s.y, ...this.quality, ...o });
+    if (!this.studio.on && (this.outline.visible || this.gizmo.getHelper().visible)) this.drawHandles();
+    return true;
+  }
+
+  /** the selection and its handles, on top of the traced picture */
+  private drawHandles() {
+    const r = this.renderer, { scene, camera } = this, background = scene.background;
+    const o = this.selected ? this.objs.get(this.selected) : null;
+    if (o && this.outline.visible) this.outline.setFromObject(o.node);
+    for (const x of [this.outline, this.gizmo.getHelper()]) x.traverse((c) => c.layers.enable(1));
+    scene.background = null;
+    r.autoClear = false;
+    r.shadowMap.autoUpdate = false;
+    camera.layers.set(1);
+    r.clearDepth();
+    r.render(scene, camera);
+    camera.layers.set(0);
+    r.shadowMap.autoUpdate = true;
+    r.autoClear = true;
+    scene.background = background;
+  }
+
+  private expose() {
+    this.renderer.toneMappingExposure = this.studio.on ? 0.95 : this.doc.world?.exposure ?? SKIES[this.doc.world?.environment ?? "sky"]?.exposure ?? 1;
   }
 
   /** the fast way */
@@ -1100,7 +1123,7 @@ export class Engine {
       const o = this.objs.get(this.selected);
       if (o) this.outline.setFromObject(o.node);
     }
-    this.renderer.toneMappingExposure = this.studio.on ? 0.95 : this.doc.world?.exposure ?? SKIES[this.doc.world?.environment ?? "sky"]?.exposure ?? 1;
+    this.expose();
     this.renderer.render(this.view.scene, this.view.camera);
   }
 
@@ -1129,17 +1152,16 @@ export class Engine {
     this.fps = 1000 / Math.max(1, this.slow);
     this.last = now;
     try {
-      const moving = this.tick(dt);
-      const tracing = this.quality.mode !== "realtime" && !moving && !this.recording && now - this.quietSince > 180;
-      if (!tracing) return this.draw();
-      this.trace();
+      this.tick(dt);
+      const t = this.quality.mode === "realtime" || (this.studio.on && this.studio.view !== "solid") ? null : this.prepareTracer();
+      this.tracing = !!t && this.trace(t);
+      if (!this.tracing) this.draw();
     } catch (e) {
       this.fail("Drawing", e);
     }
   };
 
-  /** true while things move */
-  private tick(dt: number): boolean {
+  private tick(dt: number) {
     if (this.hudEl.textContent !== this.hud) this.hudEl.textContent = this.hud;
     let moving = this.timeline.playing;
     this.advance(dt);
@@ -1157,30 +1179,6 @@ export class Engine {
     if (moving) this.touch();
     const orbit = s.on ? this.studioOrbit : this.orbit;
     if (orbit.enabled && !(this.timeline.playing && !s.on)) orbit.update();
-    const c = this.view.camera;
-    c.updateMatrixWorld();
-    const key = c.matrixWorld.elements.map((x) => x.toFixed(4)).join() + c.fov;
-    if (key !== this.camKey) {
-      this.camKey = key;
-      this.quietSince = performance.now();
-      this.tracer?.reset();
-    }
-    return moving;
-  }
-
-  private trace() {
-    const t = this.prepareTracer();
-    if (!t) return this.draw();
-    this.traceUpdate(t);
-    if (t.samples < this.quality.samples) {
-      // keep the window responsive: slow cards draw each pass in pieces, fast ones do several at once
-      if (this.slow > 70 && this.tiles < 5) this.tiles++;
-      else if (this.slow < 24 && this.tiles > 1) this.tiles--;
-      const n = this.tiles === 1 && this.slow < 18 ? 2 : 1;
-      for (let i = 0; i < n; i++) t.sample(this.view.camera, this.quality.bounces, this.tiles);
-    }
-    if (t.samples) t.present();
-    else this.draw();
   }
 
   /** a picture, as good as the current quality allows in a few seconds */
@@ -1201,19 +1199,20 @@ export class Engine {
     try {
       const t = this.quality.mode === "realtime" ? null : this.prepareTracer();
       if (t) {
-        const u = this.version;
-        this.traceUpdate(t);
-        const want = Math.min(samples, this.quality.samples);
-        const until = performance.now() + 20_000;
-        while (t.samples < want && performance.now() < until && u === this.version) {
-          t.sample(this.view.camera, this.quality.bounces, this.tiles);
-          this.renderer.getContext().finish();
-          await new Promise((r) => setTimeout(r));
+        const gl = this.renderer.getContext() as WebGL2RenderingContext;
+        const until = performance.now() + 5000;
+        const want = Math.max(96, Math.min(samples * 4, this.quality.samples));
+        let drawn = false;
+        // until it's clean, but never long; the window stays usable all the while
+        for (let i = 0; performance.now() < until && (i < 24 || t.samples < want); i++) {
+          drawn = this.trace(t, { full: true, samples: 4000 });
+          const done = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)!;
+          gl.flush();
+          do await pause(drawn ? 2 : 30);
+          while (gl.clientWaitSync(done, 0, 0) === gl.TIMEOUT_EXPIRED && performance.now() < until);
+          gl.deleteSync(done);
         }
-        if (t.samples) {
-          t.present();
-          return shot();
-        }
+        if (drawn && this.trace(t, { full: true })) return shot();
       }
       this.draw();
       return shot();
@@ -1230,7 +1229,7 @@ export class Engine {
       fps: Math.round(this.fps / 5) * 5,
       samples: this.tracer?.samples ?? 0,
       target: this.quality.samples,
-      tracing: this.quality.mode !== "realtime" && this.traced === this.version,
+      tracing: this.tracing,
       timeline: { time: round(this.timeline.time), playing: this.timeline.playing, duration: this.doc.timeline?.duration ?? 0 },
       recording: this.recording,
       triangles: this.renderer.info.render.triangles,

@@ -1,4 +1,4 @@
-# Spark Studio v5.0
+# Spark Studio v5.1
 
 A multi-provider, agentic AI workspace for Windows, macOS and Linux. Bring your own key and pick any model. The agent plans, writes, patches and verifies files in your real folders.
 
@@ -48,7 +48,7 @@ The command only reads and changes files in the folder it's started in. It asks 
 
 ### Releasing the desktop app
 
-1. Push the project to GitHub, then push a tag such as `v5.0.0`. `.github/workflows/release-desktop.yml` builds the Windows, macOS and Linux installers and attaches them to a GitHub Release.
+1. Push the project to GitHub, then push a tag such as `v5.1.0`. `.github/workflows/release-desktop.yml` builds the Windows, macOS and Linux installers and attaches them to a GitHub Release.
 2. That's it: the website's download buttons always point at the newest release of `warkhora/Spark-Studio`. To use another repository, set `VITE_GITHUB_REPO` to `owner/name` in Vercel and redeploy.
 
 The installers aren't code-signed, so Windows and macOS show a warning the first time. `server-secrets/` is git-ignored; on Vercel, set `LANGSEARCH_API_KEY` if you deploy from GitHub.
@@ -72,6 +72,15 @@ Optional; signed-out use never loads Firebase. Accounts live in the Firebase pro
 ### Deploying the website
 
 Run `vercel --prod`, or upload `spark-studio-vercel-deploy.zip`. `vercel.json` pins `npm run build` → `dist/`.
+
+## What's new in v5.1
+
+- **Real-time path tracing** in the 3D sandbox: one ray per pixel, in every frame, also while the camera and objects move. What earlier frames saw is carried along and a three-pass denoiser on the graphics card smooths the rest; a picture that stands still keeps getting sharper. Nothing is computed on the main thread but the moving objects' positions.
+- **Liquid Glass** (Settings → Appearance): Panel Transparency from solid to the bare background, Glass Blur from 2 to 24 px, and refraction that bends what's behind menus and other glass.
+- **Themes that color everything:** panels and dialogs take their color from a custom theme's own gradient. Choose Auto, Dark Base or Light Base for each; its colors are only changed as far as readable text needs.
+- **Floating Sidebar** (Settings → Appearance).
+- **A calmer Light theme**, with visible borders and panels.
+- **Share your themes** in the Marketplace. Others see them as they'll look and apply them with one click.
 
 ## What's new in v5.0
 

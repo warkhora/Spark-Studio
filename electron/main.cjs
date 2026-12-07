@@ -497,6 +497,30 @@ function setupMenu() {
 // the whole app is in English, also what Chromium draws itself (number fields, file pickers, menus)
 app.commandLine.appendSwitch("lang", "en-US");
 
+// everything the graphics card can do, it does: on laptops and desktops with two, the fast one
+for (const s of ["enable-gpu-rasterization", "enable-zero-copy", "ignore-gpu-blocklist"]) app.commandLine.appendSwitch(s);
+if (process.platform === "win32") {
+  app.commandLine.appendSwitch("use-angle", "d3d11");
+  app.commandLine.appendSwitch("force_high_performance_gpu");
+}
+if (process.platform === "linux") {
+  // no working OpenGL driver: the next start tries Vulkan
+  const mark = path.join(app.getPath("userData"), "use-vulkan");
+  const vulkan = fs.existsSync(mark);
+  if (vulkan) {
+    app.commandLine.appendSwitch("use-angle", "vulkan");
+    app.commandLine.appendSwitch("enable-features", "Vulkan");
+  }
+  app.once("gpu-info-update", () => {
+    if (app.getGPUFeatureStatus().webgl === "enabled") return;
+    try {
+      vulkan ? fs.unlinkSync(mark) : fs.writeFileSync(mark, "");
+    } catch {
+      /* software rendering then */
+    }
+  });
+}
+
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on("second-instance", showWindow);

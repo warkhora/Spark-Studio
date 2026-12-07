@@ -5,6 +5,7 @@
 export type BuiltinThemeId = "ash" | "black" | "night" | "aurora" | "sunset" | "cyber" | "forest" | "ocean" | "light";
 export type ThemeId = BuiltinThemeId | `custom:${string}`;
 export type ThemeMode = "dark" | "light";
+export type ThemeBase = "auto" | ThemeMode;
 
 export interface CustomTheme {
   id: `custom:${string}`;
@@ -19,6 +20,8 @@ export interface CustomTheme {
   saturation: number;
   /** how strongly panels pick up the gradient's hue, 0–100 */
   intensity: number;
+  /** light or dark; "auto" goes by how bright the colours are */
+  base: ThemeBase;
   createdAt: number;
 }
 
@@ -32,7 +35,7 @@ export const DIRECTION_PRESETS: { id: string; label: string; shape: CustomTheme[
 ];
 
 export function newCustomTheme(): Omit<CustomTheme, "id" | "createdAt"> {
-  return { name: "My theme", stops: ["#1b1430", "#2b1d4a", "#0f2b3a", "#0a1a22"], stopCount: 3, shape: "linear", angle: 135, saturation: 100, intensity: 40 };
+  return { name: "My theme", stops: ["#1b1430", "#2b1d4a", "#0f2b3a", "#0a1a22"], stopCount: 3, shape: "linear", angle: 135, saturation: 100, intensity: 40, base: "auto" };
 }
 
 /* ---------------- colour math ---------------- */
@@ -129,62 +132,90 @@ export function averageLuminance(t: Pick<CustomTheme, "stops" | "stopCount" | "s
   return s.reduce((n, c) => n + luminance(c), 0) / s.length;
 }
 
-/** ≥ 128 → light (dark text, light logos); < 128 → dark */
-export function classifyTheme(t: Pick<CustomTheme, "stops" | "stopCount" | "saturation">): ThemeMode {
+type Colors = Pick<CustomTheme, "stops" | "stopCount" | "saturation" | "base">;
+
+/** as chosen, or by brightness: ≥ 128 → light (dark text, light logos); < 128 → dark */
+export function classifyTheme(t: Colors): ThemeMode {
+  if (t.base === "dark" || t.base === "light") return t.base;
   return averageLuminance(t) >= 128 ? "light" : "dark";
 }
 
-export function gradientCss(t: Pick<CustomTheme, "stops" | "stopCount" | "saturation" | "shape" | "angle">): string {
-  const s = activeStops(t);
+/** WCAG relative luminance, 0–1 */
+const relative = (c: RGB) => {
+  const [r, g, b] = c.map((v) => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const DEEPEST = 0.42;
+const BRIGHTEST = 0.11;
+
+/** the stops as painted: the same hues, only as deep or as pale as readable text needs */
+function paintStops(t: Colors): RGB[] {
+  const dark = classifyTheme(t) === "dark";
+  return activeStops(t).map((hex) => {
+    const [h, s, l] = rgbToHsl(hexToRgb(hex));
+    for (let i = 0; ; i++) {
+      const c = hslToRgb([h, s, dark ? l * (1 - i / 50) : l + ((1 - l) * i) / 50]);
+      if (i === 50 || (dark ? relative(c) <= BRIGHTEST : relative(c) >= DEEPEST)) return c;
+    }
+  });
+}
+
+export function gradientCss(t: Colors & Pick<CustomTheme, "shape" | "angle">): string {
+  const s = paintStops(t).map(rgbToHex);
   return t.shape === "radial" ? `radial-gradient(circle at 30% 20%, ${s.join(", ")})` : `linear-gradient(${Math.round(t.angle)}deg, ${s.join(", ")})`;
 }
 
-/** CSS custom properties for <html> (or a preview container) */
-export function themeVars(t: CustomTheme): Record<string, string> {
-  const stops = activeStops(t).map(hexToRgb);
-  const base: RGB = [0, 1, 2].map((i) => stops.reduce((n, c) => n + c[i], 0) / stops.length) as RGB;
+/** panels at this transparency look the way each built-in theme was drawn */
+export const PANELS = 75;
+
+/** CSS custom properties for <html> (or a preview container). `panels`: 0 = solid black or white, 100 = the bare gradient */
+export function themeVars(t: CustomTheme, panels = PANELS): Record<string, string> {
+  const stops = paintStops(t);
+  const hue: RGB = [0, 1, 2].map((i) => stops.reduce((n, c) => n + c[i], 0) / stops.length) as RGB;
+  const dark = classifyTheme(t) === "dark";
+  const clear = clamp(panels, 0, 100) / 100;
   const k = clamp(t.intensity, 0, 100) / 100;
-  const mode = classifyTheme(t);
-  const at = (hex: string, w: number) => mix(hexToRgb(hex), base, w * k);
-  const vars: Record<string, string> = { "--app-bg": gradientCss(t), "--surface-blur": "blur(10px)" };
-  if (mode === "dark") {
-    const rim = mix(base, [255, 255, 255], 0.65);
-    Object.assign(vars, {
-      "--color-bg": rgbToHex(at("#0d0d10", 0.35)),
-      "--color-surface": rgba(at("#141417", 0.45), 0.72),
-      "--color-raised": rgba(at("#202024", 0.5), 0.7),
-      "--color-hover": rgba(at("#2c2c31", 0.55), 0.62),
-      "--color-panel": rgbToHex(at("#19191d", 0.35)),
-      "--color-line": rgba(rim, 0.11),
-      "--color-line-strong": rgba(rim, 0.2),
-      "--color-fg": rgbToHex(at("#f1f1f3", 0.06)),
-      "--color-muted": rgbToHex(at("#a8a8b0", 0.18)),
-      "--color-faint": rgbToHex(at("#7e7e87", 0.18)),
-      "--color-dim": rgbToHex(at("#5e5e66", 0.18)),
-      "--color-tint": "#ffffff",
-      "--color-code": "#d8d8de",
-      "--code-bg": "rgb(0 0 0 / 0.35)",
-    });
-  } else {
-    const rim = mix(base, [15, 23, 42], 0.72);
-    Object.assign(vars, {
-      "--color-bg": rgbToHex(at("#f1f2f4", 0.14)),
-      "--color-surface": rgba(at("#ffffff", 0.1), 0.74),
-      "--color-raised": rgba(at("#fafafa", 0.12), 0.72),
-      "--color-hover": rgba(at("#eceef1", 0.2), 0.74),
-      "--color-panel": rgbToHex(at("#ffffff", 0.07)),
-      "--color-line": rgba(rim, 0.14),
-      "--color-line-strong": rgba(rim, 0.24),
-      "--color-fg": "#111827",
-      "--color-muted": "#4b5563",
-      "--color-faint": "#6b7280",
-      "--color-dim": "#9ca3af",
-      "--color-tint": "#000000",
-      "--color-code": "#1f2937",
-      "--code-bg": "rgb(255 255 255 / 0.6)",
-    });
+  const base: RGB = dark ? [0, 0, 0] : [255, 255, 255];
+  const ink: RGB = dark ? [255, 255, 255] : [12, 18, 32];
+  // the harder the background is to read on, the closer all text moves to pure white or near-black
+  const lum = stops.map(relative);
+  const hard = dark ? clamp(Math.max(...lum) / BRIGHTEST, 0, 1) : clamp((1 - Math.min(...lum)) / (1 - DEEPEST), 0, 1);
+  const text = (easy: number, tough: number) => rgbToHex(mix(ink, hue, easy + (tough - easy) * hard));
+  const surface = rgba(base, 1 - clear);
+  const gradient = gradientCss(t);
+  const tint = mix(ink, hue, 0.2 + 0.6 * k);
+  return {
+    "--app-bg": gradient,
+    // dialogs: the same gradient under the same veil as the panels
+    "--panel-bg": `linear-gradient(${surface} 0 0), ${gradient}`,
+    "--color-bg": rgbToHex(mix(base, hue, clear * (0.2 + 0.4 * k))),
+    "--color-surface": surface,
+    "--color-raised": dark ? rgba(tint, 0.1) : rgba(base, 0.42),
+    "--color-hover": dark ? rgba(tint, 0.17) : rgba(tint, 0.1 + 0.06 * k),
+    "--color-panel": rgbToHex(mix(base, hue, clear)),
+    "--color-line": rgba(tint, dark ? 0.14 : 0.18),
+    "--color-line-strong": rgba(tint, dark ? 0.24 : 0.3),
+    "--color-fg": text(0.05, 0),
+    "--color-muted": dark ? text(0.34, 0.16) : text(0.26, 0.1),
+    "--color-faint": dark ? text(0.5, 0.28) : text(0.38, 0.2),
+    "--color-dim": dark ? text(0.62, 0.42) : text(0.52, 0.34),
+    "--color-tint": dark ? "#ffffff" : "#000000",
+    "--color-code": text(0.14, 0.06),
+    "--code-bg": rgba(base, dark ? 0.34 : 0.5),
+  };
+}
+
+/** the same slider for a built-in theme, from its own colours */
+export function builtinPanelVars(own: { surface: string; panel: string }, hue: string, mode: ThemeMode, panels: number): Record<string, string> {
+  const p = clamp(panels, 0, 100);
+  if (p === PANELS) return {};
+  const blend = (color: string, pct: number, to: string) => `color-mix(in srgb, ${color} ${Math.round(pct)}%, ${to})`;
+  if (p < PANELS) {
+    const solid = mode === "dark" ? "#000" : "#fff";
+    return { "--color-surface": blend(own.surface, (p / PANELS) * 100, solid), "--color-panel": blend(own.panel, (p / PANELS) * 100, solid) };
   }
-  return vars;
+  const left = ((100 - p) / (100 - PANELS)) * 100;
+  return { "--color-surface": blend(own.surface, left, "transparent"), "--color-panel": blend(own.panel, left, hue) };
 }
 
 export function varsToCss(vars: Record<string, string>): string {
@@ -209,6 +240,7 @@ export function normalizeCustomTheme(x: unknown): CustomTheme | null {
     angle: clamp(Number(t.angle) || 0, 0, 360),
     saturation: clamp(Number(t.saturation ?? 100), 0, 200),
     intensity: clamp(Number(t.intensity ?? 40), 0, 100),
+    base: t.base === "dark" || t.base === "light" ? t.base : "auto",
     createdAt: Number(t.createdAt) || Date.now(),
   };
 }

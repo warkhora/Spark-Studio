@@ -1,7 +1,9 @@
-import { useEffect, useLayoutEffect, useMemo } from "react";
-import { classifyTheme, gradientCss, themeVars, varsToCss, type BuiltinThemeId, type CustomTheme, type ThemeMode } from "@/core/theme";
+import { useLayoutEffect, useMemo } from "react";
+import { builtinPanelVars, classifyTheme, gradientCss, themeVars, varsToCss, type BuiltinThemeId, type CustomTheme, type ThemeMode } from "@/core/theme";
+import { SHARED_THEME } from "@/core/market/pack";
+import { useMarket } from "@/state/market";
 import { useStore, type ThemeId } from "@/state/store";
-import { IconCheck, IconX } from "./icons";
+import { IconCheck, IconUpload, IconX } from "./icons";
 import { cx } from "./primitives";
 
 export interface ThemeInfo {
@@ -44,7 +46,7 @@ export const THEMES: ThemeInfo[] = [
   },
   { id: "forest", name: "Forest Moss", blurb: "Nordic pine with emerald moss", swatch: "radial-gradient(circle at 90% 100%,#1d3a2b,transparent 65%),linear-gradient(165deg,#0b1410,#13241c)", fg: "#e8efe9", mode: "dark" },
   { id: "ocean", name: "Ocean Abyss", blurb: "Midnight blue into pelagic teal", swatch: "radial-gradient(circle at 90% 100%,#124059,transparent 65%),linear-gradient(170deg,#07131f,#0c2433)", fg: "#e6f1f8", mode: "dark" },
-  { id: "light", name: "Light", blurb: "Crisp, low-glare daylight", swatch: "linear-gradient(135deg,#ffffff,#f3f4f6)", fg: "#111827", mode: "light" },
+  { id: "light", name: "Light", blurb: "Crisp, low-glare daylight", swatch: "linear-gradient(135deg,#fafbfc,#dfe4ea)", fg: "#111827", mode: "light" },
 ];
 
 const THEME_COLOR: Record<BuiltinThemeId, string> = {
@@ -56,7 +58,7 @@ const THEME_COLOR: Record<BuiltinThemeId, string> = {
   cyber: "#090a14",
   forest: "#0b1410",
   ocean: "#07131f",
-  light: "#f8f9fa",
+  light: "#eaedf1",
 };
 
 export function customThemeInfo(t: CustomTheme): ThemeInfo {
@@ -64,7 +66,7 @@ export function customThemeInfo(t: CustomTheme): ThemeInfo {
   return {
     id: t.id,
     name: t.name,
-    blurb: `Custom · ${mode === "light" ? "light" : "dark"}`,
+    blurb: `${t.id.startsWith(SHARED_THEME) ? "Marketplace" : "Custom"}, ${mode === "light" ? "light" : "dark"}`,
     swatch: gradientCss(t),
     fg: mode === "light" ? "#111827" : "#f1f1f3",
     mode,
@@ -93,58 +95,78 @@ export function useThemeList(): ThemeInfo[] {
   return useMemo(() => [...THEMES, ...customs.map(customThemeInfo)], [customs]);
 }
 
-/** inline custom-theme tokens currently on <html> (so they can be removed on switch) */
-let appliedVars: string[] = [];
+/** inline tokens currently on <html> (so they can be removed on switch) */
+let applied: string[] | null = null;
 
-/** applies the theme to <html> (and mirrors it for the pre-render script in index.html) */
+/** applies the theme and the glass to <html> (and mirrors them for the pre-render script in desktop.html) */
 export function useApplyTheme() {
   const theme = useStore((s) => s.settings.theme);
   const customs = useStore((s) => s.settings.customThemes);
   const glass = useStore((s) => s.settings.liquidGlass);
+  const panels = useStore((s) => s.settings.panelTransparency);
+  const blur = useStore((s) => s.settings.glassBlur);
+  const refract = useStore((s) => s.settings.refraction);
+  const strength = useStore((s) => s.settings.refractionStrength);
+  const float = useStore((s) => s.settings.floatingSidebar);
   const motion = useStore((s) => s.settings.motion);
   useLayoutEffect(() => {
     document.documentElement.dataset.motion = motion;
   }, [motion]);
   const custom = theme.startsWith("custom:") ? customs.find((x) => x.id === theme) : undefined;
-  useEffect(() => {
+  useLayoutEffect(() => {
     const root = document.documentElement;
     const mode = custom ? classifyTheme(custom) : theme === "light" ? "light" : "dark";
-    const vars = custom ? themeVars(custom) : null;
-    for (const k of appliedVars) root.style.removeProperty(k);
-    appliedVars = [];
-    if (vars) {
-      for (const [k, v] of Object.entries(vars)) root.style.setProperty(k, v);
-      appliedVars = Object.keys(vars);
-    }
+    // at first, what the pre-render script put there
+    for (const k of applied ?? [...root.style]) root.style.removeProperty(k);
     root.dataset.theme = custom ? "custom" : theme.startsWith("custom:") ? "ash" : theme;
     root.dataset.mode = mode;
+    root.dataset.glass = glass ? "on" : "off";
+    root.dataset.refract = glass && refract ? "on" : "off";
+    root.dataset.float = float ? "on" : "off";
     root.classList.toggle("dark", mode === "dark");
     const color = custom ? custom.stops[0] : THEME_COLOR[theme as BuiltinThemeId] ?? THEME_COLOR.ash;
+    let vars: Record<string, string>;
+    if (custom) vars = themeVars(custom, panels);
+    else {
+      const own = getComputedStyle(root);
+      vars = builtinPanelVars({ surface: own.getPropertyValue("--color-surface"), panel: own.getPropertyValue("--color-panel") }, color, mode, panels);
+    }
+    vars = { ...vars, "--glass-blur": `${blur}px`, "--glass-fill": `${Math.round(96 - panels * 0.42)}%`, "--glass-light": String(strength / 100) };
+    for (const [k, v] of Object.entries(vars)) root.style.setProperty(k, v);
+    applied = Object.keys(vars);
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", color);
     try {
       localStorage.setItem("spark.v2.theme", root.dataset.theme);
       localStorage.setItem("spark.v2.mode", mode);
-      if (vars) localStorage.setItem("spark.v2.themevars", varsToCss(vars));
-      else localStorage.removeItem("spark.v2.themevars");
+      localStorage.setItem("spark.v2.glass", root.dataset.glass);
+      localStorage.setItem("spark.v2.float", root.dataset.float);
+      localStorage.setItem("spark.v2.themevars", varsToCss(vars));
     } catch {
       /* optional */
     }
-  }, [theme, custom]);
-  // Liquid Glass & Flowing Bubbles (Settings → Appearance)
-  useEffect(() => {
-    document.documentElement.dataset.glass = glass ? "on" : "off";
-    try {
-      localStorage.setItem("spark.v2.glass", glass ? "on" : "off");
-    } catch {
-      /* optional */
-    }
-  }, [glass]);
+  }, [theme, custom, glass, panels, blur, refract, strength, float]);
+}
+
+/** what glass does to whatever is behind it: bends it, like a thick, slightly uneven pane */
+export function LiquidGlass() {
+  const strength = useStore((s) => s.settings.refractionStrength);
+  return (
+    <svg aria-hidden width="0" height="0" className="pointer-events-none absolute">
+      <filter id="liquid-glass" x="0" y="0" width="100%" height="100%" colorInterpolationFilters="sRGB">
+        <feTurbulence type="fractalNoise" baseFrequency="0.009 0.012" numOctaves="1" seed="7" result="noise" />
+        <feGaussianBlur in="noise" stdDeviation="2" result="pane" />
+        <feDisplacementMap in="SourceGraphic" in2="pane" scale={Math.round(strength * 1.2)} xChannelSelector="R" yChannelSelector="G" />
+      </filter>
+    </svg>
+  );
 }
 
 export function ThemeCards({ compact = false }: { compact?: boolean }) {
   const theme = useStore((s) => s.settings.theme);
   const setTheme = useStore((s) => s.setTheme);
   const remove = useStore((s) => s.deleteCustomTheme);
+  const setModal = useStore((s) => s.setModal);
+  const publish = useMarket((s) => s.publish);
   const list = useThemeList();
   return (
     <div className={cx("grid gap-2.5", compact ? "grid-cols-3" : "grid-cols-2 sm:grid-cols-3")}>
@@ -180,6 +202,19 @@ export function ThemeCards({ compact = false }: { compact?: boolean }) {
                 {!compact && <div className="truncate text-[11px] text-faint">{t.blurb}</div>}
               </div>
             </button>
+            {t.custom && !compact && !t.id.startsWith(SHARED_THEME) && (
+              <button
+                onClick={() => {
+                  setModal(null);
+                  publish({ type: "theme", themeId: t.id });
+                }}
+                className="absolute left-8.5 top-2 grid size-5 place-items-center rounded-full bg-black/45 text-white opacity-0 transition-opacity hover:bg-black/70 focus-visible:opacity-100 group-hover:opacity-100"
+                title={`Share “${t.name}” in the Marketplace`}
+                aria-label={`Share custom theme ${t.name} in the Marketplace`}
+              >
+                <IconUpload size={11} />
+              </button>
+            )}
             {t.custom && !compact && (
               <button
                 onClick={() => remove(t.id)}

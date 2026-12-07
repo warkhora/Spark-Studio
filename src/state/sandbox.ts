@@ -320,7 +320,7 @@ export function closeFrame(sid: string) {
 export async function applyQuality(sid: string, q: Partial<Quality>): Promise<{ available: boolean }> {
   const now = sceneUi(sid).quality;
   const next: Quality = q.mode && q.mode !== now.mode ? { ...QUALITY[q.mode], ...q } : { ...now, ...q };
-  const clean: Quality = { mode: next.mode in QUALITY ? next.mode : "realtime", samples: Math.max(1, Math.min(4000, Math.round(next.samples) || 1)), bounces: Math.max(1, Math.min(16, Math.round(next.bounces) || 1)) };
+  const clean: Quality = { mode: next.mode in QUALITY ? next.mode : "realtime", rays: Math.max(1, Math.min(16, Math.round(next.rays) || 1)), samples: Math.max(1, Math.min(4000, Math.round(next.samples) || 1)), bounces: Math.max(1, Math.min(16, Math.round(next.bounces) || 1)) };
   useSandbox.getState().patch(sid, { quality: clean });
   return sceneFrame(sid).call("quality", clean);
 }

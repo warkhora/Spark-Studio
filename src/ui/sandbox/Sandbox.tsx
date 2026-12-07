@@ -208,8 +208,8 @@ function Transport({ sid }: { sid: string }) {
 
 const MODES: { id: RenderMode; name: string; hint: string }[] = [
   { id: "realtime", name: "Real time", hint: "Fast. For building and playing." },
-  { id: "ray", name: "Ray tracing", hint: "True reflections and soft shadows, in a second or two." },
-  { id: "path", name: "Path tracing", hint: "Light bounces like in real life. Gets cleaner while nothing moves." },
+  { id: "ray", name: "Ray tracing", hint: "True reflections and soft shadows, as you move." },
+  { id: "path", name: "Path tracing", hint: "Light bounces like in real life, as you move. Sharpens when you stop." },
 ];
 
 function QualityMenu({ sid }: { sid: string }) {
@@ -243,7 +243,8 @@ function QualityMenu({ sid }: { sid: string }) {
           ))}
           {quality.mode !== "realtime" && (
             <div className="mt-1 grid gap-3 border-t border-line px-3 pb-2 pt-3">
-              <Slider label="Rays per pixel" value={quality.samples} min={16} max={2000} step={16} onChange={(samples) => set({ samples })} />
+              <Slider label="Rays per pixel, each frame" value={quality.rays} min={1} max={16} step={1} onChange={(rays) => set({ rays })} />
+              <Slider label="Sharpen a still picture up to" value={quality.samples} min={100} max={4000} step={100} onChange={(samples) => set({ samples })} />
               <Slider label="Light bounces" value={quality.bounces} min={1} max={12} step={1} onChange={(bounces) => set({ bounces })} />
             </div>
           )}

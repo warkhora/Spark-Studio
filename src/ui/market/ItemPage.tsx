@@ -2,19 +2,21 @@ import { useEffect, useState } from "react";
 import type { MarketItem } from "@/core/market/pack";
 import type { Files } from "@/core/workspace/vfs";
 import { useAccount } from "@/state/account";
-import { coverOf, importSkill, projectFiles, remix, skillOf, useMarket } from "@/state/market";
+import { coverOf, importSkill, importTheme, projectFiles, remix, skillOf, useMarket } from "@/state/market";
 import { useStore } from "@/state/store";
 import { IconChevron, IconPlay, IconStop } from "../icons";
 import { Button, ConfirmDialog, IconButton } from "../primitives";
+import { ThemePreview } from "../settings/ThemeStudio";
 import { LivePreview } from "./LivePreview";
 import { dateText, Picture } from "./MarketPage";
 
 const size = (n: number) => (n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1000))} KB`);
 
-/** one project or skill */
+/** one project, theme or skill */
 export function ItemPage({ item }: { item: MarketItem }) {
   const { show, publish, drop } = useMarket();
   const mine = useAccount((s) => s.user?.uid === item.authorUid);
+  const on = useStore((s) => s.settings.theme === item.theme?.id);
   const toast = useStore((s) => s.toast);
   const [cover, setCover] = useState("");
   const [files, setFiles] = useState<Files | null>(null);
@@ -64,6 +66,7 @@ export function ItemPage({ item }: { item: MarketItem }) {
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto grid w-full max-w-[1180px] gap-x-9 gap-y-6 px-6 pb-16 pt-6 lg:grid-cols-[minmax(0,1fr)_290px]">
           <div className="min-w-0">
+            {item.theme && <ThemePreview draft={item.theme} />}
             {(item.type === "project" || item.thumb) && (
               <div className="relative aspect-[16/10] w-full overflow-hidden rounded-xl border border-line">
                 {files ? <LivePreview id={item.id} files={files} /> : <Picture item={item} src={cover} className="absolute inset-0" />}
@@ -91,6 +94,10 @@ export function ItemPage({ item }: { item: MarketItem }) {
               <Button variant="primary" className="mt-5 w-full" disabled={busy} onClick={() => void go(() => remix(item))}>
                 Open and remix
               </Button>
+            ) : item.type === "theme" ? (
+              <Button variant="primary" className="mt-5 w-full" disabled={on} onClick={() => importTheme(item)}>
+                {on ? "Applied" : "Apply theme"}
+              </Button>
             ) : imported ? (
               <p className="mt-5 rounded-lg bg-raised px-3 py-2.5 text-[13px]">
                 Imported. Type <span className="font-mono">/{imported}</span> to use it.
@@ -100,7 +107,7 @@ export function ItemPage({ item }: { item: MarketItem }) {
                 Import skill
               </Button>
             )}
-            <p className="mt-2 text-[12px] leading-relaxed text-faint">{item.type === "project" ? "You get your own copy in a new conversation." : "It's added to your skills. Read it first: Spark follows what it says."}</p>
+            <p className="mt-2 text-[12px] leading-relaxed text-faint">{item.type === "project" ? "You get your own copy in a new conversation." : item.type === "theme" ? "It's added to your themes and turned on." : "It's added to your skills. Read it first: Spark follows what it says."}</p>
             {item.description && <p className="mt-6 select-text whitespace-pre-wrap break-words text-[13.5px] leading-relaxed text-muted">{item.description}</p>}
             <dl className="mt-6 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 border-t border-line pt-4 text-[12.5px] text-faint [&>dd]:text-right [&>dd]:text-muted">
               <dt>Version</dt>

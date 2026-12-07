@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { TAGS, type MarketItem, type MarketType } from "@/core/market/pack";
 import { useAccount } from "@/state/account";
-import { importSkill, useMarket } from "@/state/market";
+import { importSkill, importTheme, useMarket } from "@/state/market";
 import { useStore } from "@/state/store";
 import { IconCode, IconCube, IconGlobe, IconSearch, IconUpload } from "../icons";
 import { Select } from "../pickers";
 import { Button, cx, inputCls, Segmented } from "../primitives";
+import { ThemePreview } from "../settings/ThemeStudio";
 import { ItemPage } from "./ItemPage";
 
 const ANY = "*";
@@ -33,6 +34,7 @@ export function MarketPage() {
     });
   }, [items, text, type, tag, user]);
   const projects = found.filter((x) => x.type === "project");
+  const themes = found.filter((x) => x.type === "theme");
   const skills = found.filter((x) => x.type === "skill");
   const tags = useMemo(() => [...new Set([...TAGS, ...(items ?? []).flatMap((x) => x.tags)])], [items]);
 
@@ -53,7 +55,7 @@ export function MarketPage() {
           <div className="flex flex-wrap items-center gap-2.5">
             <label className="relative min-w-[200px] flex-1">
               <IconSearch size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-faint" />
-              <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Search projects and skills" aria-label="Search the Marketplace" className={cx(inputCls, "pl-9")} />
+              <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Search projects, themes and skills" aria-label="Search the Marketplace" className={cx(inputCls, "pl-9")} />
             </label>
             <Segmented
               value={type}
@@ -61,6 +63,7 @@ export function MarketPage() {
               options={[
                 { value: "all", label: "All" },
                 { value: "project", label: "Projects" },
+                { value: "theme", label: "Themes" },
                 { value: "skill", label: "Skills" },
                 ...(user ? [{ value: "mine" as const, label: "Yours" }] : []),
               ]}
@@ -92,6 +95,16 @@ export function MarketPage() {
               <div className="mt-3.5 grid grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-x-5 gap-y-7">
                 {projects.map((x) => (
                   <ProjectTile key={x.id} item={x} onOpen={() => show(x.id)} />
+                ))}
+              </div>
+            </section>
+          )}
+          {themes.length > 0 && (
+            <section className="mt-10">
+              <h2 className="text-[15px] font-semibold">Themes</h2>
+              <div className="mt-3.5 grid grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-x-5 gap-y-7">
+                {themes.map((x) => (
+                  <ThemeTile key={x.id} item={x} onOpen={() => show(x.id)} />
                 ))}
               </div>
             </section>
@@ -151,6 +164,26 @@ function ProjectTile({ item, onOpen }: { item: MarketItem; onOpen: () => void })
       <span className="mt-2.5 block truncate text-[13.5px] font-medium text-fg">{item.title}</span>
       <span className="mt-0.5 block truncate text-[12.5px] text-faint">by {item.authorName}</span>
     </button>
+  );
+}
+
+function ThemeTile({ item, onOpen }: { item: MarketItem; onOpen: () => void }) {
+  const on = useStore((s) => s.settings.theme === item.theme!.id);
+  return (
+    <div className="min-w-0">
+      <button onClick={onOpen} aria-label={`Open ${item.title}`} className="block w-full text-left transition-transform duration-300 active:scale-[0.99]">
+        <ThemePreview draft={item.theme!} small />
+      </button>
+      <div className="mt-2.5 flex items-center gap-3">
+        <button onClick={onOpen} className="min-w-0 flex-1 text-left">
+          <span className="block truncate text-[13.5px] font-medium text-fg">{item.title}</span>
+          <span className="mt-0.5 block truncate text-[12.5px] text-faint">by {item.authorName}</span>
+        </button>
+        <Button size="sm" disabled={on} onClick={() => importTheme(item)}>
+          {on ? "Applied" : "Apply theme"}
+        </Button>
+      </div>
+    </div>
   );
 }
 

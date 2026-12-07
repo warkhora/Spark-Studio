@@ -151,15 +151,16 @@ export function IconButton({ className, active, ...rest }: ButtonHTMLAttributes<
   );
 }
 
-export function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label?: string }) {
+export function Toggle({ checked, onChange, label, disabled }: { checked: boolean; onChange: (v: boolean) => void; label?: string; disabled?: boolean }) {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
       aria-label={label}
+      disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={cx("relative h-[18px] w-8 rounded-full transition-colors flex-none", checked ? "bg-fg" : "bg-tint/12")}
+      className={cx("relative h-[18px] w-8 rounded-full transition-colors flex-none disabled:opacity-45", checked ? "bg-fg" : "bg-tint/12")}
     >
       <span className={cx("absolute left-[3px] top-[3px] size-3 rounded-full transition-[transform,background-color] duration-300 [transition-timing-function:var(--ease-spring)]", checked ? "translate-x-3.5 bg-bg" : "bg-muted")} />
     </button>

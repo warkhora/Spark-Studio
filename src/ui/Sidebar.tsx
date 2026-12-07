@@ -40,7 +40,7 @@ export function Sidebar() {
       <div className="flex h-12 items-center gap-2.5 px-4">
         <BrandLogo variant="studio" size={24} />
         <span className="text-[14px] font-semibold tracking-tight">Spark Studio</span>
-        <span className="rounded border border-line px-1.5 text-[10px] text-faint">v5.0</span>
+        <span className="rounded border border-line px-1.5 text-[10px] text-faint">v5.1</span>
         <button onClick={toggleSidebar} className="-mr-1.5 ml-auto grid size-7 place-items-center rounded-lg text-faint transition-colors hover:bg-hover hover:text-fg" title="Hide sidebar (Ctrl+B)" aria-label="Hide sidebar">
           <IconSidebar size={15} />
         </button>

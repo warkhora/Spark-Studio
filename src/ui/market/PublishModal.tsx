@@ -4,10 +4,11 @@ import { desktop } from "@/core/platform";
 import { toSkillMd } from "@/core/skills/skills";
 import type { Files } from "@/core/workspace/vfs";
 import { useAccount } from "@/state/account";
-import { useMarket, type Publishing } from "@/state/market";
+import { ownThemes, useMarket, type Publishing } from "@/state/market";
 import { sessionFiles, useStore } from "@/state/store";
 import { Select } from "../pickers";
 import { Button, cx, Field, inputCls, Modal, Segmented } from "../primitives";
+import { ThemePreview } from "../settings/ThemeStudio";
 import { blobOf, pictures } from "./images";
 import { LivePreview } from "./LivePreview";
 
@@ -68,6 +69,11 @@ function Fields({ p, uid, name }: { p: Publishing; uid: string; name: string }) 
   const [skillId, setSkillId] = useState(() => p.skillId ?? skills.find((s) => s.name === old?.title)?.id ?? skills[0]?.id ?? "");
   const skill = skills.find((s) => s.id === skillId);
   const session = sessions.find((s) => s.id === sid);
+  const customs = useStore((s) => s.settings.customThemes);
+  const themes = useMemo(() => ownThemes(customs), [customs]);
+  const current = useStore((s) => s.settings.theme);
+  const [themeId, setThemeId] = useState<string>(() => p.themeId ?? (themes.find((t) => t.name === old?.title) ?? themes.find((t) => t.id === current) ?? themes[0])?.id ?? "");
+  const theme = themes.find((t) => t.id === themeId);
 
   const files = useMemo<Files>(() => (sid ? sessionFiles(sid) : {}), [sid]);
   const found = useMemo(() => publishable(files), [files]);
@@ -85,18 +91,18 @@ function Fields({ p, uid, name }: { p: Publishing; uid: string; name: string }) 
   const [error, setError] = useState("");
 
   // suggestions until something is typed
-  const shownTitle = title ?? (type === "skill" ? (skill?.name ?? "") : session && session.title !== "New session" ? session.title : "").slice(0, LIMITS.title);
+  const shownTitle = title ?? (type === "skill" ? (skill?.name ?? "") : type === "theme" ? (theme?.name ?? "") : session && session.title !== "New session" ? session.title : "").slice(0, LIMITS.title);
   const shownDescription = description ?? (type === "skill" ? (skill?.description ?? "") : "");
 
-  const nothing = type === "project" ? !Object.keys(chosen).length : !skill;
+  const nothing = type === "project" ? !Object.keys(chosen).length : type === "theme" ? !theme : !skill;
 
   const submit = async () => {
     if (busy) return;
     const t = shownTitle.trim();
     const who = author.trim();
-    if (nothing) return setError(type === "project" ? "Open a conversation with a project first." : "Make a skill first, in Settings, Skills.");
+    if (nothing) return setError(type === "project" ? "Open a conversation with a project first." : type === "theme" ? "Make a theme first, in Settings, Appearance." : "Make a skill first, in Settings, Skills.");
     if (!t) return setError("Give it a title.");
-    if (!shownDescription.trim()) return setError("Describe what it is, so people know why they'd want it.");
+    if (type !== "theme" && !shownDescription.trim()) return setError("Describe what it is, so people know why they'd want it.");
     if (who.length < 2) return setError("Fill in the name people will see.");
     setBusy(true);
     setError("");
@@ -107,16 +113,17 @@ function Fields({ p, uid, name }: { p: Publishing; uid: string; name: string }) 
         item: old ?? null,
         type,
         kind: type === "project" ? kindOfProject(files) : undefined,
+        theme: type === "theme" ? theme : undefined,
         title: t,
         description: shownDescription.trim(),
-        tags,
+        tags: type === "theme" ? [] : tags,
         version: version.trim() || "1.0",
         authorName: who,
         thumb: cover?.thumb ?? old?.thumb ?? "",
         cover: cover?.cover ?? (old?.hasCover ? await cloud.cover(old) : ""),
         files: type === "project" ? Object.keys(chosen).length : 1,
-        bytes: type === "project" ? bytes : (skill?.body.length ?? 0),
-        value: type === "project" ? { files: chosen } : { skill: toSkillMd(skill!) },
+        bytes: type === "project" ? bytes : type === "theme" ? 0 : (skill?.body.length ?? 0),
+        value: type === "project" ? { files: chosen } : type === "theme" ? { theme } : { skill: toSkillMd(skill!) },
       });
       put(item);
       useStore.getState().setView("market");
@@ -147,6 +154,7 @@ function Fields({ p, uid, name }: { p: Publishing; uid: string; name: string }) 
               }}
               options={[
                 { value: "project", label: "Project" },
+                { value: "theme", label: "Theme" },
                 { value: "skill", label: "Skill" },
               ]}
             />
@@ -190,6 +198,18 @@ function Fields({ p, uid, name }: { p: Publishing; uid: string; name: string }) 
           ) : (
             <p className="text-[13px] text-muted">No conversation has any files yet. Build something first, then publish it.</p>
           )
+        ) : type === "theme" ? (
+          theme ? (
+            <div>
+              <span className="mb-1.5 block text-[12px] font-medium text-muted">Which theme</span>
+              <Select ariaLabel="Which theme" value={themeId} onChange={setThemeId} options={themes.map((t) => ({ value: t.id, label: t.name }))} />
+              <div className="mt-3 max-w-[500px]">
+                <ThemePreview draft={theme} />
+              </div>
+            </div>
+          ) : (
+            <p className="text-[13px] text-muted">You haven't made a theme yet. Make one in Settings, Appearance.</p>
+          )
         ) : skills.length ? (
           <div>
             <span className="mb-1.5 block text-[12px] font-medium text-muted">Which skill</span>
@@ -199,7 +219,7 @@ function Fields({ p, uid, name }: { p: Publishing; uid: string; name: string }) 
           <p className="text-[13px] text-muted">You have no skills yet. Make one in Settings, Skills.</p>
         )}
 
-        {!nothing && <Cover key={`${type}:${sid}`} id={uid} files={type === "project" ? files : null} value={cover?.cover ?? old?.thumb ?? ""} onChange={setCover} auto={!old?.hasCover} />}
+        {!nothing && type !== "theme" && <Cover key={`${type}:${sid}`} id={uid} files={type === "project" ? files : null} value={cover?.cover ?? old?.thumb ?? ""} onChange={setCover} auto={!old?.hasCover} />}
 
         <div className="grid gap-4 sm:grid-cols-[1fr_110px]">
           <Field label="Title">
@@ -216,10 +236,10 @@ function Fields({ p, uid, name }: { p: Publishing; uid: string; name: string }) 
             maxLength={LIMITS.description}
             value={shownDescription}
             onChange={(e) => setDescription(e.target.value)}
-            placeholder={type === "project" ? "What it does, how to use it, what you'd change" : "When to use it, and what Spark does then"}
+            placeholder={type === "theme" ? "Optional. What it's for, or what inspired it" : type === "project" ? "What it does, how to use it, what you'd change" : "When to use it, and what Spark does then"}
           />
         </Field>
-        <div>
+        <div hidden={type === "theme"}>
           <span className="mb-1.5 block text-[12px] font-medium text-muted">Tags</span>
           <div className="flex flex-wrap gap-1.5">
             {TAGS.map((t) => {

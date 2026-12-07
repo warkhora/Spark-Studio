@@ -17,13 +17,11 @@
         r.dataset.theme = t;
         r.dataset.mode = m;
         r.dataset.glass = localStorage.getItem("spark.v2.glass") || "on";
-        if (t === "custom") {
-          var v = localStorage.getItem("spark.v2.themevars") || "";
-          v.split(";").forEach(function (d) {
-            var i = d.indexOf(":");
-            if (i > 0) r.style.setProperty(d.slice(0, i), d.slice(i + 1));
-          });
-        }
+        r.dataset.float = localStorage.getItem("spark.v2.float") || "off";
+        (localStorage.getItem("spark.v2.themevars") || "").split(";").forEach(function (d) {
+          var i = d.indexOf(":");
+          if (i > 0) r.style.setProperty(d.slice(0, i), d.slice(i + 1));
+        });
         if (m === "light") r.classList.remove("dark");
       } catch (e) {}
     </script>

@@ -11,7 +11,7 @@ type Light = "realtime" | "path";
 const SCENES: Record<SceneId, { name: string; poster: string; how: string; touch: string }> = {
   track: { name: "Drive", poster: "/world/track.webp", how: "W or the up arrow to accelerate, A and D to steer, Space to brake.", touch: "Drag to look around. Driving needs a keyboard." },
   playground: { name: "Knock things over", poster: "/world/playground.webp", how: "W, A, S and D to walk, Space to jump, K to kick.", touch: "Drag to look around. Walking needs a keyboard." },
-  gallery: { name: "Trace the light", poster: "/world/gallery.webp", how: "Drag to turn the camera. Path tracing follows every ray of light, and gets clearer the longer you wait.", touch: "Drag to turn the camera. Path tracing gets clearer the longer you wait." },
+  gallery: { name: "Trace the light", poster: "/world/gallery.webp", how: "Drag to turn the camera. Path tracing follows the light in every frame.", touch: "Drag to turn the camera. Path tracing follows the light in every frame." },
 };
 
 async function sceneOf(id: SceneId): Promise<LoadArgs> {
@@ -48,7 +48,7 @@ export function World() {
     const args = await sceneOf(id);
     if (now.current.scene !== id) return;
     send("load", args);
-    send("quality", l === "path" ? { mode: "path", samples: 300, bounces: 6 } : { mode: "realtime", samples: 1, bounces: 1 });
+    send("quality", l === "path" ? { mode: "path", rays: 1, samples: 600, bounces: 5 } : { mode: "realtime" });
     send("home");
     send("play");
     if (id !== "gallery") frame.current?.focus();
@@ -109,7 +109,7 @@ export function World() {
               value={light}
               onChange={(l) => {
                 setLight(l);
-                send("quality", l === "path" ? { mode: "path", samples: 300, bounces: 6 } : { mode: "realtime", samples: 1, bounces: 1 });
+                send("quality", l === "path" ? { mode: "path", rays: 1, samples: 600, bounces: 5 } : { mode: "realtime" });
               }}
               options={[
                 { value: "realtime", label: "Real time" },

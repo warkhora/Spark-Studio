@@ -16,7 +16,7 @@ export function Market() {
       <div className="grid items-center gap-x-16 gap-y-12 [&>*]:min-w-0 lg:grid-cols-[1fr_1.35fr]">
         <div>
           <h2 className="site-h2 max-w-[11ch]">Start from someone else's idea</h2>
-          <p className="mt-6 max-w-[44ch] text-[18px] leading-relaxed text-muted">The Marketplace is where people share the websites, games and skills they made with Spark. Try one in a safe preview, then open your own copy and change whatever you like.</p>
+          <p className="mt-6 max-w-[44ch] text-[18px] leading-relaxed text-muted">The Marketplace is where people share the websites, games, themes and skills they made with Spark. Try one in a safe preview, then open your own copy and change whatever you like.</p>
           <p className="mt-4 max-w-[44ch] text-[18px] leading-relaxed text-muted">Looking and copying needs no account. To publish, sign in. Only you can change or remove what's yours.</p>
         </div>
         <div className="site-glass p-5 sm:p-7">

@@ -236,11 +236,11 @@ export function addSandboxTools(ctx: SandboxContext): () => string {
 
   const quality = tool(
     "set_render_quality",
-    'How the scene is drawn. "realtime": fast, for building and playing. "ray": quick ray tracing. "path": full path tracing (global illumination, soft shadows, reflections, glass, glowing surfaces), gets cleaner the longer the picture stands still.',
-    obj({ mode: { type: "string", enum: ["realtime", "ray", "path"] }, samples: num("Rays per pixel, 16-4000"), bounces: num("How often light bounces, 1-16") }, ["mode"]),
+    'How the scene is drawn. "realtime": fast, for building and playing. "ray": quick ray tracing. "path": full path tracing (global illumination, soft shadows, reflections, glass, glowing surfaces), also while things move, and sharper when they stand still.',
+    obj({ mode: { type: "string", enum: ["realtime", "ray", "path"] }, rays: num("Rays per pixel in each frame, 1-16. 1 is fastest and usually enough"), samples: num("Rays per pixel for a still picture, 100-4000"), bounces: num("How often light bounces, 1-16") }, ["mode"]),
     (a) => `Render quality: ${a.mode}`,
     async (a) => {
-      const q: Partial<Quality> = { mode: a.mode as RenderMode, ...(a.samples ? { samples: Number(a.samples) } : {}), ...(a.bounces ? { bounces: Number(a.bounces) } : {}) };
+      const q: Partial<Quality> = { mode: a.mode as RenderMode, ...(a.rays ? { rays: Number(a.rays) } : {}), ...(a.samples ? { samples: Number(a.samples) } : {}), ...(a.bounces ? { bounces: Number(a.bounces) } : {}) };
       const r = await applyQuality(sid, q);
       return a.mode !== "realtime" && !r.available ? bad("This computer's graphics card can't do ray tracing; the scene stays in realtime quality.") : good(`Render quality is ${a.mode}.`);
     }

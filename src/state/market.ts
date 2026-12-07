@@ -1,8 +1,9 @@
 /* The Marketplace: what's in it, what's open, and what you're publishing. */
 
 import { create } from "zustand";
-import { safeFiles, skillText, type MarketItem, type MarketType } from "@/core/market/pack";
+import { SHARED_THEME, safeFiles, skillText, type MarketItem, type MarketType } from "@/core/market/pack";
 import { parseSkillMd } from "@/core/skills/skills";
+import type { CustomTheme } from "@/core/theme";
 import type { Files } from "@/core/workspace/vfs";
 import { useStore } from "./store";
 
@@ -11,6 +12,7 @@ export interface Publishing {
   /** which conversation's files */
   sid?: string;
   skillId?: string;
+  themeId?: string;
   /** a new version of this one */
   item?: MarketItem;
 }
@@ -94,4 +96,17 @@ export async function importSkill(item: MarketItem): Promise<string> {
   for (let n = 2; taken.has(name); n++) name = `${parsed.name}-${n}`;
   st.upsertSkill({ id, ...parsed, name, enabled: true, source: "global" });
   return name;
+}
+
+/** the themes you made yourself, which are the ones you can publish */
+export const ownThemes = (all: CustomTheme[]) => all.filter((t) => !t.id.startsWith(SHARED_THEME));
+
+/** into your themes, and on; importing it again updates it */
+export function importTheme(item: MarketItem): void {
+  const st = useStore.getState();
+  const t = item.theme!;
+  const { customThemes } = st.settings;
+  if (customThemes.length >= 24 && !customThemes.some((x) => x.id === t.id)) return st.toast("You have 24 themes, which is the most that fit. Delete one in Settings, Appearance.", "error");
+  st.saveCustomTheme(t);
+  st.toast(`“${t.name}” is on. You'll find it with your themes.`, "success");
 }

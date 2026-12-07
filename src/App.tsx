@@ -15,7 +15,7 @@ import { SettingsModal } from "./ui/SettingsModal";
 import { SplitWorkspace } from "./ui/SidePanel";
 import { Sidebar } from "./ui/Sidebar";
 import { useFlip } from "./ui/motion";
-import { useApplyTheme } from "./ui/themes";
+import { LiquidGlass, useApplyTheme } from "./ui/themes";
 import { TopBar } from "./ui/TopBar";
 import { UsageModal } from "./ui/UsageModal";
 import { SetupWizard, setupPending } from "./ui/SetupWizard";
@@ -70,6 +70,7 @@ export default function App() {
   return (
     <div className="app-bg flex h-full flex-col overflow-hidden">
       <LayoutMotion />
+      <LiquidGlass />
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <Sidebar />
         <div className="flex min-w-0 flex-1 flex-col">

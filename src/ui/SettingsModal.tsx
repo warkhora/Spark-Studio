@@ -15,7 +15,7 @@ import { AccountTab } from "./settings/AccountTab";
 import { CliSetup } from "./settings/CliSetup";
 import { ConnectorsTab } from "./settings/ConnectorsTab";
 import { SkillsTab } from "./settings/SkillsTab";
-import { ThemeStudio } from "./settings/ThemeStudio";
+import { Slider, ThemeStudio } from "./settings/ThemeStudio";
 import type { MotionLevel } from "./motion";
 import { ThemeCards } from "./themes";
 
@@ -553,8 +553,7 @@ function AlertsTab() {
 /* ---------------- appearance ---------------- */
 
 function AppearanceTab() {
-  const glass = useStore((s) => s.settings.liquidGlass);
-  const motion = useStore((s) => s.settings.motion);
+  const { liquidGlass: glass, motion, panelTransparency, glassBlur, refraction, refractionStrength, floatingSidebar } = useStore((s) => s.settings);
   const update = useStore((s) => s.updateSettings);
   return (
     <div className="p-6 space-y-6">
@@ -582,6 +581,20 @@ function AppearanceTab() {
         desc="Translucent floating surfaces with a soft specular rim, gentle rounded message bubbles and frosted popovers. Turn off for clean, solid flat cards with no blur."
       >
         <Toggle checked={glass} onChange={(v) => update({ liquidGlass: v })} label="Liquid Glass & Flowing Bubbles" />
+      </Row>
+      <div className="-mt-3 border-b border-line pb-5">
+        <Slider label="Panel Transparency" value={panelTransparency} min={0} max={100} suffix="%" onChange={(v) => update({ panelTransparency: v })} />
+        <p className="mt-1.5 text-[12px] text-faint">At 0% panels are solid black or white. At 100% they take on the background.</p>
+        <Slider label="Glass Blur" value={glassBlur} min={2} max={24} suffix="px" disabled={!glass} onChange={(v) => update({ glassBlur: v })} />
+      </div>
+      <div className="border-b border-line pb-5 [&>div]:border-0 [&>div]:pb-0">
+        <Row title="Liquid Glass Refraction" desc="Menus, notices and other glass bend what is behind them and catch light along their edges.">
+          <Toggle checked={refraction} disabled={!glass} onChange={(v) => update({ refraction: v })} label="Liquid Glass Refraction" />
+        </Row>
+        <Slider label="Refraction strength" value={refractionStrength} min={0} max={100} suffix="%" disabled={!glass || !refraction} onChange={(v) => update({ refractionStrength: v })} />
+      </div>
+      <Row title="Floating Sidebar" desc="Lifts the sidebar off the window's edges, with rounded corners.">
+        <Toggle checked={floatingSidebar} onChange={(v) => update({ floatingSidebar: v })} label="Floating Sidebar" />
       </Row>
     </div>
   );

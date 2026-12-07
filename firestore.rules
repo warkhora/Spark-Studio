@@ -14,10 +14,26 @@ service cloud.firestore {
       function picture(v) {
         return v is string && (v == '' || v.matches('^data:image/(png|jpeg|webp);base64,.*'));
       }
+      // a background theme: a few colours and numbers
+      function color(v) {
+        return v is string && v.matches('^#[0-9a-f]{6}$');
+      }
+      function theme(t) {
+        return t is map
+          && t.keys().hasAll(['stops', 'stopCount', 'shape', 'angle', 'saturation', 'intensity', 'base'])
+          && t.keys().hasOnly(['stops', 'stopCount', 'shape', 'angle', 'saturation', 'intensity', 'base'])
+          && t.stops is list && t.stops.size() == 4
+          && color(t.stops[0]) && color(t.stops[1]) && color(t.stops[2]) && color(t.stops[3])
+          && t.stopCount in [2, 3, 4]
+          && t.shape in ['linear', 'radial']
+          && t.base in ['auto', 'dark', 'light']
+          && t.angle is number && t.saturation is number && t.intensity is number;
+      }
       function ok(d) {
         return d.keys().hasAll(['type', 'title', 'description', 'tags', 'version', 'authorUid', 'authorName', 'thumb', 'hasCover', 'files', 'bytes', 'chunks', 'createdAt', 'updatedAt'])
-          && d.keys().hasOnly(['type', 'kind', 'title', 'description', 'tags', 'version', 'authorUid', 'authorName', 'thumb', 'hasCover', 'files', 'bytes', 'chunks', 'createdAt', 'updatedAt'])
-          && d.type in ['project', 'skill']
+          && d.keys().hasOnly(['type', 'kind', 'theme', 'title', 'description', 'tags', 'version', 'authorUid', 'authorName', 'thumb', 'hasCover', 'files', 'bytes', 'chunks', 'createdAt', 'updatedAt'])
+          && d.type in ['project', 'skill', 'theme']
+          && (d.type == 'theme' ? ('theme' in d && theme(d.theme)) : !('theme' in d))
           && (!('kind' in d) || d.kind in ['website', 'app', '3d'])
           && d.title is string && d.title.size() > 0 && d.title.size() <= 80
           && d.description is string && d.description.size() <= 6000

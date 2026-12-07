@@ -145,6 +145,14 @@ export interface Settings {
   theme: ThemeId;
   /** Settings → Appearance: translucent liquid-glass surfaces (off = solid flat cards) */
   liquidGlass: boolean;
+  /** 0 = solid panels, 100 = the bare background */
+  panelTransparency: number;
+  /** px */
+  glassBlur: number;
+  /** glass bends what's behind it, 0–100 */
+  refraction: boolean;
+  refractionStrength: number;
+  floatingSidebar: boolean;
   /** Settings → Appearance → Create Custom Theme (saved gradients) */
   customThemes: CustomTheme[];
   /** Settings → Appearance → Animations */
@@ -381,6 +389,11 @@ const DEFAULT_SETTINGS: Settings = {
   effort: "auto",
   theme: "ash",
   liquidGlass: true,
+  panelTransparency: 75,
+  glassBlur: 8,
+  refraction: true,
+  refractionStrength: 40,
+  floatingSidebar: false,
   customThemes: [],
   motion: systemMotion(),
   autoVerify: true,
@@ -454,6 +467,11 @@ function loadSettings(): Settings {
     webSearch: migrated ? true : (s.webSearch ?? true),
     customThemes,
     theme: (BUILTIN_THEMES as string[]).includes(String(s.theme)) || customThemes.some((t) => t.id === s.theme) ? (s.theme as ThemeId) : "ash",
+    panelTransparency: between(s.panelTransparency, 0, 100, DEFAULT_SETTINGS.panelTransparency),
+    glassBlur: between(s.glassBlur, 2, 24, DEFAULT_SETTINGS.glassBlur),
+    refraction: s.refraction !== false,
+    refractionStrength: between(s.refractionStrength, 0, 100, DEFAULT_SETTINGS.refractionStrength),
+    floatingSidebar: s.floatingSidebar === true,
     motion: MOTION_LEVELS.includes(s.motion as MotionLevel) ? s.motion! : DEFAULT_SETTINGS.motion,
     permissions: { ...DEFAULT_SETTINGS.permissions, ...(s.permissions ?? {}) },
     alerts: { ...DEFAULT_SETTINGS.alerts, ...(s.alerts ?? {}) },
@@ -468,6 +486,8 @@ function loadSettings(): Settings {
     },
   };
 }
+
+const between = (v: unknown, lo: number, hi: number, d: number) => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
 
 function loadSessions(): { sessions: Session[]; activeId: string } {
   const sessions = load<Session[]>(KEYS.sessions, []).filter((s) => s && Array.isArray(s.messages));

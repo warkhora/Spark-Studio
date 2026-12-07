@@ -1,14 +1,14 @@
 /* Settings → Appearance → Create Custom Theme.
    A 2–4 stop gradient with direction/angle, saturation and surface-tint
-   controls. The theme's dark/light mode is computed, not chosen: the average
-   perceived luminance of the stops (L = 0.299R + 0.587G + 0.114B) ≥ 128 means
-   light (dark text, light-theme logos), otherwise dark. */
+   controls. Dark or light is chosen, or goes by how bright the colours are. */
 
 import { memo, useMemo, useState, type CSSProperties } from "react";
-import { averageLuminance, classifyTheme, DIRECTION_PRESETS, gradientCss, newCustomTheme, themeVars, type CustomTheme } from "@/core/theme";
+import { classifyTheme, DIRECTION_PRESETS, gradientCss, newCustomTheme, themeVars, type CustomTheme, type ThemeBase } from "@/core/theme";
+import { SHARED_THEME } from "@/core/market/pack";
+import { useMarket } from "@/state/market";
 import { useStore } from "@/state/store";
 import { brandLogoSrc } from "../BrandLogo";
-import { IconPlus } from "../icons";
+import { IconPlus, IconUpload } from "../icons";
 import { ColorPicker } from "../pickers";
 import { Button, cx, inputCls, Segmented } from "../primitives";
 
@@ -21,6 +21,8 @@ export const ThemeStudio = memo(function ThemeStudio() {
   const customs = useStore((s) => s.settings.customThemes);
   const save = useStore((s) => s.saveCustomTheme);
   const toast = useStore((s) => s.toast);
+  const setModal = useStore((s) => s.setModal);
+  const publish = useMarket((s) => s.publish);
   const editing = customs.find((t) => t.id === theme);
   const [draft, setDraft] = useState<Draft | null>(null);
 
@@ -31,6 +33,16 @@ export const ThemeStudio = memo(function ThemeStudio() {
           <IconPlus size={13} /> Create custom theme
         </Button>
         {editing && <Button onClick={() => setDraft({ ...editing, stops: [...editing.stops] })}>Edit “{editing.name}”</Button>}
+        {editing && !editing.id.startsWith(SHARED_THEME) && (
+          <Button
+            onClick={() => {
+              setModal(null);
+              publish({ type: "theme", themeId: editing.id });
+            }}
+          >
+            <IconUpload size={13} /> Share in the Marketplace
+          </Button>
+        )}
       </div>
     );
 
@@ -51,7 +63,6 @@ export const ThemeStudio = memo(function ThemeStudio() {
 
 function Generator({ draft, setDraft, onCancel, onSave }: { draft: Draft; setDraft: (d: Draft) => void; onCancel: () => void; onSave: () => void }) {
   const set = (p: Partial<Draft>) => setDraft({ ...draft, ...p });
-  const lum = averageLuminance(draft);
   const mode = classifyTheme(draft);
   const preset = draft.shape === "radial" ? "radial" : (DIRECTION_PRESETS.find((d) => d.shape === "linear" && d.angle === draft.angle)?.id ?? null);
 
@@ -60,7 +71,7 @@ function Generator({ draft, setDraft, onCancel, onSave }: { draft: Draft; setDra
       <div className="mb-4 flex items-center gap-2">
         <div className="text-[13.5px] font-medium">{draft.id ? "Edit custom theme" : "Create custom theme"}</div>
         <span className={cx("ml-auto rounded-full border px-2 py-0.5 text-[11px] font-medium", mode === "light" ? "border-line-strong bg-white text-slate-900" : "border-line-strong bg-black/60 text-white")}>
-          {mode === "light" ? "Light" : "Dark"} · auto
+          {mode === "light" ? "Light" : "Dark"}
         </span>
       </div>
 
@@ -123,13 +134,24 @@ function Generator({ draft, setDraft, onCancel, onSave }: { draft: Draft; setDra
           </div>
 
           <Slider label="Saturation" value={draft.saturation} min={0} max={200} suffix="%" onChange={(saturation) => set({ saturation })} />
-          <Slider label="Surface tint intensity" value={draft.intensity} min={0} max={100} suffix="%" onChange={(intensity) => set({ intensity })} />
+          <Slider label="Tint of buttons and lines" value={draft.intensity} min={0} max={100} suffix="%" onChange={(intensity) => set({ intensity })} />
 
-          <p className="text-[11.5px] leading-relaxed text-faint">
-            Mode is detected automatically from the average perceived luminance of the active stops (L = 0.299R + 0.587G + 0.114B):{" "}
-            <span className="font-mono text-muted">{Math.round(lum)}</span> / 255 → <span className="font-medium text-muted">{mode === "light" ? "light" : "dark"}</span>
-            {" "}(128 or more is light). It switches the Spark Studio and SparkBuddy logos, text colour and contrast rules to match.
-          </p>
+          <div>
+            <div className="mb-2 text-[12px] font-medium text-muted">Base</div>
+            <Segmented<ThemeBase>
+              size="sm"
+              value={draft.base}
+              onChange={(base) => set({ base })}
+              options={[
+                { value: "auto", label: "Auto" },
+                { value: "dark", label: "Dark Base" },
+                { value: "light", label: "Light Base" },
+              ]}
+            />
+            <p className="mt-2 text-[11.5px] leading-relaxed text-faint">
+              {draft.base === "auto" ? `Your colors are ${mode === "light" ? "bright, so text is dark" : "deep, so text is light"}.` : draft.base === "dark" ? "Light text. Bright colors are deepened to keep it readable." : "Dark text. Deep colors are lightened to keep it readable."}
+            </p>
+          </div>
         </div>
 
         <ThemePreview draft={draft} />
@@ -147,7 +169,7 @@ function Generator({ draft, setDraft, onCancel, onSave }: { draft: Draft; setDra
   );
 }
 
-function Slider({ label, value, min, max, suffix, disabled, onChange }: { label: string; value: number; min: number; max: number; suffix: string; disabled?: boolean; onChange: (v: number) => void }) {
+export function Slider({ label, value, min, max, suffix, disabled, onChange }: { label: string; value: number; min: number; max: number; suffix: string; disabled?: boolean; onChange: (v: number) => void }) {
   return (
     <label className={cx("mt-3 block", disabled && "opacity-45")}>
       <span className="mb-1.5 flex items-center text-[12px] font-medium text-muted">
@@ -177,16 +199,17 @@ function DirectionGlyph({ shape, angle }: { shape: "linear" | "radial"; angle: n
   );
 }
 
-/** a miniature Spark Studio rendered with the draft's own tokens */
-function ThemePreview({ draft }: { draft: Draft }) {
+/** a miniature Spark Studio rendered with the theme's own tokens */
+export function ThemePreview({ draft, small = false }: { draft: Draft; small?: boolean }) {
   const t = draft as CustomTheme;
   const mode = classifyTheme(t);
-  const vars = useMemo(() => themeVars({ ...t, id: "custom:preview", createdAt: 0 }), [t]);
+  const panels = useStore((s) => s.settings.panelTransparency);
+  const vars = useMemo(() => themeVars({ ...t, id: "custom:preview", createdAt: 0 }, panels), [t, panels]);
   const style = { ...vars, background: gradientCss(t) } as CSSProperties;
   return (
-    <div className="theme-preview overflow-hidden rounded-xl border border-line-strong text-fg" style={style} aria-label="Live theme preview">
-      <div className="flex h-[236px]">
-        <div className="flex w-[74px] flex-none flex-col gap-1.5 border-r border-line bg-surface p-2">
+    <div className="theme-preview self-start overflow-hidden rounded-xl border border-line-strong text-fg" style={style} aria-label="Live theme preview">
+      <div className={cx("flex", small ? "h-[158px]" : "h-[236px]")}>
+        <div className="m-2 mr-0 flex w-[70px] flex-none flex-col gap-1.5 rounded-lg border border-line bg-surface p-2">
           <img src={brandLogoSrc("studio", mode)} alt="" className="brand-logo size-5 object-contain" key={`s-${mode}`} />
           <div className="mt-1 h-1.5 w-full rounded-full bg-raised" />
           <div className="h-1.5 w-4/5 rounded-full bg-hover" />
@@ -201,7 +224,7 @@ function ThemePreview({ draft }: { draft: Draft }) {
           <div className="max-w-[90%] text-[11px] leading-snug text-muted">
             <span className="text-fg">On it.</span> Planning the layout, then writing the files.
           </div>
-          <div className="glass-sample rounded-xl border border-line-strong bg-panel/80 p-2 text-[10.5px] text-faint shadow-lg" style={{ backdropFilter: "blur(8px)" }}>
+          <div className={cx("glass-sample rounded-xl border border-line-strong bg-surface p-2 text-[10.5px] text-faint shadow-lg", small && "hidden")}>
             <div className="mb-1 font-medium text-fg">Tasks · 1/3</div>
             <div>✓ Plan layout</div>
             <div className="text-muted">◦ Write index.html</div>

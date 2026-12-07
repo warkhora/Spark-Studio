@@ -6,6 +6,7 @@
 
 import { collection, doc, getDoc, getDocs, limit, orderBy, query, serverTimestamp, startAfter, writeBatch, type QueryDocumentSnapshot } from "firebase/firestore";
 import { auth, db } from "@/core/firebase";
+import type { CustomTheme } from "@/core/theme";
 import { pack, picture, readItem, unpack, type MarketItem, type MarketType, type ProjectKind } from "@/core/market/pack";
 
 const ITEMS = "marketplace_items";
@@ -59,6 +60,7 @@ export interface Draft {
   item: MarketItem | null;
   type: MarketType;
   kind?: ProjectKind;
+  theme?: CustomTheme;
   title: string;
   description: string;
   tags: string[];
@@ -68,7 +70,7 @@ export interface Draft {
   cover: string;
   files: number;
   bytes: number;
-  /** { files } or { skill } */
+  /** { files }, { skill } or { theme } */
   value: unknown;
 }
 
@@ -78,8 +80,10 @@ export async function publish(d: Draft): Promise<MarketItem> {
   if (!user) throw new Error("Sign in to publish.");
   const chunks = await pack(d.value);
   const ref = d.item ? doc(db, ITEMS, d.item.id) : doc(collection(db, ITEMS));
+  const { stops, stopCount, shape, angle, saturation, intensity, base } = d.theme ?? ({} as CustomTheme);
   const fields = {
     type: d.type,
+    ...(d.theme ? { theme: { stops, stopCount, shape, angle, saturation, intensity, base } } : {}),
     ...(d.kind ? { kind: d.kind } : {}),
     title: d.title,
     description: d.description,

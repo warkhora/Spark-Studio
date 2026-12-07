@@ -191,14 +191,16 @@ export interface SceneDoc {
 export type RenderMode = "realtime" | "ray" | "path";
 export interface Quality {
   mode: RenderMode;
-  /** rays per pixel before it stops */
+  /** rays per pixel in every frame */
+  rays: number;
+  /** rays per pixel after which a still picture is finished */
   samples: number;
   bounces: number;
 }
 export const QUALITY: Record<RenderMode, Quality> = {
-  realtime: { mode: "realtime", samples: 1, bounces: 1 },
-  ray: { mode: "ray", samples: 96, bounces: 3 },
-  path: { mode: "path", samples: 400, bounces: 8 },
+  realtime: { mode: "realtime", rays: 1, samples: 1, bounces: 1 },
+  ray: { mode: "ray", rays: 1, samples: 1000, bounces: 2 },
+  path: { mode: "path", rays: 1, samples: 1500, bounces: 5 },
 };
 
 /* ---------------- app ↔ frame ---------------- */

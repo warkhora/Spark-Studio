@@ -3,15 +3,17 @@
    sizes are limited, and files that would instruct the agent are left out. */
 
 import { SCENE_FILE } from "@/sandbox3d/types";
+import { normalizeCustomTheme, type CustomTheme } from "../theme";
 import { normPath, type Files } from "../workspace/vfs";
 
-export type MarketType = "project" | "skill";
+export type MarketType = "project" | "skill" | "theme";
 export type ProjectKind = "website" | "app" | "3d";
 
 export interface MarketItem {
   id: string;
   type: MarketType;
   kind?: ProjectKind;
+  theme?: CustomTheme;
   title: string;
   description: string;
   tags: string[];
@@ -146,6 +148,9 @@ export const skillText = (value: unknown): string => {
 
 /* ---------------- a listing ---------------- */
 
+/** the ids of themes that came from the Marketplace */
+export const SHARED_THEME = "custom:market-";
+
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : "");
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 const time = (v: unknown) => (v && typeof (v as { toMillis?: unknown }).toMillis === "function" ? (v as { toMillis: () => number }).toMillis() : Date.now());
@@ -153,10 +158,13 @@ const PICTURE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
 export const picture = (v: unknown) => (typeof v === "string" && PICTURE.test(v) ? v : "");
 
 export function readItem(id: string, d: Record<string, unknown>): MarketItem | null {
-  if ((d.type !== "project" && d.type !== "skill") || typeof d.title !== "string" || typeof d.authorUid !== "string") return null;
+  if ((d.type !== "project" && d.type !== "skill" && d.type !== "theme") || typeof d.title !== "string" || typeof d.authorUid !== "string") return null;
+  const theme = d.type === "theme" ? normalizeCustomTheme({ ...(d.theme as object | null), id: `${SHARED_THEME}${id}`, name: d.title.trim() }) : null;
+  if (d.type === "theme" && !theme) return null;
   return {
     id,
     type: d.type,
+    ...(theme ? { theme } : {}),
     kind: d.kind === "website" || d.kind === "app" || d.kind === "3d" ? d.kind : undefined,
     title: str(d.title, LIMITS.title),
     description: str(d.description, LIMITS.description),
