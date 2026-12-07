@@ -29,6 +29,8 @@ export const CACHE_WRITE_MULT = 1.25;
 const TABLE: Record<string, Price> = {
   /* ---- Anthropic (first-party rates; cache reads as published) ---- */
   "claude-fable-5-2": { in: 8, out: 40, cacheRead: 0.2 },
+  "claude-mythos-5-2": { in: 8, out: 40, cacheRead: 0.2 },
+  "claude-mythos-5-1": { in: 10, out: 50 },
   "claude-fable-5-1": { in: 10, out: 50 },
   "claude-fable-5": { in: 10, out: 50 },
   "claude-opus-5-5": { in: 4, out: 20, cacheRead: 0.2 },
@@ -151,3 +153,6 @@ export function formatPrice(p: Price | null): string {
 
 /** rough token count for strings (≈3.8 chars / token for code + English) */
 export const approxTokens = (chars: number) => Math.ceil(chars / 3.8);
+
+/** an amount to spend, in whole cents */
+export const money = (n: number) => (n >= 0.01 || n === 0 ? `$${n.toFixed(2)}` : formatUsd(n));

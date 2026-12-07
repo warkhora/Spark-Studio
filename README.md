@@ -1,4 +1,4 @@
-# Spark Studio v5.1
+# Spark Studio v6.0
 
 A multi-provider, agentic AI workspace for Windows, macOS and Linux. Bring your own key and pick any model. The agent plans, writes, patches and verifies files in your real folders.
 
@@ -7,7 +7,7 @@ This repository builds three things:
 | | Command | Output |
 |---|---|---|
 | **The desktop app** (Electron): the whole workspace | `npm run desktop:build` | `release/` |
-| **The `spark` command**: the same agent in a terminal | `npm run cli:build` | `packages/spark-cli/dist/` |
+| **The `spark` command**: the same agent in a terminal | `npm run cli:build`, or `npm run cli:pack` for a release | `packages/spark-cli/dist/`, `release/cli/` |
 | **The product website** (Vercel): sparkstudioai.vercel.app | `npm run build` | `dist/` |
 
 ## Quick start
@@ -21,6 +21,19 @@ npm run build           # typecheck + website → dist/
 ```
 
 ### The `spark` command
+
+**On its own**, without the desktop app:
+
+```powershell
+irm https://sparkstudioai.vercel.app/install.ps1 | iex            # Windows
+```
+
+```bash
+curl -fsSL https://sparkstudioai.vercel.app/install.sh | sh       # macOS, Linux
+npm install -g https://github.com/warkhora/Spark-Studio/releases/latest/download/spark-cli.tgz   # with Node.js 20 or newer
+```
+
+The scripts (`public/install.*`) install for the current user. On a computer without Node.js they also fetch a private copy from nodejs.org. `spark update` gets the newest version; once a day `spark` looks whether there is one (`SPARK_NO_UPDATE_CHECK=1` turns that off).
 
 **With the desktop app:** Settings → Desktop app → **Install 'spark' CLI to PATH** (the first-launch setup offers it too), then open a new terminal. It uses the providers, models, permissions and skills you set up in the app, and is updated with it. Installing copies your API keys to a private file in the app's data folder; removing the command deletes it.
 
@@ -48,14 +61,16 @@ The command only reads and changes files in the folder it's started in. It asks 
 
 ### Releasing the desktop app
 
-1. Push the project to GitHub, then push a tag such as `v5.1.0`. `.github/workflows/release-desktop.yml` builds the Windows, macOS and Linux installers and attaches them to a GitHub Release.
+1. Push the project to GitHub, write `build/release-notes.md` (the release's text, also shown in the app's update window), then push a tag such as `v6.0.0`. `.github/workflows/release-desktop.yml` builds the Windows, macOS and Linux installers and the `spark` command, and attaches them to a GitHub Release.
 2. That's it: the website's download buttons always point at the newest release of `warkhora/Spark-Studio`. To use another repository, set `VITE_GITHUB_REPO` to `owner/name` in Vercel and redeploy.
+
+Installed apps find the release through its `latest.yml` (`latest-linux.yml`) and update themselves with electron-updater (`electron/update.cjs`). The macOS app and the portable Windows app can't: without a paid signing certificate, macOS doesn't let an app replace itself. They open the download page instead.
 
 The installers aren't code-signed, so Windows and macOS show a warning the first time. `server-secrets/` is git-ignored; on Vercel, set `LANGSEARCH_API_KEY` if you deploy from GitHub.
 
 ### Cloud accounts and sync
 
-Optional; signed-out use never loads Firebase. Accounts live in the Firebase project `webify-ff374` (`src/core/firebase.ts`). Override any value with `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID` and so on in `.env`.
+The app opens on a sign-in screen; a sign-in is remembered and works offline. The `spark` command needs no account. Accounts live in the Firebase project `webify-ff374` (`src/core/firebase.ts`). Override any value with `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID` and so on in `.env`.
 
 - **What syncs:** custom themes and appearance, SparkBuddies (not their conversations), skills, and model and search preferences, in `users/{uid}/spark/*`. Conversations, files, tokens and permission rules don't. API keys only if the user turns it on, encrypted on the device with a passphrase.
 - **The Marketplace** is in `marketplace_items/{id}`, its files in `marketplace_items/{id}/content/*` (Firestore, not Storage, so it works on Firebase's free plan; up to about 4 MB packed per item). Anyone can read; signed-in people can publish; only the author can change or remove.
@@ -72,6 +87,18 @@ Optional; signed-out use never loads Firebase. Accounts live in the Firebase pro
 ### Deploying the website
 
 Run `vercel --prod`, or upload `spark-studio-vercel-deploy.zip`. `vercel.json` pins `npm run build` → `dist/`.
+
+## What's new in v6.0
+
+- **Far fewer tokens.** Agents get six essential tools and a two-line hint about the rest. They switch on a group (3D sandbox, Asset Studio, web, connectors…) with `discover_tools` when a task needs it, or you do in the **Tools** menu under the message box.
+- **Token & Context** (Settings): send the full conversation, a summary plus the 10 newest messages (Standard), or only the 3 newest as plain text (Low).
+- **Usage & Budget** (Settings): a dollar budget of your own, with what's left under the message box. At 99% Spark stops neatly. **Dynamic Usage Pacing** adds a 5-hour and a 7-day window.
+- **Cheaper-model handoff:** with less than 10% left, an agent on an expensive model wraps up, writes down where it was, and a cheaper model carries on.
+- **Models** are sorted with the newest flagships first. Very expensive and restricted ones are marked, and so are the highest effort level and subagents.
+- **Real glass:** at 100% transparency panels have no color of their own, and the conversation scrolls visibly underneath the message box.
+- **Updates itself:** a window with what's new and one button (Settings → About). `spark update` in the terminal.
+- **The `spark` command without the app.**
+- **Sign-in is required** when the app opens.
 
 ## What's new in v5.1
 

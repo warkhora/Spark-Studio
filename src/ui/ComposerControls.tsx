@@ -4,10 +4,11 @@
    Every popover opens upward and animates in and out.
    ============================================================ */
 
-import { useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { supportsVision } from "@/core/models";
+import { modelNotes, type ModelNote } from "@/core/modelRank";
 import { formatPrice, priceFor } from "@/core/pricing";
-import { BUILTIN_ORDER, defOf, kindOf, modelListFor, prettyModel, shortOf } from "@/core/providers";
+import { BUILTIN_ORDER, defOf, kindOf, modelListFor, prettyModel, shortOf, type ListedModel } from "@/core/providers";
 import type { Mode } from "@/core/types";
 import { diskSupported } from "@/core/workspace/disk";
 import { selectModel, useActiveSession, useSessionDisk, useStore } from "@/state/store";
@@ -132,8 +133,6 @@ export function ModelPill() {
         aria-haspopup="listbox"
         aria-expanded={open}
       >
-        <span className="composer-wide">{shortOf(provider, cfg)}</span>
-        <span className="composer-wide text-dim">·</span>
         <span className="min-w-0 truncate">{model ? prettyModel(model) : "Choose model"}</span>
         <IconChevronDown size={11} className={caretCls(open)} />
       </button>
@@ -166,16 +165,22 @@ export function ModelPill() {
         </div>
         <div className="max-h-[340px] overflow-y-auto p-1.5">
           {custom && <PickRow label={`Use “${custom}”`} sub="custom model id" active={false} onPick={() => pick(custom)} />}
-          {list.map((m) => (
-            <PickRow
-              key={m.id}
-              label={m.label}
-              badge={m.badge}
-              sub={`${m.id} · ${formatPrice(priceFor(m.id, cfg?.livePrices))}${supportsVision(m.id, cfg) ? " · vision" : ""}`}
-              active={m.id === model}
-              onPick={() => pick(m.id)}
-            />
-          ))}
+          {list.map((m, i) => {
+            const price = formatPrice(priceFor(m.id, cfg?.livePrices));
+            return (
+              <Fragment key={m.id}>
+                <ModelHeading list={list} at={i} />
+                <PickRow
+                  label={m.label}
+                  badge={m.badge}
+                  notes={modelNotes(m.id, price)}
+                  sub={`${m.id} · ${price}${supportsVision(m.id, cfg) ? " · vision" : ""}`}
+                  active={m.id === model}
+                  onPick={() => pick(m.id)}
+                />
+              </Fragment>
+            );
+          })}
           {!list.length && !custom && <div className="px-3 py-6 text-center text-[12.5px] text-faint">No models. Validate your key in Settings to load the catalog.</div>}
         </div>
         <button
@@ -192,13 +197,29 @@ export function ModelPill() {
   );
 }
 
-function PickRow({ label, sub, badge, active, onPick }: { label: string; sub: string; badge?: string; active: boolean; onPick: () => void }) {
+/** "Recommended" above the first model, "More models" above the first of the rest */
+export function ModelHeading({ list, at }: { list: ListedModel[]; at: number }) {
+  const first = !!list[at].recommended !== !!list[at - 1]?.recommended || at === 0;
+  if (!first || !list.some((m) => m.recommended) || list.every((m) => m.recommended)) return null;
+  return <div className={cx("px-2.5 pb-1 text-[11px] text-faint", at ? "pt-3" : "pt-1")}>{list[at].recommended ? "Recommended" : "More models"}</div>;
+}
+
+export function ModelBadges({ notes }: { notes: ModelNote[] }) {
+  return notes.map((n) => (
+    <span key={n.label} title={n.text} className={cx("flex-none rounded px-1.5 py-px text-[10.5px] font-medium", n.tone === "bad" ? "bg-bad/15 text-bad" : "bg-warn/15 text-warn")}>
+      {n.label}
+    </span>
+  ));
+}
+
+function PickRow({ label, sub, badge, notes, active, onPick }: { label: string; sub: string; badge?: string; notes?: ModelNote[]; active: boolean; onPick: () => void }) {
   return (
-    <button onClick={onPick} className={cx("flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors", active ? "bg-hover" : "hover:bg-hover/70")}>
+    <button title={notes?.map((n) => n.text).join("\n") || undefined} onClick={onPick} className={cx("flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors", active ? "bg-hover" : "hover:bg-hover/70")}>
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-1.5 text-[13px]">
           <span className="truncate">{label}</span>
           {badge && <span className="rounded bg-spark/15 px-1 text-[9.5px] font-semibold text-spark">{badge}</span>}
+          {notes && <ModelBadges notes={notes} />}
         </span>
         <span className="block truncate text-[11px] text-faint">{sub}</span>
       </span>
@@ -213,20 +234,34 @@ export function SubagentsToggle() {
   const session = useActiveSession();
   const set = useStore((s) => s.setSubagents);
   const running = useStore((s) => s.running === s.activeId);
+  // said when they're switched on, then out of the way
+  const [told, setTold] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useDismiss(told, ref, () => setTold(false));
+  useEffect(() => {
+    if (!told) return;
+    const t = window.setTimeout(() => setTold(false), 8000);
+    return () => window.clearTimeout(t);
+  }, [told]);
   if (session.mode === "chat") return null;
   const on = !!session.subagents;
   return (
+    <div className="relative" ref={ref}>
     <button
       type="button"
       disabled={running}
       aria-pressed={on}
       data-on={on}
-      onClick={() => set(!on)}
+      onClick={() => (set(!on), setTold(!on))}
       className={cx(pillCls(), "search-toggle")}
       title={on ? "Subagents on: big tasks are split between several agents working at once" : "Subagents off: click to let big tasks be split between several agents"}
     >
       Subagents
     </button>
+      <PopoverPanel open={told} role="status" className="bottom-9 left-0 w-64 px-3 py-2">
+        <p className="text-[12px] leading-relaxed text-muted">Agents working side by side use noticeably more tokens, up to about 3 to 7 times as many on big tasks.</p>
+      </PopoverPanel>
+    </div>
   );
 }
 

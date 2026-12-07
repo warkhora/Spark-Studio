@@ -7,10 +7,12 @@ import { formatUsd } from "@/core/pricing";
 import { labelOf, prettyModel } from "@/core/providers";
 import { buddyStatus, useActiveSession, useStore } from "@/state/store";
 import { BrandLogo, BuddyAvatar } from "../BrandLogo";
+import { ChatArea } from "../chat/ChatArea";
 import { Thread } from "../chat/Thread";
 import { IconEye, IconPanel, IconPause, IconPlay, IconSend, IconSliders, IconStop } from "../icons";
 import { useFlip } from "../motion";
 import { Button, cx, formatTokens, IconButton, usePresence } from "../primitives";
+import { UsagePill } from "../UsagePill";
 import { BuddyConfigPanel } from "./BuddyConfig";
 import { BUDDY_TEMPLATES, SCHEDULE_LABEL, StatusBadge, when } from "./common";
 import { TEAM_TEMPLATES } from "./TeamTab";
@@ -101,8 +103,7 @@ function BuddyConsole() {
     <div className="flex min-h-0 flex-1">
       <div className="flex min-w-0 flex-1 flex-col">
         <BuddyHeader configOpen={configOpen} onConfig={() => setConfigOpen((o) => !o)} />
-        {session.messages.length ? <Thread /> : <BuddyIntro onConfig={() => setConfigOpen(true)} />}
-        <BuddyComposer />
+        <ChatArea dock={<BuddyComposer />}>{session.messages.length ? <Thread /> : <BuddyIntro onConfig={() => setConfigOpen(true)} />}</ChatArea>
       </div>
       {config.mounted && (
         <div className="drawer flex min-h-0" data-state={config.state}>
@@ -187,8 +188,8 @@ function BuddyIntro({ onConfig }: { onConfig: () => void }) {
   const runBuddy = useStore((s) => s.runBuddy);
   const running = useStore((s) => !!s.running);
   return (
-    <div className="flex-1 overflow-y-auto">
-      <div className="mx-auto w-full max-w-[680px] px-6 pb-10 pt-12">
+    <div className="chat-scroll flex-1 overflow-y-auto">
+      <div className="mx-auto w-full max-w-[680px] px-6 pt-12">
         <BuddyAvatar icon={b.icon} size={40} />
         <h2 className="mt-3 text-[20px] font-semibold tracking-tight">{b.name}</h2>
         {b.mission.trim() ? (
@@ -254,7 +255,7 @@ function BuddyComposer() {
       : `Send ${session.buddy!.name} a task or a follow-up…`;
   return (
     <div className="flex-none px-4 pb-4 pt-2">
-      <div className={cx("composer glass mx-auto flex max-w-[760px] items-end gap-2 rounded-2xl border border-line-strong bg-panel px-3 py-2.5")}>
+      <div className={cx("composer glass relative mx-auto flex max-w-[760px] items-end gap-2 rounded-2xl border border-line-strong bg-panel px-3 py-2.5")}>
         <textarea
           ref={ref}
           rows={1}
@@ -280,6 +281,7 @@ function BuddyComposer() {
           <IconSend size={15} />
         </button>
       </div>
+      <UsagePill />
     </div>
   );
 }

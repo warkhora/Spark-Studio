@@ -1,9 +1,9 @@
-/* The agent's hands in the 3D sandbox: build, look, play, film. Only "switch to 3D" is always
-   there; the rest appears once the sandbox is on, so ordinary work isn't burdened with it. */
+/* The agent's hands in the 3D sandbox: build, look, play, film. The model only gets them once their
+   groups are switched on (core/agent/toolGroups), so ordinary work isn't burdened with them. */
 
 import type { AgentHost } from "@/core/agent/executor";
 import type { ConnectorResult, ConnectorTool } from "@/core/connectors/registry";
-import { SANDBOX_OFF_PROMPT, sandboxPrompt } from "@/sandbox3d/prompt";
+import { sandboxPrompt } from "@/sandbox3d/prompt";
 import { recipe, RECIPES } from "@/sandbox3d/recipes";
 import { starter, STARTERS } from "@/sandbox3d/scenes";
 import { assetFile, assetName, assetSlug, SCENE_FILE, SCRIPT_FILE, type AssetSpec, type AssetStats, type ControlOp, type Quality, type RenderMode, type SceneDoc, type SceneObject } from "@/sandbox3d/types";
@@ -54,8 +54,8 @@ export async function checkScene(sid: string, files: Files): Promise<string | nu
   return errors.length ? errors.map((e) => `- [3D scene] ${e}`).join("\n") : null;
 }
 
-/** Adds the tools; returns the instructions that go with them (they change when 3D is switched on). */
-export function addSandboxTools(ctx: SandboxContext): () => string {
+/** Adds the tools; returns the instructions that go with the ones that are loaded. */
+export function addSandboxTools(ctx: SandboxContext): (has: (tool: string) => boolean) => string {
   const { sid, host } = ctx;
   const frame = () => sceneFrame(sid);
 
@@ -101,10 +101,17 @@ export function addSandboxTools(ctx: SandboxContext): () => string {
     summary,
     run: async (a) => {
       const args: Args = Object.fromEntries(Object.entries(a).map(([k, v]) => [k, loose(v)]));
+      if (name !== "set_sandbox_mode" && sandboxMode(sid, host.getFiles()) !== "3d") await turnOn();
       return run(args);
     },
     ...extra,
   });
+
+  const turnOn = async (from?: unknown) => {
+    useSandbox.getState().setMode(sid, "3d");
+    ctx.show();
+    if (!(await host.readFile(SCENE_FILE)) || (from && starter(String(from)))) for (const [p, c] of Object.entries((starter(String(from ?? "stage")) ?? STARTERS[0]).files())) await write(p, c);
+  };
 
   const modeTool = tool(
     "set_sandbox_mode",
@@ -114,18 +121,12 @@ export function addSandboxTools(ctx: SandboxContext): () => string {
     async (a) => {
       if (a.mode === "2d") {
         useSandbox.getState().setMode(sid, "2d");
-        for (const t of threeD) ctx.tools.delete(t.spec.name);
         return good("The Builder shows web pages again.");
       }
-      useSandbox.getState().setMode(sid, "3d");
-      for (const t of threeD) ctx.tools.set(t.spec.name, t);
-      ctx.show();
-      const fresh = !(await host.readFile(SCENE_FILE));
-      if (fresh || (a.start_from && starter(a.start_from)))
-        for (const [p, c] of Object.entries((starter(String(a.start_from ?? "stage")) ?? STARTERS[0]).files())) await write(p, c);
+      await turnOn(a.start_from);
       const problems = await sync();
       const { scene, assets } = await current();
-      return good(`The 3D sandbox is on. ${scene.objects.length} objects in scene.json${scene.objects.length ? ` (${scene.objects.slice(0, 30).map((o) => o.id).join(", ")})` : ""}; assets: ${Object.keys(assets).join(", ") || "none yet"}. Your 3D tools: ${threeD.map((t) => t.spec.name).join(", ")}.${problems}`);
+      return good(`The 3D sandbox is on. ${scene.objects.length} objects in scene.json${scene.objects.length ? ` (${scene.objects.slice(0, 30).map((o) => o.id).join(", ")})` : ""}; assets: ${Object.keys(assets).join(", ") || "none yet"}.${problems}`);
     }
   );
 
@@ -406,9 +407,7 @@ export function addSandboxTools(ctx: SandboxContext): () => string {
     { untimed: true, silent: true }
   );
 
-  const threeD = [edit, inspect, control, screenshot, quality, studio, generate, timeline, record, players];
-  ctx.tools.set(modeTool.spec.name, modeTool);
-  if (sandboxMode(sid, host.getFiles()) === "3d") for (const t of threeD) ctx.tools.set(t.spec.name, t);
+  for (const t of [modeTool, edit, inspect, control, screenshot, quality, studio, generate, timeline, record, players]) ctx.tools.set(t.spec.name, t);
 
-  return () => (ctx.tools.has(edit.spec.name) ? sandboxPrompt() : SANDBOX_OFF_PROMPT);
+  return sandboxPrompt;
 }

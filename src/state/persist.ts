@@ -46,5 +46,6 @@ export const KEYS = {
   active: "spark.v2.active",
   files: "spark.v2.files",
   ledger: "spark.v2.ledger",
+  spend: "spark.v2.spend",
   artifacts: "spark.v2.artifacts",
 } as const;

@@ -26,6 +26,7 @@ import type {
 import { formatChecks, runChecks } from "../workspace/checks";
 import { isDestructiveCommand, runShell } from "../workspace/shell";
 import { applyEdit, findSymbols, lineDiff, listDir, normPath, searchFiles, treeString, type Files } from "../workspace/vfs";
+import { isStandIn } from "./context";
 import { isAllowedInMode, summarizeCall } from "./tools";
 
 /** capabilities the user controls in Settings → Permissions */
@@ -132,7 +133,7 @@ export interface ExecResult {
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 const STATUSES: StepStatus[] = ["pending", "in_progress", "completed", "failed"];
-const MAX_READ_LINES = 800;
+const MAX_READ_LINES = 400;
 const FRESHNESS = ["noLimit", "oneDay", "oneWeek", "oneMonth", "oneYear"];
 
 /** existing UI block for an in-flight file write (created while args streamed) */
@@ -263,9 +264,13 @@ export async function executeTool(call: ToolCall, mode: Mode, host: AgentHost, f
         const more = offset - 1 + limit < lines.length ? `\n… ${lines.length - (offset - 1 + limit)} more lines (use offset)` : "";
         return done(`${p} (${lines.length} lines)\n${body}${more}`, false, `${lines.length} lines`);
       }
+      case "search_files":
       case "search_code": {
         await host.refreshFromDisk();
-        const files = host.getFiles();
+        const under = s("path") ? normPath(s("path")) : null;
+        const all = host.getFiles();
+        const files = under ? Object.fromEntries(Object.entries(all).filter(([p]) => p === under || p.startsWith(`${under}/`))) : all;
+        if (!s("query").trim()) return done(treeString(files));
         if (s("mode") === "symbol") {
           const hits = findSymbols(files, s("query"));
           return done(hits.length ? hits.map((h) => `${h.path}:${h.line}  ${h.kind} ${h.name}`).join("\n") : "No symbols found.");
@@ -320,7 +325,7 @@ export async function executeTool(call: ToolCall, mode: Mode, host: AgentHost, f
         const head = `Preview ran for ${((r.loadMs ?? 0) + wait) / 1000}s · ${r.logs.length} console message(s) · ${errors} error(s) · ${warns} warning(s).`;
         if (!shot) return done(`${head}\n\n${consoleText}${errors ? "\n\nFix the errors above, then call read_preview_console again to confirm." : ""}`, false, `${errors} error(s), ${warns} warning(s)`);
         if (r.dataUrl) host.updateBlock(blockId, { image: r.dataUrl } as Partial<Block>);
-        const layout = r.metrics ? `\n\nLayout:\n${r.metrics.slice(0, 8000)}` : "";
+        const layout = r.metrics ? `\n\nLayout:\n${r.metrics.slice(0, 3000)}` : "";
         const consoleTail = r.logs.length ? `\n\nConsole:\n${consoleText.slice(0, 4000)}` : "";
         if (r.dataUrl && host.vision) {
           return done(
@@ -377,14 +382,14 @@ export async function executeTool(call: ToolCall, mode: Mode, host: AgentHost, f
         if (!q) return done("web_search needs a query.", true);
         host.updateBlock(blockId, { query: q } as Partial<Block>);
         if (!(await needs("web", "Search the web", q))) return done("Permission denied: web access is not allowed.", true);
-        const max = Math.min(10, Math.max(1, Number(a.max_results) || 8));
+        const max = Math.min(10, Math.max(1, Number(a.max_results) || 6));
         const freshness = FRESHNESS.includes(s("freshness")) ? s("freshness") : "noLimit";
         const r = await host.webSearch(q, max, freshness);
         const sources = r.results.map((x) => ({ url: x.url, title: x.title, snippet: x.snippet }));
         host.updateBlock(blockId, { sources } as Partial<Block>);
         if (!r.results.length) return done(`No results for "${q}".`, false, "No results");
         const body = r.results
-          .map((x, i) => `[${i + 1}] ${x.title}${x.datePublished ? ` (${x.datePublished.slice(0, 10)})` : ""}\n${x.url}\n${x.summary || x.snippet}`)
+          .map((x, i) => `[${i + 1}] ${x.title}${x.datePublished ? ` (${x.datePublished.slice(0, 10)})` : ""}\n${x.url}\n${(x.summary || x.snippet).slice(0, 900)}`)
           .join("\n\n");
         return done(`Web results for "${q}" (${r.engine}):\n\n${body}`, false, `${r.results.length} results`);
       }
@@ -397,7 +402,7 @@ export async function executeTool(call: ToolCall, mode: Mode, host: AgentHost, f
         host.updateBlock(blockId, { sources: [{ url: r.url, title: r.title || url }] } as Partial<Block>);
         const meta = r.meta ? Object.entries(r.meta).filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join("\n") : "";
         const outline = r.headings?.length ? `\n\nOutline:\n${r.headings.map((h) => `${"  ".repeat(h.level - 1)}- ${h.text}`).join("\n")}` : "";
-        const links = r.links?.length ? `\n\nLinks (${r.links.length}):\n${r.links.slice(0, 40).map((l) => `- [${l.text}](${l.url})`).join("\n")}` : "";
+        const links = r.links?.length ? `\n\nLinks (${r.links.length}):\n${r.links.slice(0, 15).map((l) => `- [${l.text}](${l.url})`).join("\n")}` : "";
         return done(
           `${r.title ? `# ${r.title}\n` : ""}Source: ${r.url}${meta ? `\n${meta}` : ""}\n\n${r.text}${r.truncated ? "\n\n[…truncated]" : ""}${outline}${links}`,
           false,
@@ -553,6 +558,7 @@ async function fileOp(call: ToolCall, host: AgentHost, fileBlocks: FileBlockMap)
     diff = lineDiff(current!, content);
   } else {
     if (typeof a.content !== "string") return fail("write_file needs string content.");
+    if (isStandIn(a.content)) return fail("Nothing was written: the content has a “⟨shortened⟩” mark in it, which only stands for text left out of this conversation. Write the complete file.");
     content = a.content;
     if (existed) diff = lineDiff(current!, content);
   }

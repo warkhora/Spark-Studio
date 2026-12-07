@@ -53,5 +53,11 @@ if (init) {
     cancelAccountSignIn: () => ipcRenderer.invoke("account:cancel"),
     setBusy: (on, label) => ipcRenderer.invoke("busy", !!on, label),
     showWindow: () => ipcRenderer.invoke("window:show"),
+
+    updateState: () => ipcRenderer.invoke("update:state"),
+    checkForUpdates: () => ipcRenderer.invoke("update:check"),
+    downloadUpdate: () => ipcRenderer.invoke("update:download"),
+    restartToUpdate: () => ipcRenderer.invoke("update:restart"),
+    onUpdate: (cb) => void ipcRenderer.on("update:changed", (_e, s) => cb(s)),
   });
 }

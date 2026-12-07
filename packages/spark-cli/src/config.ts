@@ -29,6 +29,7 @@ const EMPTY: CliConfig = {
   subagentModel: "",
   effort: "auto",
   toolMode: "auto",
+  historyLevel: "standard",
   web: true,
   permissions: { web: "allow" },
   autoApproveEdits: true,
@@ -167,10 +168,14 @@ export class Config {
 /** what to do when no provider is set up */
 export const NO_PROVIDER = `No AI provider is set up yet. Either:
 
-  1. Open Spark Studio, add a provider in Settings, then choose Settings, Desktop,
-     "Install 'spark' CLI to PATH". The terminal then uses the same providers and models.
-  2. Or set an API key in this terminal: ANTHROPIC_API_KEY, OPENROUTER_API_KEY,
-     GEMINI_API_KEY, GROQ_API_KEY, ARENA_API_KEY or OPENAI_API_KEY.`;
+  1. Set an API key in this terminal, then start spark again:
+
+       ${process.platform === "win32" ? '$env:ANTHROPIC_API_KEY = "your key"' : 'export ANTHROPIC_API_KEY="your key"'}
+
+     Also: OPENROUTER_API_KEY, GEMINI_API_KEY, GROQ_API_KEY, ARENA_API_KEY, OPENAI_API_KEY.
+     Free keys: https://aistudio.google.com/app/apikey and https://console.groq.com/keys
+  2. Or use the Spark Studio app: add a provider in Settings, then choose Settings, Desktop app,
+     "Install 'spark' CLI to PATH". The terminal then uses the same providers and models.`;
 
 export const providerName = (key: string, cfg?: ProviderConfig) => cfg?.name || defOf(key).name;
 

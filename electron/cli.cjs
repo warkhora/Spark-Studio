@@ -10,6 +10,7 @@ const fsp = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const { execFile } = require("node:child_process");
+const { newer } = require("./update.cjs");
 
 const WIN = process.platform === "win32";
 
@@ -62,7 +63,9 @@ function createCli({ app, root, installed, setInstalled }) {
 
   async function writeFiles() {
     await fsp.mkdir(bin, { recursive: true });
-    await fsp.writeFile(script, await fsp.readFile(source));
+    const [ours, theirs] = await Promise.all([source, script].map((f) => fsp.readFile(f, "utf8").catch(() => "")));
+    // `spark update` may have brought a newer one
+    if (!newer(versionIn(theirs), versionIn(ours))) await fsp.writeFile(script, ours);
     const exe = electron();
     const sh = [
       "#!/bin/sh",
@@ -90,8 +93,12 @@ function createCli({ app, root, installed, setInstalled }) {
       );
   }
 
+  /** scripts/build-cli.mjs puts it in the second line */
+  const versionIn = (code) => /^\/\* spark (\S+) \*\/$/m.exec(code.slice(0, 200))?.[1];
   const quote = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
   const ours = async () => (await fsp.realpath(link).catch(() => "")) === (await fsp.realpath(path.join(bin, "spark")).catch(() => "-"));
+  /** the website's install.sh put it there: the same command */
+  const standalone = async () => (await fsp.readFile(link, "utf8").catch(() => "")).slice(0, 400).includes("# Spark Studio's command line.");
 
   const status = async (error) => {
     const on = installed() && fs.existsSync(script);
@@ -116,7 +123,7 @@ function createCli({ app, root, installed, setInstalled }) {
     async install(value) {
       try {
         if (!fs.existsSync(source)) throw new Error("This copy of Spark Studio was built without the command line.");
-        if (!WIN && fs.existsSync(link) && !(await ours())) throw new Error(`Another program called "spark" is already in ${dir}.`);
+        if (!WIN && fs.existsSync(link) && !(await ours()) && !(await standalone())) throw new Error(`Another program called "spark" is already in ${dir}.`);
         await writeFiles();
         if (WIN) {
           const r = await editPath(bin, true);

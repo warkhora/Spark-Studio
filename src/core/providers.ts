@@ -10,6 +10,7 @@
      `extras()` — nothing incompatible leaks across providers.
    ============================================================ */
 
+import { rankModels } from "./modelRank";
 import { isDesktop } from "./platform";
 import type { ProviderId } from "./types";
 
@@ -328,12 +329,20 @@ export function modelsEndpoint(id: ProviderId, cfg: ProviderConfig): { url: stri
   return { url: `${base}/models`, headers };
 }
 
-/** every model the picker should show for a provider: pinned → manual → discovered → fallbacks */
-export function modelListFor(id: ProviderId, cfg: ProviderConfig | undefined): { id: string; label: string; badge?: string }[] {
+export interface ListedModel {
+  id: string;
+  label: string;
+  badge?: string;
+  /** goes under "Recommended" */
+  recommended?: boolean;
+}
+
+/** every model the picker should show for a provider, best first: the recommended and newest ones, then older ones */
+export function modelListFor(id: ProviderId, cfg: ProviderConfig | undefined): ListedModel[] {
   const def = PROVIDERS[id];
   const seen = new Set<string>();
-  const out: { id: string; label: string; badge?: string }[] = [];
-  const push = (m: { id: string; label: string; badge?: string }) => {
+  const out: ListedModel[] = [];
+  const push = (m: ListedModel) => {
     if (!m.id || seen.has(m.id)) return;
     seen.add(m.id);
     out.push(m);
@@ -342,7 +351,11 @@ export function modelListFor(id: ProviderId, cfg: ProviderConfig | undefined): {
   (cfg?.manualModels ?? []).forEach((m) => push({ id: m, label: prettyModel(m) }));
   (cfg?.models ?? []).forEach((m) => push({ id: m, label: prettyModel(m) }));
   if (!cfg?.models?.length && !cfg?.manualModels?.length) def.fallbackModels.forEach((m) => push({ id: m, label: prettyModel(m) }));
-  return out;
+  const byId = new Map(out.map((m) => [m.id, m]));
+  // Arena's router and models typed by hand stay on top
+  const own = new Set([...out.filter((m) => m.badge).map((m) => m.id), ...(cfg?.manualModels ?? [])]);
+  const top = out.filter((m) => own.has(m.id)).map((m) => ({ ...m, recommended: true }));
+  return [...top, ...rankModels(out.filter((m) => !own.has(m.id)).map((m) => m.id)).map((r) => ({ ...byId.get(r.id)!, recommended: r.recommended }))];
 }
 
 export function prettyModel(id: string): string {

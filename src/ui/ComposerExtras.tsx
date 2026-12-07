@@ -5,13 +5,15 @@
    • context meter with /compact, /clear and "Save workflow as skill"
    ============================================================ */
 
-import { useMemo, useRef, useState } from "react";
-import { approxTokens } from "@/core/pricing";
+import { Fragment, useMemo, useRef, useState } from "react";
+import { modelNotes } from "@/core/modelRank";
+import { approxTokens, formatPrice, priceFor } from "@/core/pricing";
 import { BUILTIN_ORDER, kindOf, modelListFor, prettyModel, shortOf, type ProviderKey } from "@/core/providers";
 import { discoverProject } from "@/core/skills/skills";
 import type { ChatMsg } from "@/core/types";
+import { shapeHistory } from "@/core/agent/context";
 import { selectModel, useActiveSession, useStore, type CompareSlot } from "@/state/store";
-import { caretCls, pillCls } from "./ComposerControls";
+import { caretCls, ModelBadges, ModelHeading, pillCls } from "./ComposerControls";
 import { IconCheck, IconChevronDown, IconSearch } from "./icons";
 import { cx, PopoverPanel, useDismiss } from "./primitives";
 
@@ -199,16 +201,23 @@ function CompareSlotPill({ slot }: { slot: "a" | "b" }) {
               Use “{custom}”
             </button>
           )}
-          {list.map((m) => {
+          {list.map((m, i) => {
             const active = m.id === value.model && prov === value.provider;
+            const notes = modelNotes(m.id, formatPrice(priceFor(m.id, cfg?.livePrices)));
             return (
-              <button key={m.id} onClick={() => pick(m.id)} className={cx("flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left", active ? "bg-hover" : "hover:bg-hover/70")}>
+              <Fragment key={m.id}>
+              <ModelHeading list={list} at={i} />
+              <button title={notes.map((n) => n.text).join("\n") || undefined} onClick={() => pick(m.id)} className={cx("flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left", active ? "bg-hover" : "hover:bg-hover/70")}>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px]">{m.label}</span>
+                  <span className="flex items-center gap-1.5 text-[13px]">
+                    <span className="truncate">{m.label}</span>
+                    <ModelBadges notes={notes} />
+                  </span>
                   <span className="block truncate text-[11px] text-faint">{m.id}</span>
                 </span>
                 {active && <IconCheck size={13} />}
               </button>
+              </Fragment>
             );
           })}
         </div>
@@ -258,11 +267,12 @@ export function ContextMeter() {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useDismiss(open, ref, () => setOpen(false));
-  // the system prompt + tool schemas ride along with every request (~4k)
-  const used = historyTokens(session.history) + (session.history.length ? 4000 : 0);
+  const level = useStore((s) => s.settings.historyLevel);
+  // what the next request carries: the system prompt and tools (~1.5k) and as much history as the user chose
+  const used = useMemo(() => historyTokens(shapeHistory(session.history, level)) + (session.history.length ? 1500 : 0), [session.history, level]);
   const max = contextWindow(model);
   const pct = Math.min(100, (used / max) * 100);
-  const level = pct >= 85 ? "high" : pct >= 60 ? "warn" : "ok";
+  const tone = pct >= 85 ? "high" : pct >= 60 ? "warn" : "ok";
   const empty = !session.history.length;
   return (
     <div className="relative" ref={ref}>
@@ -273,7 +283,7 @@ export function ContextMeter() {
         aria-expanded={open}
         aria-label="Context usage"
       >
-        <span className={cx(level === "high" ? "text-bad" : level === "warn" && "text-warn")}>
+        <span className={cx(tone === "high" ? "text-bad" : tone === "warn" && "text-warn")}>
           {fmtK(used)}
           <span className="composer-wide"> / {fmtK(max)}</span>
         </span>
@@ -284,7 +294,7 @@ export function ContextMeter() {
           <div className="mt-1 font-mono text-[11.5px] tabular-nums text-faint">
             ≈{used.toLocaleString()} of {max.toLocaleString()} tokens ({pct.toFixed(pct < 10 ? 1 : 0)}%)
           </div>
-          <div className="meter-bar mt-2" data-level={level}>
+          <div className="meter-bar mt-2" data-level={tone}>
             <i style={{ width: `${pct}%` }} />
           </div>
         </div>

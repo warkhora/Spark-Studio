@@ -27,6 +27,7 @@ const { createFiles } = require("./files.cjs");
 const { createSandbox } = require("./sandbox.cjs");
 const { createWatcher } = require("./watch.cjs");
 const { createCli } = require("./cli.cjs");
+const { createUpdates } = require("./update.cjs");
 const { createSessions } = require("./sessions.cjs");
 const { googleSignIn } = require("./google.cjs");
 const { accountSignIn, cancelAccountSignIn } = require("./account.cjs");
@@ -60,7 +61,7 @@ protocol.registerSchemesAsPrivileged([
 /* ---------------- preferences ---------------- */
 
 const PREFS_FILE = () => path.join(app.getPath("userData"), "desktop.json");
-let prefs = { closeToTray: true, minimizeToTray: false, startHidden: true, projectsFolder: "", folders: [], trayHintShown: false, cli: false };
+let prefs = { closeToTray: true, minimizeToTray: false, startHidden: true, projectsFolder: "", folders: [], trayHintShown: false, cli: false, autoUpdate: true };
 
 function loadPrefs() {
   try {
@@ -103,6 +104,19 @@ const sandbox = createSandbox({ fetch: (u, o) => net.fetch(u, { ...o, bypassCust
 const watcher = createWatcher((change) => win?.webContents.send("folder:changed", change));
 /** the `spark` terminal command */
 const cli = createCli({ app, root: ROOT, installed: () => prefs.cli, setInstalled: (on) => savePrefs({ cli: on }) });
+
+/** new versions of the app */
+const updates = createUpdates({
+  app,
+  fetch: (u, o) => net.fetch(u, o),
+  send: (s) => win?.webContents.send("update:changed", s),
+  auto: () => prefs.autoUpdate,
+  beforeRestart: () => {
+    quitting = true;
+    // the new version may start before this one is gone
+    app.releaseSingleInstanceLock();
+  },
+});
 
 /** conversations shared with it */
 const shared = createSessions({
@@ -346,6 +360,7 @@ function desktopState() {
     openAtLogin: canLoginItem() ? loginItem() : false,
     canOpenAtLogin: canLoginItem(),
     tray: !!tray,
+    autoUpdate: prefs.autoUpdate,
     projectsFolder: prefs.projectsFolder,
     suggestedFolder: suggestedFolder(),
   };
@@ -368,7 +383,7 @@ function setupIpc() {
 
   handle("state", () => desktopState());
   handle("prefs", (patch) => {
-    for (const k of ["closeToTray", "minimizeToTray", "startHidden"]) if (typeof patch?.[k] === "boolean") savePrefs({ [k]: patch[k] });
+    for (const k of ["closeToTray", "minimizeToTray", "startHidden", "autoUpdate"]) if (typeof patch?.[k] === "boolean") savePrefs({ [k]: patch[k] });
     if (typeof patch?.openAtLogin === "boolean" && canLoginItem()) setLoginItem(patch.openAtLogin);
     trayMenu();
     return desktopState();
@@ -452,6 +467,11 @@ function setupIpc() {
     tray?.setToolTip(on ? `Spark Studio: ${String(label || "working").slice(0, 80)}` : "Spark Studio");
   });
   handle("window:show", () => showWindow());
+
+  handle("update:state", () => updates.state());
+  handle("update:check", () => updates.check());
+  handle("update:download", () => updates.download());
+  handle("update:restart", () => updates.restart());
 }
 
 /* ---------------- Local Bridge engine ---------------- */
@@ -544,6 +564,7 @@ else {
     const started = startBridge().catch((e) => console.error("Local Bridge failed to start:", e));
     createWindow({ hidden: process.argv.includes("--hidden") && prefs.startHidden && !!tray });
     void cli.refresh();
+    updates.start();
     await started;
   });
 }

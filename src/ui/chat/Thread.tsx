@@ -14,6 +14,7 @@ import { Markdown } from "./Markdown";
 export function Thread() {
   const session = useActiveSession();
   const scroller = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
 
   // auto-follow the stream unless the user scrolled up
@@ -28,16 +29,27 @@ export function Thread() {
     pinned.current = true;
   }, [session.id]);
 
+  // the prompt box floats over the end of the conversation: stay there when it grows
+  useEffect(() => {
+    const el = scroller.current!;
+    const o = new ResizeObserver(() => {
+      if (pinned.current) el.scrollTop = el.scrollHeight;
+    });
+    o.observe(el);
+    o.observe(content.current!, { box: "border-box" });
+    return () => o.disconnect();
+  }, []);
+
   return (
     <div
       ref={scroller}
-      className="flex-1 overflow-x-hidden overflow-y-auto"
+      className="chat-scroll flex-1 overflow-x-hidden overflow-y-auto"
       onScroll={(e) => {
         const el = e.currentTarget;
         pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
       }}
     >
-      <div data-flip className="mx-auto w-full max-w-[760px] px-5 pt-8 pb-10">
+      <div ref={content} data-flip className="mx-auto w-full max-w-[760px] px-5 pt-8">
         {session.messages.length === 0 ? (
           <EmptyState mode={session.mode} />
         ) : (

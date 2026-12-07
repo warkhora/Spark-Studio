@@ -1,6 +1,7 @@
 /* What the app shares with the `spark` command (userData/cli/config.json).
    It holds API keys, so the file exists only while the user has the CLI installed. */
 
+import type { HistoryLevel } from "./agent/context";
 import type { Effort } from "./effort";
 import type { ProviderConfig } from "./providers";
 import type { Skill } from "./skills/skills";
@@ -15,6 +16,7 @@ export interface CliConfig {
   subagentModel: string;
   effort: Effort;
   toolMode: "auto" | "native" | "text";
+  historyLevel: HistoryLevel;
   web: boolean;
   permissions: Partial<Record<CapabilityId, "ask" | "allow">>;
   autoApproveEdits: boolean;
@@ -40,6 +42,7 @@ export const cliConfigOf = (s: CliSource): CliConfig => ({
   subagentModel: s.subagentModel,
   effort: s.effort,
   toolMode: s.toolMode,
+  historyLevel: s.historyLevel,
   web: s.webSearch,
   permissions: s.permissions,
   autoApproveEdits: s.autoApproveEdits,

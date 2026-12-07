@@ -84,6 +84,12 @@ async function* sseLines(res: Response, signal: AbortSignal): AsyncGenerator<str
   }
 }
 
+const hash = (s: string): string => {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+};
+
 const safeJson = (s: string): Record<string, unknown> | null => {
   if (!s.trim()) return {};
   try {
@@ -136,6 +142,8 @@ export async function streamTurn(req: StreamRequest, h: StreamHandlers): Promise
       }),
       ...(tools.length ? { tools } : {}),
       ...(nativeTools ? { tool_choice: "auto" } : {}),
+      // keeps requests with the same beginning on the machine that has it cached
+      ...(/^https:\/\/api\.openai\.com\//.test(ep.url) ? { prompt_cache_key: `spark-${hash(req.system)}` } : {}),
       ...effortFields(req.provider, "openai", req.model, req.effort),
       ...(extras.body ?? {}),
     };

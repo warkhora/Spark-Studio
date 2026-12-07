@@ -4,6 +4,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode, type SVGProps } from "react";
 import { IconChevronDown, IconDownload, IconTerminal } from "@/ui/icons";
 import { Button, cx, Modal, Segmented } from "@/ui/primitives";
+import { CliInstall } from "./CliInstall";
 
 /** "owner/name" of the GitHub repository whose Releases hold the installers.
     A fork can point elsewhere by setting VITE_GITHUB_REPO when building. */
@@ -108,14 +109,41 @@ export function DownloadLink({ file, className, children }: { file: string; clas
   );
 }
 
-/** hero panel: the visitor's system first, the others right under it */
+/** hero panel: the desktop app, or only the terminal command */
 export function DownloadPanel() {
+  const [what, setWhat] = useState<"app" | "cli">("app");
+  return (
+    <div id="download" className="site-glass w-full scroll-mt-28 p-3">
+      <div className="px-1 pb-3 pt-1">
+        <Segmented<"app" | "cli">
+          value={what}
+          onChange={setWhat}
+          options={[
+            { value: "app", label: "Desktop app" },
+            { value: "cli", label: "Spark CLI only" },
+          ]}
+        />
+      </div>
+      {what === "app" ? (
+        <AppDownload />
+      ) : (
+        <div className="px-2 pb-3 pt-1">
+          <h2 className="text-[17px] font-semibold tracking-[-0.01em]">Install Spark CLI Only (No Desktop App Required)</h2>
+          <CliInstall className="mt-3" />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** the visitor's system first, the others right under it */
+function AppDownload() {
   const { os, release, openGuide } = useHub();
   const main: Os = os ?? "windows";
   const M = OS[main];
   const size = mb(release.files[M.file] ?? 0);
   return (
-    <div id="download" className="site-glass w-full scroll-mt-28 p-3">
+    <>
       <DownloadLink file={M.file} className="site-cta group flex w-full items-center gap-4 px-5 py-4 text-left">
         <M.icon size={26} />
         <span className="flex-1">
@@ -151,7 +179,7 @@ export function DownloadPanel() {
         </button>
       </div>
       {os === null && <p className="px-4 pb-2 pt-1 text-[13px] text-muted">Spark Studio runs on a computer. Open this page there to install it.</p>}
-    </div>
+    </>
   );
 }
 
@@ -249,7 +277,7 @@ export function InstallSteps() {
   return (
     <div>
       <Segmented<Os> value={sel} onChange={setSel} options={ORDER.map((o) => ({ value: o, label: OS[o].name }))} />
-      <p className="site-prose mt-4">{FIRST_RUN[sel]}</p>
+      <p className="site-prose mt-4">{FIRST_RUN[sel]} Then sign in, or make a free account.</p>
       <DownloadLink file={X.file} className={cx("mt-4 inline-flex h-10 items-center gap-2 rounded-full border border-line-strong px-4 text-[14px] font-medium hover:bg-hover")}>
         <IconDownload size={15} /> Download for {X.name} ({X.ext})
       </DownloadLink>

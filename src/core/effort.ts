@@ -52,6 +52,10 @@ const claudeFamily = (m: string): "effort" | "effort46" | "budget" | null => {
   return null;
 };
 
+/** Claude models whose thinking blocks are only accepted while everything before them is unchanged
+    (older ones instead need them replayed inside a tool loop) */
+export const thinkingIsBound = (model: string): boolean => claudeFamily(model) === "effort";
+
 export function effortSupport(kind: ProviderId, model: string, cfg?: ProviderConfig): EffortSupport | null {
   const m = model.toLowerCase();
   switch (kind) {

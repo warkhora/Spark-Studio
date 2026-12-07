@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { clearTick, tickInterval } from "./core/runtime/clock";
 import { NOTIF_PROMPTED_KEY, notificationsSupported, requestNotifications } from "./core/runtime/notify";
 import { BuddyPage } from "./ui/buddy/BuddyPage";
+import { ChatArea } from "./ui/chat/ChatArea";
 import { Thread } from "./ui/chat/Thread";
 import { Composer } from "./ui/Composer";
 import { Hud } from "./ui/Hud";
@@ -20,7 +21,10 @@ import { TopBar } from "./ui/TopBar";
 import { UsageModal } from "./ui/UsageModal";
 import { SetupWizard, setupPending } from "./ui/SetupWizard";
 import { useBuilder } from "./state/builder";
-import { startAccount } from "./state/account";
+import { startAccount, useAccount } from "./state/account";
+import { SignInGate } from "./ui/SignIn";
+import { UpdateModal } from "./ui/UpdateModal";
+import { startUpdates } from "./state/update";
 import { startCliSync } from "./state/cliSync";
 import { useStore } from "./state/store";
 
@@ -33,6 +37,8 @@ export default function App() {
   useEffect(startAccount, []);
   // conversations shared with the `spark` command
   useEffect(startCliSync, []);
+  // new versions of the app
+  useEffect(startUpdates, []);
 
   // Local Bridge status pill: poll while enabled (cheap GET /info on 127.0.0.1)
   const bridgeOn = useStore((s) => s.settings.connectors.bridge.enabled && !!s.settings.connectors.bridge.token.trim());
@@ -50,8 +56,9 @@ export default function App() {
   // SparkBuddy heartbeat: schedules, daemon sync and queued Telegram tasks (worker clock,
   // so it keeps running in a background tab)
   useEffect(() => {
-    const t = tickInterval(() => void useStore.getState().buddyTick(), 20_000);
-    const first = window.setTimeout(() => void useStore.getState().buddyTick(), 4000);
+    const tick = () => void (useAccount.getState().status !== "signedOut" && useStore.getState().buddyTick());
+    const t = tickInterval(tick, 20_000);
+    const first = window.setTimeout(tick, 4000);
     return () => {
       clearTick(t);
       window.clearTimeout(first);
@@ -60,12 +67,28 @@ export default function App() {
 
   const view = useStore((s) => s.view);
 
+  // nothing goes on behind the sign-in screen
+  const signedOut = useAccount((s) => s.status === "signedOut");
+  useEffect(() => {
+    const s = useStore.getState();
+    if (signedOut && s.running) s.stop();
+  }, [signedOut]);
+
   // first run: the guided setup on desktop, else straight to provider setup
   const [setup, setSetup] = useState(setupPending);
   useEffect(() => {
     if (!setup && !hasProvider) setModal("settings", "providers");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  if (signedOut)
+    return (
+      <>
+        <SignInGate />
+        <UpdateModal />
+        <Toasts quiet />
+      </>
+    );
 
   return (
     <div className="app-bg flex h-full flex-col overflow-hidden">
@@ -82,8 +105,9 @@ export default function App() {
           ) : (
             <>
               <TopBar />
-              <Thread />
-              <Composer />
+              <ChatArea dock={<Composer />}>
+                <Thread />
+              </ChatArea>
             </>
           )}
         </SplitWorkspace>
@@ -94,6 +118,7 @@ export default function App() {
       <SettingsModal />
       <UsageModal />
       <PublishModal />
+      <UpdateModal />
       {setup && <SetupWizard onDone={() => setSetup(false)} />}
       <Toasts quiet={setup} />
     </div>

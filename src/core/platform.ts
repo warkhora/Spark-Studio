@@ -14,12 +14,27 @@ export interface DesktopState {
   openAtLogin: boolean;
   canOpenAtLogin: boolean;
   tray: boolean;
+  /** look for new versions without being asked */
+  autoUpdate: boolean;
   projectsFolder: string;
   suggestedFolder: string;
 }
 
 export type FolderOp = "kind" | "list" | "stat" | "read" | "create" | "write" | "mkdir" | "remove";
 export type FolderResult = { ok: true; data: unknown } | { ok: false; error: string; notFound?: boolean };
+
+/** a new version of the app (electron/update.cjs) */
+export interface UpdateState {
+  phase: "idle" | "checking" | "current" | "available" | "downloading" | "ready" | "error";
+  /** it can replace itself; otherwise the download page is opened */
+  canInstall: boolean;
+  version: string | null;
+  /** Markdown */
+  notes: string;
+  url: string;
+  percent: number;
+  error: string;
+}
 
 /** the `spark` terminal command */
 export interface CliStatus {
@@ -56,7 +71,7 @@ export interface SparkDesktop {
   pageToken: string;
   bridge: (route: string, body?: unknown) => Promise<unknown>;
   state: () => Promise<DesktopState>;
-  setPrefs: (patch: { closeToTray?: boolean; minimizeToTray?: boolean; startHidden?: boolean; openAtLogin?: boolean }) => Promise<DesktopState>;
+  setPrefs: (patch: { closeToTray?: boolean; minimizeToTray?: boolean; startHidden?: boolean; openAtLogin?: boolean; autoUpdate?: boolean }) => Promise<DesktopState>;
   pickFolder: (title?: string) => Promise<{ path: string; name: string } | null>;
   chooseProjectsFolder: (choice: "suggested" | "other") => Promise<DesktopState>;
   folderOp: (root: string, op: FolderOp, parts: string[], data?: string) => Promise<FolderResult>;
@@ -95,6 +110,11 @@ export interface SparkDesktop {
   cancelAccountSignIn: () => Promise<void>;
   setBusy: (on: boolean, label?: string) => Promise<void>;
   showWindow: () => Promise<void>;
+  updateState: () => Promise<UpdateState>;
+  checkForUpdates: () => Promise<UpdateState>;
+  downloadUpdate: () => Promise<UpdateState>;
+  restartToUpdate: () => Promise<void>;
+  onUpdate: (cb: (s: UpdateState) => void) => void;
 }
 
 export const desktop: SparkDesktop | null = (typeof window !== "undefined" && (window as unknown as { sparkDesktop?: SparkDesktop }).sparkDesktop) || null;

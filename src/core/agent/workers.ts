@@ -55,7 +55,7 @@ export const MAX_WORKERS = 8;
 const AT_ONCE = 4;
 const REPORT_CHARS = 6000;
 /** what a worker leaves to whoever sent it */
-const NOT_FOR_WORKERS = ["ask_user_question", "ask_user", "spawn_subagents", "delegate_task", "update_plan", "propose_plan", "estimate_cost", "create_plan", "update_task_status", "request_approval", "remember", "save_skill", "set_sandbox_players"];
+const NOT_FOR_WORKERS = ["ask_user_question", "ask_user", "spawn_subagents", "delegate_task", "update_plan", "propose_plan", "estimate_cost", "create_plan", "update_task_status", "request_approval", "remember", "save_skill", "set_sandbox_players", "hand_off"];
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 

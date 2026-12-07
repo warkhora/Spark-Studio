@@ -131,7 +131,11 @@ export function useApplyTheme() {
       const own = getComputedStyle(root);
       vars = builtinPanelVars({ surface: own.getPropertyValue("--color-surface"), panel: own.getPropertyValue("--color-panel") }, color, mode, panels);
     }
-    vars = { ...vars, "--glass-blur": `${blur}px`, "--glass-fill": `${Math.round(96 - panels * 0.42)}%`, "--glass-light": String(strength / 100) };
+    // glass: black or white at 0%, nothing at all at 100%
+    const clear = panels / 100;
+    const tint = `rgb(${mode === "dark" ? "0 0 0" : "255 255 255"} / ${(1 - clear).toFixed(2)})`;
+    if (glass) vars["--color-surface"] = tint;
+    vars = { ...vars, "--glass-tint": tint, "--glass-clear": clear.toFixed(2), "--glass-blur": `${blur}px`, "--glass-fill": `${Math.round(96 - panels * 0.42)}%`, "--glass-light": String(strength / 100) };
     for (const [k, v] of Object.entries(vars)) root.style.setProperty(k, v);
     applied = Object.keys(vars);
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", color);

@@ -7,6 +7,8 @@ import { FolderMenu, ModelPill, ModePill, SearchToggle, SubagentsToggle } from "
 import { ComparePill, ContextMeter, SlashMenu, useSlashItems, type SlashItem } from "./ComposerExtras";
 import { IconDesktop, IconFile, IconImage, IconPlus, IconSend, IconStop, IconTerminal, IconX } from "./icons";
 import { EffortPill } from "./EffortPill";
+import { ToolsMenu } from "./ToolsMenu";
+import { UsagePill } from "./UsagePill";
 import { ConfirmDialog, cx, PopoverPanel, useDismiss } from "./primitives";
 
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -279,6 +281,7 @@ export function Composer() {
             <SubagentsToggle />
             <EffortPill />
             <SearchToggle />
+            <ToolsMenu />
             <div className="ml-auto flex min-w-0 items-center gap-x-1">
               {!compareOn && <ModelPill />}
               <FolderMenu />
@@ -313,6 +316,7 @@ export function Composer() {
         <input ref={imgInput} type="file" accept="image/*" multiple hidden onChange={(e) => e.target.files && void addFiles(e.target.files).then(() => (e.target.value = ""))} />
         <input ref={fileInput} type="file" multiple hidden onChange={(e) => e.target.files && void addFiles(e.target.files).then(() => (e.target.value = ""))} />
       </div>
+      <UsagePill />
     </div>
   );
 }

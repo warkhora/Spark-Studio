@@ -588,3 +588,18 @@ body {
     transition: none;
   }
 }
+
+/* ---------------- a command to copy ---------------- */
+
+.cli-line {
+  padding: 12px 16px;
+  border: 1px solid rgb(255 255 255 / 0.1);
+  border-radius: 14px;
+  background: #15171c;
+  font: 13.5px/1.55 var(--font-mono);
+  color: #dfe3ea;
+  transition: border-color 0.2s;
+}
+.cli-line:hover {
+  border-color: rgb(255 255 255 / 0.28);
+}

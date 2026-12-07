@@ -12,6 +12,7 @@ import { kindOf, prettyModel } from "@/core/providers";
 import type { Mode } from "@/core/types";
 import { Config, loadHistory, NO_PROVIDER, saveHistory } from "./config";
 import { openFolder, Session } from "./session";
+import { update, updateNotice } from "./update";
 import * as shared from "../../spark-bridge/sessions.js";
 import { askLine, atKeyboard, bold, clean, cyan, dim, interactive, interject, line, readAll, red, yellow } from "./term";
 
@@ -30,6 +31,7 @@ const HELP = `${bold("spark")}  Spark Studio in the terminal
   spark                              start a conversation in this folder
   spark "build a landing page"       do one thing, then exit
   git diff | spark "review this"     use what another program prints
+  spark update                       get the newest version
 
   -m, --model <name>      model for this run, for example opus or anthropic:claude-opus-5-5
       --mode <mode>       code, chat or cowork
@@ -219,6 +221,7 @@ async function talk(config: Config, session: Session): Promise<void> {
   line(dim(`${config.provider ? `${clean(config.label)}, ${prettyModel(config.model)}` : "No provider"}  ${session.mode} mode  ${short(session.folder.root)}`));
   if (!config.provider) line(`\n${yellow(NO_PROVIDER)}`);
   if (fresh) line(dim("Type what you want, or /help."));
+  void updateNotice(__VERSION__).then((n) => n && interject(n));
   const skills = (await session.skills()).map((s) => `/${s.name}`);
   const complete = (l: string) => (l.startsWith("/") ? (l.startsWith("/mode ") ? Object.keys(MODES).map((m) => `/mode ${m}`) : [...COMMANDS, ...skills]).filter((c) => c.startsWith(l)) : []);
   let history = loadHistory();
@@ -287,6 +290,7 @@ async function main(): Promise<number> {
   const { values: o, positionals } = parsed;
   if (o.help) return line(HELP), 0;
   if (o.version) return line(__VERSION__), 0;
+  if (positionals.length === 1 && positionals[0] === "update") return update(__VERSION__);
 
   const config = new Config();
   if (o.models) return listModels(config), 0;
@@ -332,7 +336,10 @@ async function main(): Promise<number> {
     await talk(config, session);
     return 0;
   }
+  let notice: string | null = null;
+  if (interactive) void updateNotice(__VERSION__).then((n) => (notice = n));
   const ok = await session.send(prompt);
+  if (notice) line(`\n${notice}`);
   // a dev server it started is part of the result
   const servers = (await session.processes()).filter((p) => p.status === "running");
   if (ok && servers.length && interactive) {

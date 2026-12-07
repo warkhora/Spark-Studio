@@ -170,7 +170,7 @@ const REASONS: [string, string][] = [
   ["Your keys, your price", "Spark adds nothing on top. You pay Anthropic, Google or whoever you choose exactly what they charge, and you can see the cost of every prompt."],
   ["Every model, side by side", "Switch models in the middle of a conversation, or type /compare to put one question to two of them."],
   ["Your whole computer", "Agents can edit files, run commands and start local servers. They ask before running a command or leaving the folder you gave them."],
-  ["No account needed", "Install it, add a key and start. Sign in only if you want the same setup on another computer."],
+  ["A free account", "Sign in with Google or your email, and your setup is the same on every computer you use. Chats and files stay where they are."],
 ];
 
 function Why() {
@@ -260,7 +260,7 @@ function DataMap() {
           </div>
           <div className="rounded-[24px] border border-dashed border-line-strong p-6">
             <div className="flex items-center gap-2.5 text-[17px] font-semibold">
-              <IconUser size={17} className="text-faint" /> Your Spark account, if you make one
+              <IconUser size={17} className="text-faint" /> Your Spark account
             </div>
             <p className="mt-2 text-[15px] leading-relaxed text-muted">Keeps your themes, SparkBuddies, skills and preferences the same on every computer. Not your chats or files, and not your keys unless you encrypt them with a passphrase.</p>
           </div>

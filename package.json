@@ -1,7 +1,7 @@
 {
   "name": "spark-studio",
   "private": true,
-  "version": "5.1.0",
+  "version": "6.0.0",
   "type": "module",
   "bin": {
     "spark": "./packages/spark-cli/bin/spark.js"
@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit",
     "desktop:web": "tsc --noEmit && vite build --mode desktop && node scripts/build-desktop-server.mjs && npm run cli:build",
     "cli:build": "node scripts/build-cli.mjs",
+    "cli:pack": "node scripts/pack-cli.mjs",
     "desktop:dev": "node scripts/build-desktop-server.mjs && npm run cli:build && concurrently -k -s first -n app,vite \"wait-on http-get://localhost:5199/desktop.html && electron . --spark-dev\" \"vite --mode desktop\"",
     "desktop:start": "npm run desktop:web && electron .",
     "desktop:build": "npm run desktop:web && electron-builder --publish never",
@@ -40,6 +41,7 @@
     "concurrently": "^10.1.0",
     "electron": "^45.6.1",
     "electron-builder": "^26.18.0",
+    "electron-updater": "^6.8.11",
     "esbuild": "^0.25.12",
     "esbuild-wasm": "^0.25.12",
     "tailwindcss": "4.1.17",
@@ -74,6 +76,11 @@
       "!node_modules/**/*"
     ],
     "asar": true,
+    "publish": {
+      "provider": "github",
+      "owner": "warkhora",
+      "repo": "Spark-Studio"
+    },
     "npmRebuild": false,
     "electronLanguages": [
       "en-US"

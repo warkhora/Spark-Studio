@@ -5,16 +5,18 @@ import { BUILTIN_ORDER, defOf, isProxyable, kindOf, labelOf, type ProviderKey } 
 import { CAPABILITY_LABEL, type Capability } from "@/core/agent/executor";
 import { downloadBackup, restoreBackup } from "@/core/backup";
 import { desktop, HERE, isDesktop, type DesktopState } from "@/core/platform";
-import { formatUsd } from "@/core/pricing";
-import { notificationPermission } from "@/core/runtime/notify";
 import { signOut, useAccount } from "@/state/account";
 import { SETUP_KEY, useSessionDisk, useStore, type PermLevel, type ToolMode } from "@/state/store";
 import { IconCheck, IconKey, IconPlus, IconTrash } from "./icons";
 import { Button, cx, DraftInput, Field, inputCls, Modal, Segmented, Toggle } from "./primitives";
+import { AboutTab } from "./settings/AboutTab";
 import { AccountTab } from "./settings/AccountTab";
 import { CliSetup } from "./settings/CliSetup";
 import { ConnectorsTab } from "./settings/ConnectorsTab";
+import { Row } from "./settings/parts";
 import { SkillsTab } from "./settings/SkillsTab";
+import { TokensTab } from "./settings/TokensTab";
+import { UsageTab } from "./settings/UsageTab";
 import { Slider, ThemeStudio } from "./settings/ThemeStudio";
 import type { MotionLevel } from "./motion";
 import { ThemeCards } from "./themes";
@@ -44,11 +46,13 @@ export function SettingsModal() {
             ["permissions", "Permissions"],
             ["connectors", "Connectors"],
             ["skills", "Skills"],
-            ["alerts", "Usage & Alerts"],
+            ["alerts", "Usage & Budget"],
+            ["tokens", "Token & Context"],
             ["appearance", "Appearance"],
             ...(isDesktop ? ([["desktop", "Desktop app"]] as const) : []),
             ["memory", "Memory"],
             ["data", "Data"],
+            ["about", "About"],
           ] as const
         ).map(([id, label]) => (
           <button
@@ -72,11 +76,13 @@ export function SettingsModal() {
         {tab === "permissions" && <PermissionsTab />}
         {tab === "connectors" && <ConnectorsTab />}
         {tab === "skills" && <SkillsTab />}
-        {tab === "alerts" && <AlertsTab />}
+        {tab === "alerts" && <UsageTab />}
+        {tab === "tokens" && <TokensTab />}
         {tab === "appearance" && <AppearanceTab />}
         {tab === "desktop" && <DesktopTab />}
         {tab === "memory" && <MemoryTab />}
         {tab === "data" && <DataTab />}
+        {tab === "about" && <AboutTab />}
       </div>
     </Modal>
   );
@@ -438,18 +444,6 @@ function AgentTab() {
   );
 }
 
-function Row({ title, desc, children }: { title: string; desc: string; children: React.ReactNode }) {
-  return (
-    <div className="flex items-start justify-between gap-6 border-b border-line pb-5 last:border-0">
-      <div className="max-w-md">
-        <div className="text-[13.5px] font-medium">{title}</div>
-        <div className="mt-0.5 text-[12px] text-faint">{desc}</div>
-      </div>
-      <div className="flex-none">{children}</div>
-    </div>
-  );
-}
-
 /* ---------------- local & sandbox permissions ---------------- */
 
 const PERM_HINT: Record<Capability, string> = {
@@ -494,62 +488,6 @@ function PermissionsTab() {
   );
 }
 
-/* ---------------- usage & alerts ---------------- */
-
-function ThresholdInput({ label, desc, value, onCommit, example }: { label: string; desc: string; value: number | null; onCommit: (v: number | null) => void; example: string }) {
-  const [draft, setDraft] = useState(value == null ? "" : String(value));
-  useEffect(() => setDraft(value == null ? "" : String(value)), [value]);
-  const commit = () => {
-    const t = draft.trim().replace(",", ".");
-    if (!t) return onCommit(null);
-    const n = Number(t);
-    if (Number.isFinite(n) && n > 0) onCommit(Math.round(n * 10000) / 10000);
-    else setDraft(value == null ? "" : String(value));
-  };
-  return (
-    <Row title={label} desc={desc}>
-      <div className="relative w-32">
-        <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[13px] text-dim">$</span>
-        <input
-          inputMode="decimal"
-          value={draft}
-          placeholder={example}
-          onChange={(e) => setDraft(e.target.value)}
-          onBlur={commit}
-          onKeyDown={(e) => e.key === "Enter" && (e.currentTarget as HTMLInputElement).blur()}
-          className={cx(inputCls, "pl-6 tabular-nums")}
-          aria-label={`${label} in dollars`}
-        />
-      </div>
-    </Row>
-  );
-}
-
-function AlertsTab() {
-  const alerts = useStore((s) => s.settings.alerts);
-  const setAlerts = useStore((s) => s.setAlerts);
-  const ledger = useStore((s) => s.ledger);
-  const lifetime = ledger.reduce((n, e) => n + (e.cost ?? 0), 0);
-  const perm = notificationPermission();
-  return (
-    <div className="p-6 space-y-5">
-      <p className="text-[12.5px] text-faint">
-        Alerts never stop the agent — when a threshold is crossed during a run you get one native OS notification (Windows Action Center, macOS Notification Center, Linux desktop) per crossing. Leave a field empty to disable it.
-      </p>
-      <ThresholdInput label="Per-prompt spend alert" desc="One prompt (including all its agent steps and sub-agents)." value={alerts.prompt} example="0.25" onCommit={(v) => void setAlerts({ prompt: v })} />
-      <ThresholdInput label="Per-session spend alert" desc="Everything spent in the current session." value={alerts.session} example="2.00" onCommit={(v) => void setAlerts({ session: v })} />
-      <ThresholdInput label="Lifetime spend alert" desc={`All-time spend ${HERE} (currently ${formatUsd(lifetime)}).`} value={alerts.lifetime} example="10.00" onCommit={(v) => void setAlerts({ lifetime: v })} />
-      <div className="rounded-xl border border-line px-4 py-3 text-[12px] text-faint">
-        OS notifications:{" "}
-        <span className={perm === "granted" ? "text-ok" : perm === "denied" ? "text-bad" : "text-muted"}>
-          {perm === "granted" ? "allowed" : perm === "denied" ? "blocked in browser settings — alerts appear as in-app toasts" : perm === "unsupported" ? "not supported here — in-app toasts instead" : "not yet requested (asked when you set a threshold)"}
-        </span>
-        . Costs use verified prices only; models without a price can't trigger alerts.
-      </div>
-    </div>
-  );
-}
-
 /* ---------------- appearance ---------------- */
 
 function AppearanceTab() {
@@ -584,7 +522,7 @@ function AppearanceTab() {
       </Row>
       <div className="-mt-3 border-b border-line pb-5">
         <Slider label="Panel Transparency" value={panelTransparency} min={0} max={100} suffix="%" onChange={(v) => update({ panelTransparency: v })} />
-        <p className="mt-1.5 text-[12px] text-faint">At 0% panels are solid black or white. At 100% they take on the background.</p>
+        <p className="mt-1.5 text-[12px] text-faint">At 0% frames and bubbles are solid black or white. At 100% they have no color of their own, and everything behind them shows through.</p>
         <Slider label="Glass Blur" value={glassBlur} min={2} max={24} suffix="px" disabled={!glass} onChange={(v) => update({ glassBlur: v })} />
       </div>
       <div className="border-b border-line pb-5 [&>div]:border-0 [&>div]:pb-0">

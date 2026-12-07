@@ -17,10 +17,13 @@ import type { ProviderConfig } from "../providers";
 import { meter as appMeter, type LiveMeter } from "../runtime/meter";
 import { sleep } from "../runtime/clock";
 import type { Attachment, Block, ChatMsg, Mode, ProviderId, Source, ToolCall, Usage } from "../types";
-import { executeTool, type AgentHost, type FileBlockMap } from "./executor";
+import { executeTool, type AgentHost, type ExecResult, type FileBlockMap } from "./executor";
 import { buildSystem } from "./prompts";
 import { TagStream, tagToCall } from "./textTags";
-import { toolsForMode } from "./tools";
+import { thinkingIsBound } from "../effort";
+import { isRestricted } from "../modelRank";
+import { HISTORY_LEVELS, shapeHistory, thinkingGuard, type HistoryLevel } from "./context";
+import { discover, groupsFor, lockedIn, offeredTools, toolHint, type ToolScope } from "./toolGroups";
 import type { MemoryItem } from "../types";
 
 export interface RunParams {
@@ -65,6 +68,12 @@ export interface RunParams {
   meter?: LiveMeter;
   /** tools this host can't offer (the terminal has no preview) */
   excludeTools?: string[];
+  /** which tools beyond the core ones are loaded; without it, only what the model loads itself */
+  access?: ToolAccess;
+  /** how much of the conversation is sent */
+  historyLevel?: HistoryLevel;
+  /** before every step: may it go on, and what does the model need to know? (the budget) */
+  beforeStep?: () => StepGate;
   /** the spark CLI: what to tell the model about where it runs */
   terminal?: string;
   /** auto-verify: called when the model says it's finished. A report means "not yet": the model
@@ -80,9 +89,28 @@ export interface RunParams {
   onStepUsage(u: Usage): void;
 }
 
+export interface ToolAccess {
+  /** names of the tools that are switched on */
+  on(): ReadonlySet<string>;
+  enable(names: string[]): void;
+}
+
+export interface StepGate {
+  /** stop here, for this reason */
+  stop?: string;
+  /** something for the model to read before it goes on */
+  note?: string;
+}
+
+/** tools the model loads, for hosts that don't keep track themselves */
+export function toolAccess(start: Iterable<string> = []): ToolAccess {
+  const on = new Set(start);
+  return { on: () => on, enable: (names) => names.forEach((n) => on.add(n)) };
+}
+
 export interface RunOutcome {
   /** paused = interrupted by a network drop; the history is intact and the run can be resumed */
-  status: "done" | "awaiting" | "stopped" | "error" | "paused";
+  status: "done" | "awaiting" | "stopped" | "error" | "paused" | "budget";
   error?: string;
   steps: number;
   pendingAsk?: string;
@@ -106,8 +134,25 @@ export async function runAgent(p: RunParams): Promise<RunOutcome> {
   let verified = 0;
   let lastReport = "";
 
+  const access = p.access ?? toolAccess();
+  const level = p.historyLevel && HISTORY_LEVELS.includes(p.historyLevel) ? p.historyLevel : "standard";
+  const scope = (): ToolScope => ({ mode: p.mode, web: p.webTools, memory: p.memoryEnabled, skills: p.skillsAvailable, saveSkill: p.saveSkill, planning: p.planning, connectors: [...p.host.connectorTools.values()], exclude: p.excludeTools });
+
+  /** every tool call goes through here */
+  const run = async (call: ToolCall, blocks: FileBlockMap): Promise<ExecResult> => {
+    if (call.name === "discover_tools" || call.name === "enable_tool_group") {
+      const r = discover(call.args, scope(), (names) => access.enable(names), textTools);
+      p.host.addBlock({ id: uid(), type: "tool", name: "discover_tools", summary: r.summary, status: r.isError ? "failed" : "done", output: r.content });
+      return { content: r.content, isError: r.isError };
+    }
+    const locked = lockedIn(call.name);
+    if (locked && !access.on().has(call.name)) return { content: `${call.name} isn't loaded. Call discover_tools with {"enable":["${locked}"]} first.`, isError: true };
+    return executeTool(call, p.mode, p.host, blocks);
+  };
+
   const system = () =>
     buildSystem({
+      tools: toolHint(groupsFor(scope())),
       mode: p.mode,
       textTools,
       memory: p.memory,
@@ -120,14 +165,17 @@ export async function runAgent(p: RunParams): Promise<RunOutcome> {
       terminal: p.terminal,
     });
   let sys = system();
+  const guard = p.provider === "anthropic" && thinkingIsBound(p.model) ? thinkingGuard() : null;
 
   while (steps < maxSteps) {
     if (p.signal.aborted) return { status: "stopped", steps };
     // live steering: fold what the user typed mid-run into the newest turn (a new
     // user message after tool results would break some wire formats)
+    const gate = p.beforeStep?.() ?? {};
+    if (gate.stop) return { status: "budget", error: gate.stop, steps };
     const steer = p.drainSteering?.() ?? [];
-    if (steer.length) {
-      const note = `\n\n[The user sent this while you were working — take it into account now]\n${steer.join("\n")}`;
+    if (steer.length || gate.note) {
+      const note = [steer.length && `\n\n[The user sent this while you were working — take it into account now]\n${steer.join("\n")}`, gate.note && `\n\n[From Spark Studio, not the user]\n${gate.note}`].filter(Boolean).join("");
       const last = history[history.length - 1];
       if (last?.role === "tool") history[history.length - 1] = { ...last, content: last.content + note };
       else if (last?.role === "user") history[history.length - 1] = { ...last, content: last.content + note };
@@ -156,7 +204,7 @@ export async function runAgent(p: RunParams): Promise<RunOutcome> {
       execChain = execChain.then(async () => {
         if (p.signal.aborted) return;
         meter.label = "Running tools…";
-        const r = await executeTool(call, p.mode, p.host, fileBlocks);
+        const r = await run(call, fileBlocks);
         if (r.attachments?.length) toolImages.push(...r.attachments);
         if (r.pause) paused = call.id;
         else tagResults.push({ call, content: r.content, isError: r.isError });
@@ -189,6 +237,8 @@ export async function runAgent(p: RunParams): Promise<RunOutcome> {
     let result;
     let attempt = 0;
     for (;;) {
+      const shaped = shapeHistory(history, level);
+      const tools = textTools ? [] : offeredTools(scope(), access.on());
       try {
         result = await streamTurn(
           {
@@ -197,10 +247,8 @@ export async function runAgent(p: RunParams): Promise<RunOutcome> {
             config: p.config,
             model: p.model,
             system: sys,
-            history,
-            tools: textTools
-              ? []
-              : toolsForMode(p.mode, { web: p.webTools, memory: p.memoryEnabled, skills: p.skillsAvailable, saveSkill: p.saveSkill, planning: p.planning, extra: [...p.host.connectorTools.values()].map((t) => t.spec) }).filter((t) => !p.excludeTools?.includes(t.name)),
+            history: guard ? guard(history, shaped, `${sys}${JSON.stringify(tools)}${p.webSearch && !noServerTools}`) : shaped,
+            tools,
             webSearch: p.webSearch,
             noServerTools,
             vision: p.vision,
@@ -281,7 +329,8 @@ export async function runAgent(p: RunParams): Promise<RunOutcome> {
         // a dropped connection / overloaded provider isn't the user's fault: keep the
         // history as-is and pause so the run can be resumed from the same point
         if (err.retryable) return { status: "paused", error: `${err.message}: ${err.friendly}`, steps };
-        return { status: "error", error: `${err.message}: ${err.friendly}`, steps };
+        const why = isRestricted(p.model) && err.status != null && err.status >= 400 && err.status < 405 ? " Mythos only works for organizations that Anthropic has verified, so your account probably has no access to it." : "";
+        return { status: "error", error: `${err.message}: ${err.friendly}${why}`, steps };
       }
     }
 
@@ -309,7 +358,7 @@ export async function runAgent(p: RunParams): Promise<RunOutcome> {
         continue;
       }
       meter.label = FILE_TOOLS.has(call.name) ? `Saving ${String(call.args.path ?? "")}…` : `Running ${call.name}…`;
-      const r = await executeTool(call, p.mode, p.host, fileBlocks);
+      const r = await run(call, fileBlocks);
       if (r.attachments?.length) toolImages.push(...r.attachments);
       if (r.pause) {
         paused = call.id;

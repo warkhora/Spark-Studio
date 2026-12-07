@@ -31,6 +31,9 @@ export interface ConnectorTool {
   perCall?: boolean;
   /** shows its own progress, so no row in the timeline */
   silent?: boolean;
+  /** tools that are loaded together (one MCP server) */
+  group?: string;
+  groupLabel?: string;
   /** may take as long as it needs; stops with the run */
   untimed?: boolean;
   summary(args: Record<string, unknown>): string;
@@ -351,6 +354,8 @@ export function buildConnectorTools(ctx: RegistryContext): ConnectorTool[] {
       const name = uniqueName(`mcp_${slug(server.name)}_${t.name}`, used);
       tools.push({
         source: "mcp",
+        group: `mcp_${slug(server.name)}`,
+        groupLabel: server.name,
         capability: "mcp",
         spec: {
           name,
@@ -506,6 +511,8 @@ export function buildConnectorTools(ctx: RegistryContext): ConnectorTool[] {
           const name = uniqueName(`local_${slug(server.name)}_${t.name}`, used);
         tools.push({
           source: "local-mcp",
+          group: `mcp_${slug(server.name)}`,
+          groupLabel: server.name,
           capability: "local_system",
           spec: { name, description: `[Local MCP · ${server.name}] ${t.description || t.name}`.slice(0, 1024), parameters: schemaOf(t), writes: !readOnly },
           summary: () => `${server.name} (local): ${t.name}`,

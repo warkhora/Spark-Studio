@@ -5,7 +5,9 @@
    ============================================================ */
 
 import { create } from "zustand";
-import { runAgent } from "@/core/agent/engine";
+import { runAgent, type StepGate, type ToolAccess } from "@/core/agent/engine";
+import { HISTORY_LEVELS, shapeHistory, workSoFar, type HistoryLevel } from "@/core/agent/context";
+import { addSpend, budgetStatus, DEFAULT_BUDGET, handoffMessage, isAffordable, isExpensive, lowNote, NO_SPEND, normalizeBudget, normalizeSpend, overspent, runningLow, type BudgetSettings, type Handoff, type Spend } from "@/core/budget";
 import type { AgentHost, Capability } from "@/core/agent/executor";
 import { buildSystem, COMPACT_PROMPT, SUBAGENT_SYSTEM } from "@/core/agent/prompts";
 import { runPlayers } from "@/core/agent/players";
@@ -33,7 +35,7 @@ import { effortSupport, resolveEffort, type Effort } from "@/core/effort";
 import { LlmError } from "@/core/llm/errors";
 import { validateKey, type ValidationResult } from "@/core/llm/validate";
 import { prefersTextTools, supportsVision } from "@/core/models";
-import { cacheSavings, costOf, formatUsd, priceFor } from "@/core/pricing";
+import { cacheSavings, costOf, formatUsd, money, priceFor } from "@/core/pricing";
 import {
   defOf,
   isValidKey,
@@ -101,6 +103,7 @@ import { useBuilder } from "./builder";
 import { useTerminal } from "./terminal";
 import { sandboxMode, sceneFrame, useSandbox, type PlaySetup } from "./sandbox";
 import { addSandboxTools, checkScene, isSceneFile } from "./sandboxTools";
+import { SCENE_TOOLS } from "@/core/agent/toolGroups";
 import { KEYS, load, remove, save } from "./persist";
 
 /* ---------------- types ---------------- */
@@ -117,6 +120,8 @@ interface RunOptions {
   saveSkill?: boolean;
   /** let these play in the 3D sandbox first; the agent then tells how it went */
   players?: PlaySetup;
+  /** usage ran low: this cheaper model carries on */
+  takeover?: { provider: ProviderKey; model: string };
 }
 
 export interface SpendAlerts {
@@ -138,8 +143,11 @@ export interface Settings {
   searchMode: SearchMode;
   /** Settings → Local & Sandbox Permissions */
   permissions: Permissions;
-  /** Settings → Usage & Alerts */
+  /** Settings → Usage & Budget */
   alerts: SpendAlerts;
+  budget: BudgetSettings;
+  /** Settings → Token & Context: how much of a conversation is sent */
+  historyLevel: HistoryLevel;
   /** default reasoning effort (per-session override in the composer) */
   effort: Effort;
   theme: ThemeId;
@@ -228,12 +236,14 @@ interface State {
   panel: PanelTab | null;
   openFile: string | null;
   ledger: LedgerEntry[];
+  /** what counts towards the budget */
+  spend: Spend;
   running: string | null; // session id currently running
   hud: MeterSnapshot;
   hidden: boolean;
   toasts: Toast[];
   modal: "settings" | "usage" | null;
-  settingsTab: "account" | "providers" | "agent" | "permissions" | "connectors" | "skills" | "alerts" | "appearance" | "desktop" | "memory" | "data";
+  settingsTab: "account" | "providers" | "agent" | "permissions" | "connectors" | "skills" | "tokens" | "alerts" | "appearance" | "desktop" | "memory" | "data" | "about";
   /** Local Bridge connection status (polled while enabled) */
   bridge: BridgeStatus;
   /** composer Compare toggle: the next prompt goes to Model A and Model B side by side */
@@ -268,6 +278,8 @@ interface Actions {
   openProject(title: string, files: Files): void;
   setMode(mode: Mode): void;
   setSubagents(on: boolean): void;
+  /** switch tools on or off for a conversation (the active one) */
+  setTools(names: string[], on: boolean, sid?: string): void;
   // agent
   send(text: string, attachments: Attachment[]): Promise<void>;
   stop(): void;
@@ -278,6 +290,9 @@ interface Actions {
   resume(messageId: string): void;
   setPermission(cap: Capability, level: PermLevel): void;
   setAlerts(patch: Partial<SpendAlerts>): Promise<void>;
+  setBudget(patch: Partial<BudgetSettings>): void;
+  /** count from zero again */
+  restartBudget(): void;
   commitPlan(messageId: string): void;
   compact(): Promise<void>;
   /** ask_user_question answer */
@@ -386,6 +401,8 @@ const DEFAULT_SETTINGS: Settings = {
     drive_write: "ask",
   },
   alerts: { prompt: null, session: null, lifetime: null, lifetimeNotified: null },
+  budget: DEFAULT_BUDGET,
+  historyLevel: "standard",
   effort: "auto",
   theme: "ash",
   liquidGlass: true,
@@ -475,6 +492,8 @@ function loadSettings(): Settings {
     motion: MOTION_LEVELS.includes(s.motion as MotionLevel) ? s.motion! : DEFAULT_SETTINGS.motion,
     permissions: { ...DEFAULT_SETTINGS.permissions, ...(s.permissions ?? {}) },
     alerts: { ...DEFAULT_SETTINGS.alerts, ...(s.alerts ?? {}) },
+    budget: normalizeBudget(s.budget),
+    historyLevel: HISTORY_LEVELS.includes(s.historyLevel as HistoryLevel) ? s.historyLevel! : "standard",
     version: 2,
     memory: Array.isArray(s.memory) ? s.memory : [],
     connectors: normalizeConnectors(s.connectors),
@@ -557,6 +576,10 @@ export function buddyStatus(s: Session, running: string | null): BuddyStatus {
 let hudTimer: number | null = null;
 /** set by the global error handlers: abort the run, but mark it paused (resumable) */
 let crashReason: string | null = null;
+/** set when the budget is used up mid-answer: abort the run, resumable */
+let budgetStop: string | null = null;
+/** what the running task has cost that isn't in `spend` yet */
+export const unrecorded = { recorded: 0 };
 
 /* ---------------- store ---------------- */
 
@@ -641,6 +664,46 @@ export const useStore = create<Store>()((set, get) => {
 
   /* ----- spend alerts (native OS notification, toast fallback; never blocks the run) ----- */
   const spendAlert = (title: string, body: string, sessionId: string | null) => get().notify({ kind: "spend", title, body, sessionId });
+
+  /* ----- the user's budget ----- */
+  const recordSpend = (cost: number | null) => {
+    if (!cost || cost <= 0) return;
+    unrecorded.recorded += cost;
+    set((s) => ({ spend: addSpend(s.spend, cost, Date.now()) }));
+    const st = get();
+    const told = { ...st.spend.told };
+    for (const l of budgetStatus(st.settings.budget, st.spend, Date.now()).limits) {
+      const name = l.id === "budget" ? "budget" : `${l.label} limit`;
+      if (l.percent < 75) delete told[l.id];
+      else if (l.full && told[l.id] !== 100) {
+        told[l.id] = 100;
+        spendAlert("Budget Limit Reached", `Your ${name} of ${money(l.limit)} is used up. Spark finishes the step it's on and pauses.`, null);
+      } else if (!l.full && !told[l.id]) {
+        told[l.id] = 75;
+        spendAlert(`${Math.floor(l.percent)}% of your ${name} is used`, `${money(l.left)} of ${money(l.limit)} is left.`, null);
+      }
+    }
+    set((s) => ({ spend: { ...s.spend, told } }));
+  };
+  const budgetNow = (live = 0) => budgetStatus(get().settings.budget, get().spend, Date.now(), live);
+  const limitText = () => {
+    const l = budgetNow().limits.find((x) => x.full);
+    return l ? `your ${l.id === "budget" ? "budget" : `${l.label} limit`} of ${money(l.limit)} is used up${l.eases ? `, until ${new Date(l.eases).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })} at the earliest` : ""}` : "your budget is used up";
+  };
+  /** the cheaper model that takes over when usage runs low */
+  const cheaperModel = (key: ProviderKey, model: string): { provider: ProviderKey; model: string } | null => {
+    const { settings } = get();
+    const b = settings.budget;
+    if (b.handoff.to && providerReady(b.handoff.to.provider) && b.handoff.to.model !== model) return b.handoff.to;
+    for (const k of [key, ...Object.keys(settings.providers).filter((x) => x !== key)]) {
+      if (!providerReady(k)) continue;
+      const cfg = providerCfg(k);
+      // newest and best first
+      const hit = modelListFor(kindOf(k), cfg).find((m) => m.id !== model && isAffordable(priceFor(m.id, cfg.livePrices), b) && !/embed|image|audio|tts|whisper|guard|rerank/i.test(m.id));
+      if (hit) return { provider: k, model: hit.id };
+    }
+    return null;
+  };
 
   /* ----- approval / permission requests ----- */
   const notifyApprovalNeeded = (sid: string, action: string, target: string) =>
@@ -809,7 +872,7 @@ export const useStore = create<Store>()((set, get) => {
     const session = st.sessions.find((s) => s.id === sid)!;
     const buddy = session.buddy;
     // a SparkBuddy may pin its own provider + model (falls back to the global choice)
-    const main = resolveModel(buddy?.provider, buddy?.model, buddy?.effort ?? session.effort);
+    const main = opts.takeover ? resolveModel(opts.takeover.provider, opts.takeover.model) : resolveModel(buddy?.provider, buddy?.model, buddy?.effort ?? session.effort);
     const { key: provider, provider: kind, config: cfg, model, price, vision } = main;
     const mode = session.mode;
     const runStarted = performance.now();
@@ -817,9 +880,12 @@ export const useStore = create<Store>()((set, get) => {
     controller = new AbortController();
     const signal = controller.signal;
     crashReason = null;
+    budgetStop = null;
+    unrecorded.recorded = 0;
     set({ running: sid });
     meter.startRun(price);
     void holdWakeLock();
+    const free = price?.in === 0 && price.out === 0;
 
     // spend-alert baselines (this prompt adds on top of them)
     const priorSessionCost = session.messages.reduce((n, m) => n + (typeof m.cost === "number" ? m.cost : 0), 0);
@@ -847,6 +913,11 @@ export const useStore = create<Store>()((set, get) => {
       const snap = meter.snapshot();
       set({ hud: snap });
       checkAlerts(snap.cost);
+      // the part that's kept back is used up too: stop before the next cent
+      if (snap.cost && !free && !signal.aborted && overspent(budgetNow(Math.max(0, snap.cost - unrecorded.recorded)))) {
+        budgetStop = limitText();
+        controller?.abort();
+      }
     }, 150);
     const grantedThisPrompt = new Set<Capability>();
 
@@ -868,6 +939,13 @@ export const useStore = create<Store>()((set, get) => {
     let stepUsage: Usage = emptyUsage();
     let subUsage: Usage = emptyUsage();
     let subCost: number | null = 0;
+    /** what others spent on this run's behalf */
+    const alsoSpent = (u: Usage, c: number | null) => {
+      meter.extra(u, c);
+      subUsage = addUsage(subUsage, u);
+      subCost = subCost == null || c == null ? null : subCost + c;
+      recordSpend(c);
+    };
 
     // this run only ever touches ITS session's workspace (and only its own connected folder),
     // even if the user switches to another conversation while it works
@@ -1081,9 +1159,7 @@ export const useStore = create<Store>()((set, get) => {
           signal,
         });
         const c = costOf(priceFor(subModel, cfg.livePrices), r.usage);
-        meter.extra(r.usage, c);
-        subUsage = addUsage(subUsage, r.usage);
-        subCost = subCost == null || c == null ? null : subCost + c;
+        alsoSpent(r.usage, c);
         return r;
       },
       price,
@@ -1113,11 +1189,7 @@ export const useStore = create<Store>()((set, get) => {
           inspect: () => frame.call("inspect", {}),
           control: (ops) => frame.call("control", { ops }, 200_000),
           picture: () => frame.call("picture", { type: "image/jpeg", samples: 1, width: 640 }, 60_000),
-          onUsage: (u, c) => {
-            meter.extra(u, c);
-            subUsage = addUsage(subUsage, u);
-            subCost = subCost == null || c == null ? null : subCost + c;
-          },
+          onUsage: alsoSpent,
         }
       );
       meter.label = running;
@@ -1140,6 +1212,75 @@ ${reportOf(runs)}`;
           })
         : null;
 
+    /* ---- which tools it gets ---- */
+    // in a connected folder, commands are the real thing
+    const shell = connectorTools.get("run_local_command");
+    if (shell && regCtx.folder) connectorTools.set("run_command", { ...shell, spec: { ...shell.spec, name: "run_command" } });
+    const access: ToolAccess = {
+      on: () => {
+        const on = new Set(get().sessions.find((x) => x.id === sid)?.tools);
+        // the user put the builder in 3D
+        if (sandbox3d && sandboxMode(sid, filesOf(sid)) === "3d") for (const n of SCENE_TOOLS) on.add(n);
+        return on;
+      },
+      enable: (names) => get().setTools(names, true, sid),
+    };
+
+    /* ---- the budget: pause at the limit; before that, an expensive model wraps up and hands over ---- */
+    let handoff: Handoff | null = null;
+    let next: ReturnType<typeof cheaperModel> = null;
+    let warnedFor = -1;
+    const atLimit = (): StepGate => (!free && budgetNow().full ? { stop: limitText() } : {});
+    const beforeStep = (): StepGate => {
+      const limit = atLimit();
+      if (limit.stop) return limit;
+      if (handoff) return { stop: "handoff" };
+      const b = get().settings.budget;
+      const status = budgetNow();
+      if (!b.handoff.on || mode === "chat" || opts.takeover || !isExpensive(price, b) || !runningLow(status, b)) return {};
+      if (warnedFor >= 0) {
+        // told, and still at it: whoever takes over gets what Spark saw
+        if (next && ++warnedFor >= 3) {
+          const h = get().sessions.find((x) => x.id === sid)?.history ?? [];
+          const w = workSoFar(h);
+          const plan = host.getPlan?.() ?? [];
+          handoff = { done: [...plan.filter((x) => x.status === "completed").map((x) => x.title), ...w.done], files: w.files, remaining: plan.filter((x) => x.status !== "completed").map((x) => x.title), notes: w.last };
+          return { stop: "handoff" };
+        }
+        return {};
+      }
+      warnedFor = 0;
+      next = cheaperModel(provider, model);
+      if (next)
+        connectorTools.set("hand_off", {
+          source: "spark",
+          capability: null,
+          silent: true,
+          spec: {
+            name: "hand_off",
+            description: "Hand the task to the cheaper model, with everything it needs to carry on.",
+            parameters: {
+              type: "object",
+              required: ["done", "files", "remaining"],
+              properties: {
+                done: { type: "array", items: { type: "string" }, description: "What is finished" },
+                files: { type: "array", items: { type: "string" }, description: "Files you changed" },
+                remaining: { type: "array", items: { type: "string" }, description: "Steps left, in order" },
+                notes: { type: "string", description: "Decisions and pitfalls" },
+              },
+            },
+          },
+          summary: () => "Hand over",
+          run: async (a) => {
+            const list = (v: unknown) => (Array.isArray(v) ? v.map(String) : typeof v === "string" && v ? [v] : []).slice(0, 40);
+            handoff = { done: list(a.done), files: list(a.files), remaining: list(a.remaining), notes: typeof a.notes === "string" ? a.notes : undefined };
+            return { content: "Handed over." };
+          },
+        });
+      addBlockNow(sid, mid, { id: uid(), type: "notice", tone: "warn", text: `Usage is low: ${money(status.tight!.left)} left. ${prettyModel(model)} is wrapping up${next ? `; ${prettyModel(next.model)} takes over if there's more to do` : ""}.` });
+      return { note: lowNote(status.tight!, next ? prettyModel(next.model) : null, money) };
+    };
+
     /* ---- everything the run and its subagents have in common ---- */
     const canSplit = !buddy?.team && session.subagents === true && (mode === "code" || mode === "cowork");
     const base: WorkerContext["base"] = {
@@ -1155,13 +1296,16 @@ ${reportOf(runs)}`;
       effort: main.effort,
       textTools: main.textTools,
       vision,
-      workspaceSummary: mode === "chat" ? "" : treeString(filesOf(sid), 120),
+      workspaceSummary: mode === "chat" ? "" : treeString(filesOf(sid), 60),
       diskName: diskOwnedBy(sid) ? get().disk.name : null,
       connectorPrompt: connectorPrompt(regCtx, connList),
       skillsPrompt: skillsPrompt(skills, rules, active),
       skillsAvailable: skills.length > 0,
       saveSkill: false,
-      livePrompt: sandbox3d ?? undefined,
+      livePrompt: sandbox3d ? () => sandbox3d((n) => access.on().has(n)) : undefined,
+      access,
+      historyLevel: st.settings.historyLevel,
+      beforeStep: atLimit,
     };
     const addSources = (src: Source[]) =>
       patchMessage(sid, mid, (m) => {
@@ -1176,17 +1320,13 @@ ${reportOf(runs)}`;
       });
     const workers = (title: string, flow: WorkerContext["flow"]): WorkerContext => ({
       host,
-      base: { ...base, workspaceSummary: mode === "chat" ? "" : treeString(filesOf(sid), 120) },
+      base: { ...base, workspaceSummary: mode === "chat" ? "" : treeString(filesOf(sid), 60) },
       model: main,
       title,
       flow,
       signal,
       onSources: addSources,
-      onUsage: (u, c) => {
-        meter.extra(u, c);
-        subUsage = addUsage(subUsage, u);
-        subCost = subCost == null || c == null ? null : subCost + c;
-      },
+      onUsage: alsoSpent,
     });
     if (canSplit) {
       const t = subagentTool((specs, title) => {
@@ -1239,7 +1379,11 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
         onSources: addSources,
         onNotice: (tone, text) => addBlockNow(sid, mid, { id: uid(), type: "notice", tone, text }),
         onHistory: (h) => patchSession(sid, (s) => ({ ...s, history: h })),
-        onStepUsage: (u) => (stepUsage = addUsage(stepUsage, u)),
+        beforeStep,
+        onStepUsage: (u) => {
+          stepUsage = addUsage(stepUsage, u);
+          recordSpend(costOf(price, u));
+        },
       });
     } catch (e) {
       outcome = { status: "error" as const, steps: 0, error: e instanceof LlmError ? e.friendly : (e as Error).message };
@@ -1247,6 +1391,10 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
     // aborted by the global error handler → resumable pause, not a user stop
     if (outcome.status === "stopped" && crashReason) outcome = { ...outcome, status: "paused" as const, error: crashReason };
     crashReason = null;
+    if (outcome.status === "stopped" && budgetStop) outcome = { ...outcome, status: "budget" as const, error: budgetStop };
+    budgetStop = null;
+    /** a cheaper model carries on with this very message */
+    const takeover = (outcome.status === "budget" && handoff ? next : null) as ReturnType<typeof cheaperModel>;
 
     flush();
     const { activeMs } = meter.endRun();
@@ -1272,6 +1420,8 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
       const totalCost = cost == null || m.cost === null ? null : (m.cost ?? 0) + cost;
       const blocks = [...(m.blocks ?? [])];
       if (outcome.status === "error" && outcome.error) blocks.push({ id: uid(), type: "notice", tone: "error", text: outcome.error });
+      if (takeover) blocks.push({ id: uid(), type: "notice", tone: "info", text: `${prettyModel(model)} handed over to ${prettyModel(takeover.model)} to save usage.` });
+      else if (outcome.status === "budget") blocks.push({ id: uid(), type: "notice", tone: "warn", text: `Paused: ${outcome.error}. Everything so far is saved. Change it in Settings, Usage & Budget, then click Resume.` });
       if (outcome.status === "paused")
         blocks.push({ id: uid(), type: "notice", tone: "warn", text: `Paused: ${(outcome.error ?? "the connection was interrupted").replace(/[.\s]+$/, "")}. Everything so far is saved; click Resume to continue.` });
       const plan =
@@ -1286,7 +1436,7 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
         cost: totalCost,
         durationMs: (m.durationMs ?? 0) + (performance.now() - runStarted),
         status:
-          outcome.status === "awaiting" ? "awaiting" : outcome.status === "error" ? "error" : outcome.status === "stopped" ? "stopped" : outcome.status === "paused" ? "paused" : "done",
+          takeover ? "streaming" : outcome.status === "budget" ? "paused" : outcome.status === "awaiting" ? "awaiting" : outcome.status === "error" ? "error" : outcome.status === "stopped" ? "stopped" : outcome.status === "paused" ? "paused" : "done",
         committable: m.committable && outcome.status !== "error",
       };
     });
@@ -1309,13 +1459,20 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
       };
       set((s) => ({ ledger: [entry, ...s.ledger].slice(0, 2000) }));
     }
-    set({ running: null, hud: { ...finalSnap, active: false, phase: "idle" } });
     checkAlerts(cost);
+    if (takeover) {
+      const h = get().sessions.find((x) => x.id === sid)!.history;
+      const turns: ChatMsg[] = [...h, { role: "user", content: handoffMessage(handoff as unknown as Handoff, workSoFar(h).request, prettyModel(model)) }];
+      patchSession(sid, (x) => ({ ...x, history: turns }));
+      persistNow();
+      return startRun(sid, mid, turns, { ...opts, players: undefined, takeover });
+    }
+    set({ running: null, hud: { ...finalSnap, active: false, phase: "idle" } });
     if (buddy) {
       patchSession(sid, (x) => (x.buddy ? { ...x, buddy: { ...x.buddy, lastRunAt: Date.now() } } : x));
       if (buddy.remote) {
         const text = finalTextOf(get().sessions.find((x) => x.id === sid)?.messages.find((m) => m.id === mid));
-        const head = outcome.status === "error" ? "❌ failed" : outcome.status === "awaiting" ? "⏸ waiting for you" : outcome.status === "stopped" ? "⏹ stopped" : outcome.status === "paused" ? "⏸ paused" : "✅ done";
+        const head = outcome.status === "error" ? "❌ failed" : outcome.status === "awaiting" ? "⏸ waiting for you" : outcome.status === "stopped" ? "⏹ stopped" : outcome.status === "paused" || outcome.status === "budget" ? "⏸ paused" : "✅ done";
         remoteNotify(`${buddyEmoji(buddy.icon)} ${buddy.name} — ${head}${cost != null ? ` · ${formatUsd(cost)}` : ""}${text ? `\n\n${text.slice(0, 1200)}${text.length > 1200 ? "…" : ""}` : outcome.error ? `\n\n${outcome.error}` : ""}`);
       }
       const left = steering.get(sid);
@@ -1380,6 +1537,7 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
 
   /* ----- multi-model compare: two models answer the same prompt side by side (no tools) ----- */
   async function runCompare(text: string, attachments: Attachment[]) {
+    if (budgetNow().full) return get().toast(`Not sent: ${limitText()}.`, "error");
     const session = activeSession();
     const sid = session.id;
     const { settings } = get();
@@ -1406,7 +1564,7 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
       messages: [...s.messages, userMsg, asstMsg],
       updatedAt: Date.now(),
     }));
-    const history: ChatMsg[] = [...session.history, { role: "user", content: text || "(see attachments)", attachments }];
+    const history: ChatMsg[] = shapeHistory([...session.history, { role: "user", content: text || "(see attachments)", attachments }], settings.historyLevel);
     const system = `${buildSystem({
       mode: "chat",
       textTools: false,
@@ -1456,6 +1614,7 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
           const dur = performance.now() - started;
           const genSecs = (dur - (ttft ?? 0)) / 1000;
           const cost = costOf(priceFor(slot.model, cfg.livePrices), r.usage);
+          recordSpend(cost);
           live[i] = {
             ...live[i],
             text: r.text || live[i].text,
@@ -1568,6 +1727,7 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
     panel: null,
     openFile: null,
     ledger: load<LedgerEntry[]>(KEYS.ledger, []).map((e) => (e.mode === asMode(e.mode) ? e : { ...e, mode: asMode(e.mode) })),
+    spend: normalizeSpend(load<unknown>(KEYS.spend, null)),
     running: null,
     hud: IDLE_HUD,
     hidden: isHidden(),
@@ -1678,6 +1838,13 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
     },
     setMode: (mode) => patchSession(get().activeId, (s) => ({ ...s, mode })),
     setSubagents: (on) => patchSession(get().activeId, (s) => ({ ...s, subagents: on })),
+    setTools: (names, on, sid) =>
+      patchSession(sid ?? get().activeId, (s) => {
+        const has = new Set(s.tools);
+        for (const n of names) if (on) has.add(n);
+        else has.delete(n);
+        return { ...s, tools: has.size ? [...has] : undefined };
+      }),
 
     /* ---------- agent ---------- */
     send: async (raw, attachments) => {
@@ -1991,6 +2158,7 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
       if (get().running) return;
       if (busyInTerminal()) return;
       if (session.history.length < 3) return get().toast("Nothing to compact yet.", "info");
+      if (budgetNow().full) return get().toast(`Not compacted: ${limitText()}.`, "error");
       const { settings } = get();
       const cfg = providerCfg();
       // the ACTIVE model writes the checkpoint (it knows what matters for its own continuation)
@@ -2039,6 +2207,7 @@ ${context}` : transcript }],
         const saved = Math.max(0, Math.round((before - JSON.stringify(history).length) / 3.8));
         patchSession(session.id, (s) => ({ ...s, history }));
         const price = priceFor(model, cfg.livePrices);
+        recordSpend(costOf(price, r.usage));
         patchMessage(session.id, mid, (m) => ({
           ...m,
           status: "done",
@@ -2179,6 +2348,13 @@ ${context}` : transcript }],
     /* ---------- data ---------- */
     forgetMemory: (id) => set((s) => ({ settings: { ...s.settings, memory: s.settings.memory.filter((m) => m.id !== id) } })),
     clearLedger: () => set({ ledger: [] }),
+    setBudget: (patch) =>
+      set((s) => ({
+        settings: { ...s.settings, budget: normalizeBudget({ ...s.settings.budget, ...patch }) },
+        // a first budget counts from now, and changed limits may give their notices again
+        spend: s.settings.budget.amount == null && patch.amount != null ? { ...s.spend, total: 0, since: Date.now(), told: {} } : { ...s.spend, told: {} },
+      })),
+    restartBudget: () => set({ spend: { ...NO_SPEND, since: Date.now() } }),
     /* ---------- SparkBuddy ---------- */
     setView: (v) => {
       // the Marketplace is somewhere you visit: it has no conversation, and it isn't where you start
@@ -2241,6 +2417,7 @@ ${context}` : transcript }],
         return;
       }
       const b = s.buddy;
+      if (source === "schedule" && budgetNow().full) return;
       const provider = b.provider && providerReady(b.provider) ? b.provider : st.settings.provider;
       if (!providerReady(provider)) {
         if (source === "manual") {
@@ -2435,6 +2612,7 @@ export function persistNow(): void {
   if (changed(KEYS.settings, st.settings)) save(KEYS.settings, st.settings);
   if (changed(KEYS.active, st.activeId)) save(KEYS.active, st.activeId);
   if (changed(KEYS.ledger, st.ledger)) save(KEYS.ledger, st.ledger);
+  if (changed(KEYS.spend, st.spend)) save(KEYS.spend, st.spend);
   if (changed(KEYS.artifacts, st.artifacts)) save(KEYS.artifacts, st.artifacts, 1_500_000);
   // sessions: drop attachment payloads beyond the newest sessions to respect quota
   if (changed(KEYS.sessions, st.sessions)) {
@@ -2497,7 +2675,7 @@ if (desktop)
   });
 
 useStore.subscribe((s, prev) => {
-  if (s.sessions === prev.sessions && s.settings === prev.settings && s.files === prev.files && s.ledger === prev.ledger && s.artifacts === prev.artifacts && s.activeId === prev.activeId) return;
+  if (s.sessions === prev.sessions && s.settings === prev.settings && s.files === prev.files && s.ledger === prev.ledger && s.spend === prev.spend && s.artifacts === prev.artifacts && s.activeId === prev.activeId) return;
   schedulePersist();
 });
 

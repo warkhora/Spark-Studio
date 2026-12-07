@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { CAPABILITY_LABEL, type AgentHost, type Capability, type PageResult } from "@/core/agent/executor";
-import { runAgent } from "@/core/agent/engine";
+import { runAgent, toolAccess } from "@/core/agent/engine";
 import { SUBAGENT_SYSTEM } from "@/core/agent/prompts";
 import { ORCHESTRATOR_PROMPT, runWorkers, subagentTool } from "@/core/agent/workers";
 import type { ConnectorTool } from "@/core/connectors/registry";
@@ -29,7 +29,7 @@ import { askKey, askLine, bold, clean, cyan, diff, dim, green, interactive, line
 const WEB = "https://sparkstudioai.vercel.app";
 
 /** there's no panel, browser sandbox or clipboard in a terminal */
-const NOT_HERE = ["read_preview_console", "capture_preview_screenshot", "create_artifact", "run_javascript", "download_file", "copy_to_clipboard", "inspect_image_url", "run_command", "request_permission", "remember"];
+const NOT_HERE = ["read_preview_console", "capture_preview_screenshot", "create_artifact", "run_javascript", "download_file", "copy_to_clipboard", "inspect_image_url", "request_permission", "remember"];
 
 export interface Options {
   /** accept file edits without asking */
@@ -77,6 +77,8 @@ export class Session {
   effort: Effort;
   /** big tasks may be split between several agents */
   subagents: boolean;
+  /** the tools the model has loaded in this conversation */
+  private access = toolAccess();
   private abort: AbortController | null = null;
   private allowedCommands = new Set<string>();
   private allowed = new Set<Capability>();
@@ -105,6 +107,7 @@ export class Session {
   clear(): void {
     this.history = [];
     this.messages = [];
+    this.access = toolAccess();
     this.id = uid();
     this.title = "";
     this.createdAt = Date.now();
@@ -260,23 +263,21 @@ export class Session {
 
   private tools(): Map<string, ConnectorTool> {
     const object = (properties: Record<string, unknown>, required: string[] = []) => ({ type: "object", properties, required, additionalProperties: false });
-    const run = (name: string): ConnectorTool => ({
+    const run: ConnectorTool = {
       source: "bridge",
       capability: "local_system",
       perCall: true,
       spec: {
-        name,
+        name: "run_command",
         description: `Run a shell command in the project folder (${process.platform === "win32" ? "Windows cmd.exe" : "sh"}): builds, tests, git, package managers. It must finish by itself within two minutes; use start_dev_server for servers and watchers. The user is asked first.`,
         parameters: object({ command: str("The command line."), timeout_ms: { type: "integer", description: "1000-140000, default 120000." } }, ["command"]),
         writes: true,
       },
       summary: (a) => `$ ${text(a.command)}`,
       run: (a, signal) => this.exec(text(a.command), Math.max(1000, Number(a.timeout_ms) || 120_000), signal),
-    });
+    };
     const list: ConnectorTool[] = [
-      run("run_local_command"),
-      // models without native tool calls write <run>…</run>, which arrives under this name
-      run("run_command"),
+      run,
       {
         source: "bridge",
         capability: "local_system",
@@ -426,16 +427,17 @@ export class Session {
           effort: resolveEffort(this.effort, effortSupport(kind, model, cfg)),
           textTools: shared.toolMode === "text" || (shared.toolMode === "auto" && prefersTextTools(model)),
           vision: supportsVision(model, cfg),
-          workspaceSummary: this.mode === "chat" ? "" : treeString(files, 120),
+          workspaceSummary: this.mode === "chat" ? "" : treeString(files, 60),
           diskName: path.basename(this.folder.root) || this.folder.root,
           connectorPrompt: "",
           skillsPrompt: [shared.memory.length ? `User profile (preferences):\n${shared.memory.map((m) => `- ${m}`).join("\n")}` : "", skillsPrompt(skills, rules, active)].filter(Boolean).join("\n\n"),
           skillsAvailable: skills.length > 0,
           saveSkill: false,
+          historyLevel: shared.historyLevel,
           excludeTools: split ? [...NOT_HERE, "delegate_task"] : NOT_HERE,
           terminal: [
             `You're running as the spark command line in the user's terminal, in ${this.folder.root} on ${os.type()}. File tools work on that folder directly.`,
-            this.mode === "chat" ? "" : "run_local_command runs real commands there (npm, git, tests…) and start_dev_server keeps a server running; the user approves each one.",
+            this.mode === "chat" ? "" : "run_command runs real commands there (npm, git, tests…); the user approves each one.",
             "What you write is printed in the terminal: keep it short, avoid tables and wide lines, and don't repeat file contents you have just written.",
           ]
             .filter(Boolean)
@@ -459,6 +461,7 @@ export class Session {
         outcome = await runAgent({
           ...base,
           host,
+          access: this.access,
           history: this.history,
           skillsPrompt: [split ? ORCHESTRATOR_PROMPT : "", base.skillsPrompt].filter(Boolean).join("\n\n"),
           verify: shared.autoVerify && (this.mode === "code" || this.mode === "cowork") ? () => this.verify(changed) : undefined,
@@ -593,7 +596,7 @@ export class Session {
         c.closeText();
         blocks.delete(b.id);
         // commands have printed themselves already
-        if (b.name === "run_local_command" || b.name === "run_command") return;
+        if (b.name === "run_command") return;
         const detail = b.status === "failed" ? clean(b.output ?? "").split("\n")[0].slice(0, 160) : "";
         line(`${b.status === "failed" ? red("✗") : green("✓")} ${clean(b.summary).split("\n")[0].slice(0, 160)}${detail ? ` ${dim(detail)}` : ""}`);
       }

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { cx, Segmented } from "@/ui/primitives";
+import { CliInstall } from "./CliInstall";
 import { REPO } from "./downloads";
 import { Typed, useSteps } from "./Showcase";
 
@@ -95,23 +96,29 @@ export function Terminal() {
         </div>
       </div>
 
-      <div id="install-cli" className="mt-16 grid scroll-mt-28 [&>*]:min-w-0 gap-x-16 gap-y-10 border-t border-line pt-10 sm:grid-cols-2">
+      <div id="install-cli" className="mt-16 grid scroll-mt-28 [&>*]:min-w-0 gap-x-16 gap-y-10 border-t border-line pt-10 lg:grid-cols-[1.25fr_1fr]">
         <div>
-          <h3 className="text-[19px] font-semibold tracking-[-0.01em]">If you have the app</h3>
-          <p className="site-prose mt-2">
-            Open <b>Settings</b>, <b>Desktop app</b> and press <b>Install 'spark' CLI to PATH</b>. The setup screen offers it too. Then open a new terminal and type <code>spark</code>.
-          </p>
+          <h3 className="text-[19px] font-semibold tracking-[-0.01em]">Install Spark CLI Only (No Desktop App Required)</h3>
+          <CliInstall className="mt-5 max-w-[620px]" />
         </div>
-        <div>
-          <h3 className="text-[19px] font-semibold tracking-[-0.01em]">From the source code</h3>
-          <p className="site-prose mt-2">
-            With Node.js 22 or newer. Set an API key such as <code>ANTHROPIC_API_KEY</code> first if you don't use the app.
-          </p>
+        <div className="space-y-10">
+          <div>
+            <h3 className="text-[19px] font-semibold tracking-[-0.01em]">If you have the app</h3>
+            <p className="site-prose mt-2">
+              Open <b>Settings</b>, <b>Desktop app</b> and press <b>Install 'spark' CLI to PATH</b>. The setup screen offers it too. Then open a new terminal and type <code>spark</code>.
+            </p>
+          </div>
+          <div>
+            <h3 className="text-[19px] font-semibold tracking-[-0.01em]">From the source code</h3>
+            <p className="site-prose mt-2">
+              With Node.js 22 or newer. Set an API key such as <code>ANTHROPIC_API_KEY</code> first if you don't use the app.
+            </p>
           <pre className="term mt-4 !min-h-0 !py-4">{`git clone https://github.com/${REPO}.git
 cd ${REPO.split("/")[1]}
 npm install
 npm run cli:build
 npm link`}</pre>
+          </div>
         </div>
       </div>
     </section>

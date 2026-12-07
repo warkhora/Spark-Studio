@@ -277,6 +277,8 @@ export interface Session {
   effort?: import("./effort").Effort;
   /** the agent may hand parts of its work to subagents */
   subagents?: boolean;
+  /** tools beyond the core ones: switched on in the composer, or loaded by the model */
+  tools?: string[];
   /** also open in the terminal (the `spark` command) */
   terminal?: { cwd: string | null; running: boolean };
   /** set when this session is a SparkBuddy (an autonomous agent with its own config) */

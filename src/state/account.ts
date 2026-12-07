@@ -1,6 +1,5 @@
-/* The optional Spark account: who is signed in and how sync is going.
-   Everything that needs Firebase is in ./cloud, loaded on first use. Someone who never
-   signs in never loads it. */
+/* The Spark account: who is signed in and how sync is going.
+   Everything that needs Firebase is in ./cloud, loaded on first use. */
 
 import { create } from "zustand";
 import { desktop } from "@/core/platform";

@@ -98,6 +98,9 @@ function addOpenAICacheBreakpoints(msgs: Record<string, unknown>[]) {
   };
   mark(msgs[0]);
   mark([...msgs].reverse().find((m) => m.role === "user"));
+  // in a run of tool calls, what's new is tool results
+  const last = msgs[msgs.length - 1];
+  if (last?.role === "tool") mark(last);
 }
 
 export function openAITools(tools: ToolSpec[]) {

@@ -32,6 +32,7 @@ export function EffortPill() {
   const chosen: Effort = session.effort ?? fallback;
   const effective = resolveEffort(chosen, support);
   const options: Effort[] = ["auto", ...support.levels];
+  const top = support.levels.length >= 3 ? support.levels[support.levels.length - 1] : null;
 
   return (
     <div className="relative" ref={ref}>
@@ -63,6 +64,11 @@ export function EffortPill() {
               {EFFORT_LABEL[o]}
               {o === "auto" && <span className="text-faint"> · model default{support.defaultHint ? ` (${support.defaultHint})` : ""}</span>}
             </span>
+            {o === top && (
+              <span className="flex-none rounded-full bg-warn/15 px-1.5 py-px text-[10.5px] font-medium text-warn" title="Uses noticeably more tokens than Medium">
+                {o === "max" && /claude/i.test(model) ? "~3.5x Usage" : "More usage"}
+              </span>
+            )}
             {effective === o && <IconCheck size={13} />}
           </button>
         ))}

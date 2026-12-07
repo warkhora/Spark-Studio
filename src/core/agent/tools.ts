@@ -30,33 +30,32 @@ export const TOOLS: Record<string, ToolSpec> = {
   },
   read_file: {
     name: "read_file",
-    description: "Read a file from the workspace. Returns numbered lines. Use offset/limit for large files.",
-    parameters: obj(
-      {
-        path: str("File path relative to the workspace root."),
-        offset: { type: "integer", description: "1-based start line (optional)." },
-        limit: { type: "integer", description: "Max lines to return (optional)." },
-      },
+    description: "Read a file as numbered lines (up to 400; offset and limit for more).",
+    parameters: obj({ path: { type: "string" }, offset: { type: "integer" }, limit: { type: "integer" } },
       ["path"]
     ),
   },
+  search_files: {
+    name: "search_files",
+    description: "Search file contents (text or regex). Without a query: list the files.",
+    parameters: obj({ query: { type: "string" }, path: str("Only in this folder") }),
+  },
+  discover_tools: {
+    name: "discover_tools",
+    description: "Load more tools by group. Without arguments: list what's in the groups.",
+    parameters: obj({ enable: { type: "array", items: { type: "string" } } }),
+  },
   write_file: {
     name: "write_file",
-    description: "Create or fully overwrite a file with complete contents. Never use placeholders or truncation.",
-    parameters: obj({ path: str("File path relative to the workspace root."), content: str("The COMPLETE file contents.") }, ["path", "content"]),
+    description: "Create or replace a file with its complete contents.",
+    parameters: obj({ path: { type: "string" }, content: { type: "string" } }, ["path", "content"]),
     writes: true,
   },
   edit_file: {
     name: "edit_file",
-    description:
-      "Patch an existing file by exact string replacement. old_string must match exactly once (include surrounding lines for uniqueness) unless replace_all is true. Prefer this over write_file for small changes.",
+    description: "Replace exact text in a file. old_string must occur once, unless replace_all.",
     parameters: obj(
-      {
-        path: str("File path."),
-        old_string: str("Exact text to replace."),
-        new_string: str("Replacement text."),
-        replace_all: { type: "boolean", description: "Replace every occurrence." },
-      },
+      { path: { type: "string" }, old_string: { type: "string" }, new_string: { type: "string" }, replace_all: { type: "boolean" } },
       ["path", "old_string", "new_string"]
     ),
     writes: true,
@@ -74,9 +73,8 @@ export const TOOLS: Record<string, ToolSpec> = {
   },
   run_command: {
     name: "run_command",
-    description:
-      "Run a command in the browser sandbox shell (ls, tree, cat, head, tail, wc, grep, find, touch, rm, mv, cp, echo > file, test). `test` / `npm test` runs the static verification loop. Real package managers and compilers are NOT available.",
-    parameters: obj({ command: str("The command line.") }, ["command"]),
+    description: "Run a command in the sandbox shell: ls, cat, grep, find, rm, mv, cp, echo > file, test (checks the project). No npm, compilers or servers.",
+    parameters: obj({ command: { type: "string" } }, ["command"]),
     writes: true,
   },
   run_checks: {
@@ -362,7 +360,7 @@ const MODE_TOOLS: Record<Mode, string[]> = {
   cowork: [
     "update_plan", "propose_plan", "estimate_cost", "ask_user_question",
     "list_files", "read_file", "search_code", "write_file", "diff_edit_file", "edit_file", "delete_file", "create_folder", "move_file",
-    "run_checks", "read_preview_console", "capture_preview_screenshot", "delegate_task", "request_approval", "request_permission",
+    "run_command", "run_checks", "read_preview_console", "capture_preview_screenshot", "delegate_task", "request_approval", "request_permission",
     "create_artifact", "run_javascript", "download_file", "copy_to_clipboard", "remember",
   ],
   chat: ["create_artifact", "update_plan", "run_javascript", "ask_user_question", "copy_to_clipboard", "request_permission", "remember"],
@@ -405,7 +403,7 @@ export const toolsForMode = (mode: Mode, opts: ToolOptions = {}): ToolSpec[] => 
 ];
 
 export const isAllowedInMode = (mode: Mode, name: string) =>
-  MODE_TOOLS[mode].includes(name) || WEB_TOOLS.includes(name) || PLANNING_TOOLS.includes(name) || LEGACY_TOOLS.includes(name) || name === "load_skill" || name === "save_skill";
+  MODE_TOOLS[mode].includes(name === "search_files" ? "search_code" : name) || WEB_TOOLS.includes(name) || PLANNING_TOOLS.includes(name) || LEGACY_TOOLS.includes(name) || name === "load_skill" || name === "save_skill";
 
 /** short one-line summary of a tool call for the timeline */
 export function summarizeCall(name: string, args: Record<string, unknown>): string {
@@ -416,7 +414,8 @@ export function summarizeCall(name: string, args: Record<string, unknown>): stri
     case "read_file":
       return `Read ${s("path")}`;
     case "search_code":
-      return `Search “${s("query")}”`;
+    case "search_files":
+      return s("query") ? `Search “${s("query")}”` : `List ${s("path") || "files"}`;
     case "run_command":
       return `$ ${s("command")}`;
     case "run_checks":

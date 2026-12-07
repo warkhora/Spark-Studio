@@ -52,7 +52,7 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
 
   return (
     <div className="app-bg fixed inset-0 z-[70] grid place-items-center p-6" role="dialog" aria-modal="true" aria-label="Set up Spark Studio">
-      <div className="glass relative flex h-[min(700px,100%)] w-full max-w-[980px] overflow-hidden rounded-[20px] border border-line-strong bg-panel">
+      <div className="modal-panel relative flex h-[min(700px,100%)] w-full max-w-[980px] overflow-hidden rounded-[20px] border border-line-strong bg-panel">
         <aside className="hidden w-[252px] flex-none flex-col border-r border-line p-6 sm:flex">
           <BrandLogo variant="studio" size={56} className="-ml-2" />
           <div className="mt-2 text-[17px] font-semibold tracking-tight">Spark Studio</div>

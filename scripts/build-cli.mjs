@@ -18,6 +18,8 @@ export async function buildCli() {
     target: "node20",
     charset: "utf8",
     tsconfig: "tsconfig.json",
+    // the app reads the version from here, so that it never puts an older one in its place
+    banner: { js: `#!/usr/bin/env node\n/* spark ${version} */` },
     define: { __VERSION__: JSON.stringify(version) },
     logLevel: "warning",
   });

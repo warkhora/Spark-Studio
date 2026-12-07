@@ -3,6 +3,7 @@ import type { Mode } from "@/core/types";
 import { useStore, type View } from "@/state/store";
 import { AccountPill } from "./AccountPill";
 import { BrandLogo } from "./BrandLogo";
+import { VersionBadge } from "./UpdateModal";
 import { BuddyList } from "./buddy/BuddyList";
 import { IconChart, IconChat, IconCode, IconSidebar, IconPlus, IconSettings, IconTerminal, IconTrash, IconUsers } from "./icons";
 import { switchView } from "./motion";
@@ -40,7 +41,7 @@ export function Sidebar() {
       <div className="flex h-12 items-center gap-2.5 px-4">
         <BrandLogo variant="studio" size={24} />
         <span className="text-[14px] font-semibold tracking-tight">Spark Studio</span>
-        <span className="rounded border border-line px-1.5 text-[10px] text-faint">v5.1</span>
+        <VersionBadge />
         <button onClick={toggleSidebar} className="-mr-1.5 ml-auto grid size-7 place-items-center rounded-lg text-faint transition-colors hover:bg-hover hover:text-fg" title="Hide sidebar (Ctrl+B)" aria-label="Hide sidebar">
           <IconSidebar size={15} />
         </button>
