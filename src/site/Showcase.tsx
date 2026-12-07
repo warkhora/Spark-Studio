@@ -1,20 +1,19 @@
-/* The interactive 5-mode showcase: a working miniature of the app's window. Nothing
+/* The interactive showcase: a working miniature of the app's window. Nothing
    here calls an AI model; every reply is a script, and the controls really work. */
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { IconBot, IconChat, IconCheck, IconCode, IconFile, IconFolder, IconGlobe, IconMap, IconPause, IconPlay, IconRefresh, IconSend, IconUsers } from "@/ui/icons";
+import { IconBot, IconChat, IconCheck, IconCode, IconFile, IconFolder, IconGlobe, IconPause, IconPlay, IconRefresh, IconSend, IconUsers } from "@/ui/icons";
 import { Select } from "@/ui/pickers";
 import { cx, Segmented, Toggle } from "@/ui/primitives";
 import { Logo, useReducedMotion } from "./common";
 
-type ModeId = "chat" | "code" | "plan" | "cowork" | "buddy";
+type ModeId = "chat" | "code" | "cowork" | "buddy";
 
 const MODES: { id: ModeId; name: string; icon: typeof IconChat; line: string; title: string; view: (p: ViewProps) => ReactNode }[] = [
   { id: "chat", name: "Chat", icon: IconChat, line: "Ask anything, and switch models without starting over.", title: "Pricing question", view: ChatView },
   { id: "code", name: "Code", icon: IconCode, line: "Say what to change. See the edit and the running app side by side.", title: "Focus timer", view: CodeView },
-  { id: "plan", name: "Plan", icon: IconMap, line: "Agree on the approach before anything gets built.", title: "Team accounts", view: PlanView },
-  { id: "cowork", name: "Cowork", icon: IconUsers, line: "Hand over a messy folder and get back finished work.", title: "Sort Downloads", view: CoworkView },
-  { id: "buddy", name: "SparkBuddy", icon: IconBot, line: "Agents that work on a schedule and check in on your phone.", title: "SparkBuddy", view: BuddyView },
+  { id: "cowork", name: "Cowork", icon: IconUsers, line: "Hand over a big job. It asks what matters, shows you a plan, then does the work.", title: "Sort Downloads", view: CoworkView },
+  { id: "buddy", name: "SparkBuddy and teams", icon: IconBot, line: "Agents that work on a schedule, or as a team of specialists that check each other.", title: "SparkBuddy", view: BuddyView },
 ];
 
 interface ViewProps {
@@ -131,7 +130,7 @@ export function Showcase() {
     <section id="modes" data-demo={mode} className="relative scroll-mt-20 pb-8">
       <div className="demo-field" aria-hidden />
       <div className="site-wrap relative">
-        <h2 className="sr-only">See the five modes</h2>
+        <h2 className="sr-only">See it working</h2>
         <div className="flex justify-center">
           <div className="demo-tabs site-glass" role="tablist" aria-label="Modes" onKeyDown={onKey}>
             {MODES.map((x) => (
@@ -431,159 +430,99 @@ function MiniTimer({ upgraded }: { upgraded: boolean }) {
   );
 }
 
-/* ---------------- Plan ---------------- */
+/* ---------------- Cowork: it plans, you agree, it does it ---------------- */
 
-const ANSWERS = [
-  { id: "owners", label: "Only owners", desc: "Safest, a little slower", field: "owner", task: "Show the invite button to owners only" },
-  { id: "members", label: "Any member", desc: "Teams grow on their own", field: "member", task: "Let every member invite, and tell the owner" },
-  { id: "link", label: "Anyone with a link", desc: "Fastest to share", field: "link", task: "Create invite links that expire after 7 days" },
-] as const;
-
-function PlanView({ live }: ViewProps) {
-  const [answer, setAnswer] = useState<(typeof ANSWERS)[number] | null>(null);
-  const step = useSteps([600, 700, 600], live);
-  const after = useSteps([350, 350, 350, 350, 350], live && !!answer, answer?.id ?? "");
-  const tasks = answer ? ["Add teams and invites tables", answer.task, "Build the team settings page", "Email the invitation", "Test joining, leaving and removing"] : [];
-  return (
-    <div className="grid h-full content-start gap-5 overflow-y-auto p-4 grid-cols-[minmax(0,1fr)] sm:grid-cols-2 sm:px-7 sm:py-6">
-      <div className="space-y-4">
-        <Bubble>Plan team accounts for our app</Bubble>
-        <In show={step >= 1}>
-          <p className="text-[14.5px] leading-relaxed">I read your code. You have users but no teams, so this needs two new tables.</p>
-        </In>
-        <In show={step >= 3}>
-          <div className="rounded-[18px] border border-line-strong bg-panel/70 p-4">
-            <div className="text-[14.5px] font-medium">Who can invite people to a team?</div>
-            <div className="mt-3 space-y-1.5" role="radiogroup" aria-label="Who can invite people to a team?">
-              {ANSWERS.map((a) => {
-                const on = answer?.id === a.id;
-                return (
-                  <button
-                    key={a.id}
-                    role="radio"
-                    aria-checked={on}
-                    onClick={() => setAnswer(a)}
-                    className={cx("flex w-full items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-colors", on ? "border-fg/60 bg-tint/8" : "border-line hover:border-line-strong hover:bg-tint/4")}
-                  >
-                    <span className={cx("grid size-4.5 flex-none place-items-center rounded-full border", on ? "border-fg bg-fg text-bg" : "border-line-strong")}>{on && <IconCheck size={11} strokeWidth={3} />}</span>
-                    <span>
-                      <span className="block text-[13.5px] font-medium">{a.label}</span>
-                      <span className="block text-[12.5px] text-faint">{a.desc}</span>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </In>
-      </div>
-
-      <div className="space-y-4">
-        <In show={step >= 2}>
-          <Blueprint invite={answer?.field ?? null} />
-        </In>
-        {answer ? (
-          <div className="rounded-[18px] border border-line p-4">
-            <div className="text-[14px] font-medium">Plan</div>
-            <ol className="mt-2.5 space-y-2">
-              {tasks.slice(0, after).map((t) => (
-                <li key={t} className="demo-in flex items-start gap-2.5 text-[13.5px] leading-snug">
-                  <span className="mt-0.5">
-                    <Dot s="pending" />
-                  </span>
-                  {t}
-                </li>
-              ))}
-            </ol>
-            {after >= 5 && <div className="demo-in mt-3 text-[12.5px] text-faint">Nothing is built until you switch to Code.</div>}
-          </div>
-        ) : (
-          step >= 3 && <div className="demo-in rounded-[18px] border border-dashed border-line-strong p-5 text-[13.5px] text-muted">Pick an answer and the plan appears here.</div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function Blueprint({ invite }: { invite: string | null }) {
-  const box = (title: string, fields: string[], fresh: boolean) => (
-    <div className={cx("rounded-xl border px-3 py-2", fresh ? "border-[var(--demo)]" : "border-line-strong")}>
-      <div className="text-[13px] font-medium">{title}</div>
-      {fields.map((f) => (
-        <div key={f} className="font-mono text-[11.5px] text-faint">
-          {f}
-        </div>
-      ))}
-    </div>
-  );
-  return (
-    <div className="grid grid-cols-[1fr_20px_1fr_20px_1fr] items-center" aria-label="Users connect to teams, and teams connect to invites">
-      {box("users", ["id", "email"], false)}
-      <span className="h-px bg-line-strong" />
-      {box("teams", ["id", "name"], true)}
-      <span className="h-px bg-line-strong" />
-      {box("invites", ["team_id", invite ? `by: ${invite}` : "by: ?"], true)}
-    </div>
-  );
-}
-
-/* ---------------- Cowork ---------------- */
-
-const FILES: { name: string; to: string }[] = [
-  { name: "invoice_0417.pdf", to: "Invoices" },
-  { name: "IMG_2231.jpg", to: "Photos" },
-  { name: "Scan 3 (final).pdf", to: "Contracts" },
-  { name: "acme-bill-may.pdf", to: "Invoices" },
-  { name: "lease_signed.pdf", to: "Contracts" },
-  { name: "IMG_2240.jpg", to: "Photos" },
-  { name: "receipt-hotel.pdf", to: "Invoices" },
+type SortBy = "kind" | "month";
+const SORTS: Record<SortBy, { label: string; desc: string; folders: string[] }> = {
+  kind: { label: "By what they are", desc: "Invoices, contracts and photos", folders: ["Invoices", "Contracts", "Photos"] },
+  month: { label: "By month", desc: "April, May and June", folders: ["April", "May", "June"] },
+};
+const FILES: { name: string; kind: string; month: string }[] = [
+  { name: "invoice_0417.pdf", kind: "Invoices", month: "April" },
+  { name: "IMG_2231.jpg", kind: "Photos", month: "May" },
+  { name: "Scan 3 (final).pdf", kind: "Contracts", month: "April" },
+  { name: "acme-bill-may.pdf", kind: "Invoices", month: "May" },
+  { name: "lease_signed.pdf", kind: "Contracts", month: "June" },
+  { name: "IMG_2240.jpg", kind: "Photos", month: "June" },
+  { name: "receipt-hotel.pdf", kind: "Invoices", month: "May" },
 ];
 
 function CoworkView({ live }: ViewProps) {
-  const n = useSteps([700, ...FILES.map(() => 520), 700, 1100, 500], live);
-  const moved = Math.min(FILES.length, Math.max(0, n - 1));
+  const [by, setBy] = useState<SortBy | null>(null);
+  const [started, setStarted] = useState(false);
+  const intro = useSteps([600, 700], live);
+  const n = useSteps([700, ...FILES.map(() => 420), 700, 1100, 500], live && started);
+  const moved = started ? Math.min(FILES.length, Math.max(0, n - 1)) : 0;
   const reading = n === FILES.length + 2;
   const done = n >= FILES.length + 3;
   const pct = done ? 100 : Math.round((Math.min(n, FILES.length + 2) / (FILES.length + 3)) * 100);
-  const steps: [string, "pending" | "in_progress" | "completed"][] = [
-    ["Look at every file", n >= 1 ? "completed" : "in_progress"],
-    ["Sort into folders", n < 1 ? "pending" : moved === FILES.length ? "completed" : "in_progress"],
-    ["Read the invoices", moved < FILES.length ? "pending" : done ? "completed" : "in_progress"],
-    ["Write a summary", done ? "completed" : reading ? "in_progress" : "pending"],
-  ];
+  const folders = by ? SORTS[by].folders : [];
+  const steps: [string, "pending" | "in_progress" | "completed"][] = !by
+    ? []
+    : [
+        ["Make the three folders", !started ? "pending" : n >= 1 ? "completed" : "in_progress"],
+        ["Move the 7 files", !started || n < 1 ? "pending" : moved === FILES.length ? "completed" : "in_progress"],
+        ["Read the invoices", moved < FILES.length ? "pending" : done ? "completed" : "in_progress"],
+        ["Write a spending summary", done ? "completed" : started && reading ? "in_progress" : "pending"],
+      ];
   return (
-    <div className="grid h-full content-start gap-5 overflow-y-auto p-4 grid-cols-[minmax(0,1fr)] sm:grid-cols-[230px_minmax(0,1fr)] sm:px-7 sm:py-6">
-      <div className="space-y-5">
+    <div className="grid h-full content-start gap-5 overflow-y-auto p-4 grid-cols-[minmax(0,1fr)] sm:grid-cols-[264px_minmax(0,1fr)] sm:px-7 sm:py-6">
+      <div className="space-y-4">
         <Bubble>Sort my Downloads and total up what I've spent</Bubble>
-        <ol className="space-y-2.5">
-          {steps.map(([t, s]) => (
-            <li key={t} className={cx("flex items-center gap-2.5 text-[13.5px]", s === "pending" && "text-faint")}>
-              <Dot s={s} /> {t}
-            </li>
-          ))}
-        </ol>
-        <div>
-          <div className="h-1.5 overflow-hidden rounded-full bg-tint/10" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Progress">
-            <div className="h-full rounded-full bg-[var(--demo)] transition-[width] duration-500" style={{ width: `${pct}%` }} />
-          </div>
-          <div className="mt-1.5 text-[12.5px] tabular-nums text-faint">{done ? "Finished" : `${moved} of ${FILES.length} files sorted`}</div>
-        </div>
+        {!by ? (
+          <In show={intro >= 2}>
+            <div className="rounded-[18px] border border-line-strong bg-panel/70 p-3.5">
+              <div className="text-[14px] font-medium">How should I sort them?</div>
+              <div className="mt-2.5 space-y-1.5">
+                {(Object.keys(SORTS) as SortBy[]).map((k) => (
+                  <button key={k} onClick={() => setBy(k)} className="block w-full rounded-xl border border-line px-3 py-2 text-left transition-colors hover:border-line-strong hover:bg-tint/5">
+                    <span className="block text-[13.5px] font-medium">{SORTS[k].label}</span>
+                    <span className="block text-[12.5px] text-faint">{SORTS[k].desc}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </In>
+        ) : (
+          <>
+            <div className="demo-in">
+              <Bubble>{SORTS[by].label}</Bubble>
+            </div>
+            <div className="demo-in rounded-[18px] border border-line-strong bg-panel/70 p-3.5">
+              <div className="text-[14px] font-medium">Plan</div>
+              <ol className="mt-2.5 space-y-2">
+                {steps.map(([t, s]) => (
+                  <li key={t} className={cx("flex items-center gap-2.5 text-[13.5px]", started && s === "pending" && "text-faint")}>
+                    <Dot s={s} /> {t}
+                  </li>
+                ))}
+              </ol>
+              {!started ? (
+                <div className="mt-3.5 flex items-center gap-3">
+                  <button onClick={() => setStarted(true)} className="flex h-8 items-center gap-1.5 rounded-lg bg-fg px-3.5 text-[13px] font-medium text-bg">
+                    <IconPlay size={10} /> Start
+                  </button>
+                  <span className="text-[12.5px] text-faint">Nothing moves until you say so</span>
+                </div>
+              ) : (
+                <div className="mt-3.5">
+                  <div className="h-1.5 overflow-hidden rounded-full bg-tint/10" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Progress">
+                    <div className="h-full rounded-full bg-[var(--demo)] transition-[width] duration-500" style={{ width: `${pct}%` }} />
+                  </div>
+                  <div className="mt-1.5 text-[12.5px] tabular-nums text-faint">{done ? "Finished" : `${moved} of ${FILES.length} files sorted`}</div>
+                </div>
+              )}
+            </div>
+          </>
+        )}
       </div>
 
       <div className="space-y-4">
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        <div className={cx("grid grid-cols-2 gap-3", by && "md:grid-cols-4")}>
           <FolderBox name="Downloads" files={FILES.slice(moved).map((f) => f.name)} muted />
-          {["Invoices", "Contracts", "Photos"].map((d) => (
-            <FolderBox
-              key={d}
-              name={d}
-              files={FILES.slice(0, moved)
-                .filter((f) => f.to === d)
-                .map((f) => f.name)}
-            />
-          ))}
+          {by && folders.map((d) => <FolderBox key={d} name={d} planned={!started} files={FILES.slice(0, moved).filter((f) => f[by] === d).map((f) => f.name)} />)}
         </div>
-        <In show={done}>
+        <In show={started && done}>
           <div className="rounded-[18px] border border-line-strong bg-panel/70 p-4">
             <div className="flex items-center gap-2 text-[13px] font-medium">
               <IconFile size={14} className="text-faint" /> Spending summary.md
@@ -608,7 +547,7 @@ function CoworkView({ live }: ViewProps) {
             </div>
           </div>
         </In>
-        <In show={moved === FILES.length && !done}>
+        <In show={started && moved === FILES.length && !done}>
           <span className="shimmer text-[13.5px]">Reading 3 invoices</span>
         </In>
       </div>
@@ -616,9 +555,9 @@ function CoworkView({ live }: ViewProps) {
   );
 }
 
-function FolderBox({ name, files, muted }: { name: string; files: string[]; muted?: boolean }) {
+function FolderBox({ name, files, muted, planned }: { name: string; files: string[]; muted?: boolean; planned?: boolean }) {
   return (
-    <div className={cx("min-h-[148px] rounded-xl border p-2.5", muted ? "border-dashed border-line-strong" : "border-line")}>
+    <div className={cx("min-h-[148px] rounded-xl border p-2.5 transition-opacity", muted || planned ? "border-dashed border-line-strong" : "border-line", planned && "demo-in opacity-60")}>
       <div className="flex items-center gap-1.5 text-[12.5px] font-medium">
         <IconFolder size={13} className="text-faint" /> {name}
         {files.length > 0 && <span className="ml-auto font-normal tabular-nums text-faint">{files.length}</span>}
@@ -634,7 +573,121 @@ function FolderBox({ name, files, muted }: { name: string; files: string[]; mute
   );
 }
 
-/* ---------------- SparkBuddy ---------------- */
+/* ---------------- SparkBuddy and Agent Teams ---------------- */
+
+function BuddyView({ live }: ViewProps) {
+  const [tab, setTab] = useState<"one" | "team">("one");
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex-none px-4 pt-4 sm:px-6">
+        <Segmented
+          size="sm"
+          value={tab}
+          onChange={setTab}
+          options={[
+            { value: "one", label: "SparkBuddies" },
+            { value: "team", label: "Agent Team" },
+          ]}
+        />
+      </div>
+      <div className="min-h-0 flex-1">{tab === "one" ? <SoloView live={live} /> : <TeamView live={live} />}</div>
+    </div>
+  );
+}
+
+type Flow = "sequence" | "parallel";
+type AgentState = "pending" | "in_progress" | "completed";
+interface Moment {
+  wait: number;
+  /** for each agent: how it stands and what it's doing */
+  at: [AgentState, string][];
+}
+const P: [AgentState, string] = ["pending", "Waiting"];
+const TEAMS: Record<Flow, { name: string; task: string; agents: string[]; play: Moment[]; result: [string, string] }> = {
+  sequence: {
+    name: "Build crew",
+    task: "Build a sign-up form for the newsletter",
+    agents: ["Architect", "Builder", "QA Reviewer"],
+    play: [
+      { wait: 900, at: [["in_progress", "Reading the project"], P, P] },
+      { wait: 1300, at: [["in_progress", "Writing docs/design.md"], P, P] },
+      { wait: 1400, at: [["completed", "One form, one table, one email"], ["in_progress", "Writing SignUp.jsx"], P] },
+      { wait: 1400, at: [["completed", "One form, one table, one email"], ["in_progress", "Running the preview"], P] },
+      { wait: 1500, at: [["completed", "One form, one table, one email"], ["completed", "The form works"], ["in_progress", "Trying to break it"]] },
+      { wait: 1900, at: [["completed", "One form, one table, one email"], ["in_progress", "Fixing: an empty email was accepted"], ["pending", "Sent it back once"]] },
+      { wait: 1400, at: [["completed", "One form, one table, one email"], ["completed", "Checks the email now"], ["in_progress", "Trying again"]] },
+      { wait: 0, at: [["completed", "One form, one table, one email"], ["completed", "Checks the email now"], ["completed", "Approved"]] },
+    ],
+    result: ["The sign-up form is ready", "It refuses addresses that can't be right, thanks people by name, and passed every check."],
+  },
+  parallel: {
+    name: "Research desk",
+    task: "Should a team of 12 try a four-day week?",
+    agents: ["Facts", "Other side", "Practice"],
+    play: [
+      { wait: 1200, at: [["in_progress", "Searching the web"], ["in_progress", "Searching the web"], ["in_progress", "Searching the web"]] },
+      { wait: 1300, at: [["in_progress", "Reading a trial's report"], ["in_progress", "Looking for teams that went back"], ["in_progress", "Reading what managers wrote"]] },
+      { wait: 1300, at: [["completed", "4 sources"], ["in_progress", "Comparing support teams"], ["in_progress", "Adding up the costs"]] },
+      { wait: 1200, at: [["completed", "4 sources"], ["completed", "3 sources"], ["in_progress", "Adding up the costs"]] },
+      { wait: 0, at: [["completed", "4 sources"], ["completed", "3 sources"], ["completed", "5 sources"]] },
+    ],
+    result: ["Try it for three months", "Start with the teams that don't answer phones. The report weighs both sides and links its 12 sources."],
+  },
+};
+
+function TeamView({ live }: ViewProps) {
+  const [flow, setFlow] = useState<Flow>("sequence");
+  const t = TEAMS[flow];
+  const n = useSteps(
+    t.play.slice(0, -1).map((m) => m.wait),
+    live,
+    flow
+  );
+  const now = t.play[Math.min(n, t.play.length - 1)];
+  const done = n >= t.play.length - 1;
+  return (
+    <div className="h-full space-y-4 overflow-y-auto p-4 sm:px-6 sm:py-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <span className="flex items-center gap-2.5 text-[14.5px] font-medium">
+          <Logo variant="buddy" size={26} /> {t.name}
+        </span>
+        <Segmented<Flow>
+          size="sm"
+          value={flow}
+          onChange={setFlow}
+          options={[
+            { value: "sequence", label: "One after another" },
+            { value: "parallel", label: "At the same time" },
+          ]}
+        />
+      </div>
+      <Bubble>{t.task}</Bubble>
+      <div className="overflow-hidden rounded-[18px] border border-line-strong bg-panel/70">
+        <div className="flex justify-between px-4 py-2.5 text-[13px]">
+          <span className="font-medium">{t.name}</span>
+          <span className="tabular-nums text-faint">{done ? `${t.agents.length} agents` : `${now.at.filter(([s]) => s === "completed").length} of ${t.agents.length} done`}</span>
+        </div>
+        <ul>
+          {t.agents.map((a, i) => {
+            const [s, what] = now.at[i];
+            return (
+              <li key={a} className="flex items-center gap-3 border-t border-line px-4 py-3 text-[13.5px]">
+                <Dot s={s} />
+                <span className="w-[104px] flex-none font-medium">{a}</span>
+                <span className={cx("min-w-0 flex-1 truncate", s === "in_progress" ? "shimmer" : "text-faint")}>{what}</span>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+      <In show={done}>
+        <div className="text-[14.5px] leading-relaxed">
+          <b className="font-semibold">{t.result[0]}.</b> {t.result[1]}
+        </div>
+      </In>
+    </div>
+  );
+}
 
 type Sched = "15m" | "1h" | "6h" | "24h";
 const SCHED: Record<Sched, { label: string; next: string }> = {
@@ -650,7 +703,7 @@ const BUDDIES = [
 ] as const;
 type Buddy = (typeof BUDDIES)[number];
 
-function BuddyView({ live }: ViewProps) {
+function SoloView({ live }: ViewProps) {
   const [id, setId] = useState<Buddy["id"]>("inbox");
   const b = BUDDIES.find((x) => x.id === id)!;
   const [sched, setSched] = useState<Record<string, Sched>>({ inbox: "1h", watch: "6h" });

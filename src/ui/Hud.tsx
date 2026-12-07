@@ -2,7 +2,7 @@ import { formatUsd } from "@/core/pricing";
 import { prettyModel, shortOf } from "@/core/providers";
 import { selectModel, useSessionDisk, useStore } from "@/state/store";
 import { IconFolder } from "./icons";
-import { ProcessButton } from "./ProcessDrawer";
+import { TerminalButton } from "./terminal/TerminalPanel";
 import { cx, formatDuration, formatTokens } from "./primitives";
 
 /** Bottom telemetry bar — samples the live meter on a worker tick. */
@@ -55,7 +55,7 @@ export function Hud() {
         </span>
       )}
 
-      <ProcessButton />
+      <TerminalButton />
 
       {disk.connected && (
         <span className="flex items-center gap-1.5">

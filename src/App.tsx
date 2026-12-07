@@ -6,7 +6,9 @@ import { Thread } from "./ui/chat/Thread";
 import { Composer } from "./ui/Composer";
 import { Hud } from "./ui/Hud";
 import { IconX } from "./ui/icons";
-import { ProcessDrawer } from "./ui/ProcessDrawer";
+import { MarketPage } from "./ui/market/MarketPage";
+import { PublishModal } from "./ui/market/PublishModal";
+import { TerminalPanel } from "./ui/terminal/TerminalPanel";
 import { BrandLogo, BuddyAvatar } from "./ui/BrandLogo";
 import { Button, cx } from "./ui/primitives";
 import { SettingsModal } from "./ui/SettingsModal";
@@ -19,6 +21,7 @@ import { UsageModal } from "./ui/UsageModal";
 import { SetupWizard, setupPending } from "./ui/SetupWizard";
 import { useBuilder } from "./state/builder";
 import { startAccount } from "./state/account";
+import { startCliSync } from "./state/cliSync";
 import { useStore } from "./state/store";
 
 export default function App() {
@@ -28,6 +31,8 @@ export default function App() {
 
   // a saved sign-in: reconnect and sync (nothing loads when signed out)
   useEffect(startAccount, []);
+  // conversations shared with the `spark` command
+  useEffect(startCliSync, []);
 
   // Local Bridge status pill: poll while enabled (cheap GET /info on 127.0.0.1)
   const bridgeOn = useStore((s) => s.settings.connectors.bridge.enabled && !!s.settings.connectors.bridge.token.trim());
@@ -67,8 +72,11 @@ export default function App() {
       <LayoutMotion />
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <Sidebar />
+        <div className="flex min-w-0 flex-1 flex-col">
         <SplitWorkspace>
-          {view === "buddy" ? (
+          {view === "market" ? (
+            <MarketPage />
+          ) : view === "buddy" ? (
             <BuddyPage />
           ) : (
             <>
@@ -78,11 +86,13 @@ export default function App() {
             </>
           )}
         </SplitWorkspace>
+        <TerminalPanel />
+        </div>
       </div>
-      <ProcessDrawer />
       <Hud />
       <SettingsModal />
       <UsageModal />
+      <PublishModal />
       {setup && <SetupWizard onDone={() => setSetup(false)} />}
       <Toasts quiet={setup} />
     </div>

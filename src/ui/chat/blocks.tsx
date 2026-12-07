@@ -21,6 +21,8 @@ export function PlanChecklist({ steps, title, live = true }: { steps: PlanStep[]
   const failed = steps.filter((s) => s.status === "failed").length;
   // a plan emitted during a live reply flows in step by step; history renders instantly
   const [animate] = useState(live);
+  // "after 2" only makes sense when you can see which one is 2
+  const numbered = steps.some((s) => s.after?.length);
   return (
     <div className="my-3 border-l border-line pl-4">
       <div className="flex items-center gap-2 text-[12px] text-faint mb-2">
@@ -41,6 +43,7 @@ export function PlanChecklist({ steps, title, live = true }: { steps: PlanStep[]
               {/* a finished turn never spins: stale in-progress steps show as not done */}
               <StepDot status={!live && s.status === "in_progress" ? "pending" : s.status} />
             </span>
+            {numbered && <span className="w-3.5 flex-none text-right text-[12px] leading-[20px] tabular-nums text-dim">{i + 1}</span>}
             <span
               className={cx(
                 "text-[13.5px] transition-colors duration-300",
@@ -51,6 +54,8 @@ export function PlanChecklist({ steps, title, live = true }: { steps: PlanStep[]
               )}
             >
               {s.title}
+              {!!s.after?.length && s.status === "pending" && <span className="ml-2 whitespace-nowrap text-[11.5px] text-dim">after {s.after.join(", ")}</span>}
+              {s.detail && s.status !== "completed" && <span className="block text-[12px] font-normal leading-snug text-faint">{s.detail}</span>}
             </span>
           </li>
         ))}
@@ -142,7 +147,7 @@ function DiffToggle({ diff }: { diff: string }) {
   );
 }
 
-function DiffView({ lines }: { lines: string[] }) {
+export function DiffView({ lines }: { lines: string[] }) {
   return (
     <div className="diff-view fade-in basis-full" role="region" aria-label="Diff">
       {lines.map((l, i) => {

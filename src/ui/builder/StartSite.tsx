@@ -1,10 +1,11 @@
 import { useState } from "react";
 import type { ProcInfo } from "@/core/connectors/bridge";
 import { useProcesses } from "@/state/processes";
+import { useTerminal } from "@/state/terminal";
 import { useStore } from "@/state/store";
 import { IconPlay } from "../icons";
 import { Button, inputCls, cx } from "../primitives";
-import { askSpark } from "./Builder";
+import { askSpark } from "./ask";
 
 const IDEAS: [label: string, prompt: string][] = [
   ["Landing page", "Build a landing page for a small coffee roastery called Nordlys: what they roast, how to order, opening hours and where to find them."],
@@ -79,8 +80,8 @@ export function StartSite({ framework, servers, onServer }: { framework: string 
               </Button>
             ))}
             {framework && online && (
-              <Button onClick={() => setOpen(true)}>
-                <IconPlay size={11} /> Open running processes
+              <Button onClick={() => (useTerminal.getState().setTab("processes"), setOpen(true))}>
+                <IconPlay size={11} /> Open Processes
               </Button>
             )}
           </div>

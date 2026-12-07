@@ -14,14 +14,15 @@ import { connectedProviders } from "../ComposerExtras";
 import { IconX } from "../icons";
 import { cx, DraftInput, DraftTextarea, Field, inputCls, Segmented, Toggle } from "../primitives";
 import { SCHEDULE_LABEL } from "./common";
+import { TeamTab } from "./TeamTab";
 
-type Tab = "identity" | "model" | "tools" | "permissions";
+type Tab = "identity" | "team" | "model" | "tools" | "permissions";
 /** "follow the global setting" in the dropdowns */
 const GLOBAL = "__global__";
 const ICONS = [BUDDY_LOGO_ICON, "🤖", "📬", "🔍", "📰", "🛠️", "🧑‍💻", "📈", "🗂️", "🧪", "🛡️", "✍️", "⚡"];
 
 export const BuddyConfigPanel = memo(function BuddyConfigPanel({ session, onClose }: { session: Session; onClose: () => void }) {
-  const [tab, setTab] = useState<Tab>("identity");
+  const [tab, setTab] = useState<Tab>(session.buddy!.team ? "team" : "identity");
   return (
     <aside className="buddy-config flex w-[360px] flex-none flex-col border-l border-line bg-panel" aria-label="SparkBuddy settings">
       <header className="flex h-12 flex-none items-center gap-2 border-b border-line px-4">
@@ -37,6 +38,7 @@ export const BuddyConfigPanel = memo(function BuddyConfigPanel({ session, onClos
           onChange={setTab}
           options={[
             { value: "identity", label: "Identity" },
+            ...(session.buddy!.team ? [{ value: "team" as const, label: "Team" }] : []),
             { value: "model", label: "Model" },
             { value: "tools", label: "Tools" },
             { value: "permissions", label: "Rules" },
@@ -45,6 +47,7 @@ export const BuddyConfigPanel = memo(function BuddyConfigPanel({ session, onClos
       </div>
       <div key={tab} className="tab-in min-h-0 flex-1 overflow-y-auto px-4 py-4">
         {tab === "identity" && <IdentityTab sid={session.id} b={session.buddy!} />}
+        {tab === "team" && session.buddy!.team && <TeamTab sid={session.id} team={session.buddy!.team} />}
         {tab === "model" && <ModelTab sid={session.id} b={session.buddy!} />}
         {tab === "tools" && <ToolsTab session={session} />}
         {tab === "permissions" && <PermsTab sid={session.id} b={session.buddy!} />}

@@ -14,7 +14,7 @@
 import { streamTurn, type Effort } from "../llm/client";
 import { LlmError } from "../llm/errors";
 import type { ProviderConfig } from "../providers";
-import { meter } from "../runtime/meter";
+import { meter as appMeter, type LiveMeter } from "../runtime/meter";
 import { sleep } from "../runtime/clock";
 import type { Attachment, Block, ChatMsg, Mode, ProviderId, Source, ToolCall, Usage } from "../types";
 import { executeTool, type AgentHost, type FileBlockMap } from "./executor";
@@ -47,6 +47,8 @@ export interface RunParams {
   diskName: string | null;
   /** connectors section for the system prompt (tools come from host.connectorTools) */
   connectorPrompt: string;
+  /** instructions that can change while the agent works (the 3D sandbox being switched on) */
+  livePrompt?: () => string;
   /** project rules + skill index + active skill instructions */
   skillsPrompt: string;
   /** offer load_skill */
@@ -59,6 +61,8 @@ export interface RunParams {
   maxSteps?: number;
   /** SparkBuddy steering: messages the user sent while this run was working */
   drainSteering?: () => string[];
+  /** where to count tokens (subagents have their own) */
+  meter?: LiveMeter;
   /** tools this host can't offer (the terminal has no preview) */
   excludeTools?: string[];
   /** the spark CLI: what to tell the model about where it runs */
@@ -84,7 +88,7 @@ export interface RunOutcome {
   pendingAsk?: string;
 }
 
-const MAX_STEPS: Record<Mode, number> = { code: 48, cowork: 32, plan: 20, chat: 8 };
+const MAX_STEPS: Record<Mode, number> = { code: 48, cowork: 48, chat: 8 };
 /** how often a run may be sent back to fix what verification found */
 const MAX_VERIFY = 3;
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -93,6 +97,8 @@ const FILE_TOOLS = new Set(["write_file", "edit_file", "diff_edit_file"]);
 
 export async function runAgent(p: RunParams): Promise<RunOutcome> {
   const history = [...p.history];
+  const meter = p.meter ?? appMeter;
+  const maxSteps = p.maxSteps ?? MAX_STEPS[p.mode];
   let textTools = p.textTools;
   let noServerTools = false;
   let effort = p.effort;
@@ -110,13 +116,12 @@ export async function runAgent(p: RunParams): Promise<RunOutcome> {
       diskName: p.diskName,
       webSearch: p.webTools || (p.webSearch && !noServerTools),
       connectors: p.connectorPrompt,
-      skills: p.skillsPrompt,
+      skills: [p.skillsPrompt, p.livePrompt?.() ?? ""].filter(Boolean).join("\n\n"),
       terminal: p.terminal,
     });
-  const connectorSpecs = [...p.host.connectorTools.values()].map((t) => t.spec);
   let sys = system();
 
-  while (steps < (p.maxSteps ?? MAX_STEPS[p.mode])) {
+  while (steps < maxSteps) {
     if (p.signal.aborted) return { status: "stopped", steps };
     // live steering: fold what the user typed mid-run into the newest turn (a new
     // user message after tool results would break some wire formats)
@@ -130,6 +135,7 @@ export async function runAgent(p: RunParams): Promise<RunOutcome> {
       p.onHistory(history);
     }
     steps++;
+    if (p.livePrompt) sys = system();
     meter.startStep();
     meter.label = steps === 1 ? "Thinking…" : "Continuing…";
 
@@ -194,7 +200,7 @@ export async function runAgent(p: RunParams): Promise<RunOutcome> {
             history,
             tools: textTools
               ? []
-              : toolsForMode(p.mode, { web: p.webTools, memory: p.memoryEnabled, skills: p.skillsAvailable, saveSkill: p.saveSkill, planning: p.planning, extra: connectorSpecs }).filter((t) => !p.excludeTools?.includes(t.name)),
+              : toolsForMode(p.mode, { web: p.webTools, memory: p.memoryEnabled, skills: p.skillsAvailable, saveSkill: p.saveSkill, planning: p.planning, extra: [...p.host.connectorTools.values()].map((t) => t.spec) }).filter((t) => !p.excludeTools?.includes(t.name)),
             webSearch: p.webSearch,
             noServerTools,
             vision: p.vision,
@@ -358,6 +364,6 @@ export async function runAgent(p: RunParams): Promise<RunOutcome> {
     meter.label = "Continuing…";
   }
 
-  p.onNotice("warn", `Stopped after ${MAX_STEPS[p.mode]} agent steps. Send “continue” to keep going.`);
+  p.onNotice("warn", `Stopped after ${maxSteps} agent steps. Send “continue” to keep going.`);
   return { status: "done", steps };
 }

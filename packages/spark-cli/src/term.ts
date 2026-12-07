@@ -247,6 +247,17 @@ export function watchKeys(onStop: () => void): () => void {
 
 const PASTED = "↵";
 
+let asking: readline.Interface | null = null;
+
+/** something happened while the user is typing: it goes above what they type */
+export function interject(text: string): void {
+  if (!asking) return line(text);
+  readline.cursorTo(out, 0);
+  readline.clearScreenDown(out);
+  out.write(`${text}\n\n`);
+  asking.prompt(true);
+}
+
 /** one line of input; null when the user is done (Ctrl+C, Ctrl+D) */
 export function askLine(prompt: string, opts: { history?: string[]; complete?: (line: string) => string[] } = {}): Promise<string | null> {
   if (!atStart) line();
@@ -264,6 +275,7 @@ export function askLine(prompt: string, opts: { history?: string[]; complete?: (
       historySize: 200,
       completer: opts.complete ? (l: string) => [opts.complete!(l), l] : undefined,
     });
+    asking = rl;
     let answer: string | null = null;
     rl.on("SIGINT", () => {
       // the first Ctrl+C clears what was typed
@@ -275,6 +287,7 @@ export function askLine(prompt: string, opts: { history?: string[]; complete?: (
       } else rl.close();
     });
     rl.on("close", () => {
+      asking = null;
       release();
       if (answer === null) out.write("\n");
       atStart = true;

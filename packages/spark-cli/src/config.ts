@@ -17,6 +17,7 @@ export interface Choices {
   provider?: string;
   model?: string;
   mode?: Mode;
+  subagents?: boolean;
   effort?: Effort;
 }
 

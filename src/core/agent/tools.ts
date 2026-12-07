@@ -148,9 +148,23 @@ export const TOOLS: Record<string, ToolSpec> = {
   propose_plan: {
     name: "propose_plan",
     description:
-      "Finalize the implementation plan. Shows the user a 'Commit Plan to Execution' button that hands these steps to Code mode. Call once, at the end of planning.",
+      "Show the user a blueprint for a large task, with a button that starts it. Put the reasoning (goal, approach, files, risks) in your reply; the milestones go here. Call once, when planning is finished, then stop.",
     parameters: obj(
-      { title: str("Short plan title."), steps: { type: "array", items: { type: "string" }, description: "Ordered, concrete implementation steps." } },
+      {
+        title: str("Short plan title."),
+        steps: {
+          type: "array",
+          description: "3-12 milestones in order.",
+          items: obj(
+            {
+              title: str("Short imperative milestone."),
+              detail: str("What is true when it's done (one line)."),
+              after: { type: "array", items: { type: "integer" }, description: "1-based numbers of the steps that must be finished first. Leave out when it can start right away." },
+            },
+            ["title"]
+          ),
+        },
+      },
       ["title", "steps"]
     ),
   },
@@ -346,13 +360,10 @@ const MODE_TOOLS: Record<Mode, string[]> = {
     "download_file", "copy_to_clipboard", "request_permission", "remember",
   ],
   cowork: [
-    "update_plan", "list_files", "read_file", "search_code", "write_file", "diff_edit_file", "edit_file", "delete_file", "create_folder", "move_file",
-    "read_preview_console", "capture_preview_screenshot", "delegate_task", "request_approval", "request_permission", "ask_user_question",
+    "update_plan", "propose_plan", "estimate_cost", "ask_user_question",
+    "list_files", "read_file", "search_code", "write_file", "diff_edit_file", "edit_file", "delete_file", "create_folder", "move_file",
+    "run_checks", "read_preview_console", "capture_preview_screenshot", "delegate_task", "request_approval", "request_permission",
     "create_artifact", "run_javascript", "download_file", "copy_to_clipboard", "remember",
-  ],
-  plan: [
-    "update_plan", "list_files", "read_file", "search_code", "read_preview_console", "capture_preview_screenshot", "ask_user_question",
-    "estimate_cost", "propose_plan", "run_javascript", "request_permission", "remember",
   ],
   chat: ["create_artifact", "update_plan", "run_javascript", "ask_user_question", "copy_to_clipboard", "request_permission", "remember"],
 };

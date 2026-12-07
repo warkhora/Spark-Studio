@@ -12,15 +12,15 @@ import { kindOf, prettyModel } from "@/core/providers";
 import type { Mode } from "@/core/types";
 import { Config, loadHistory, NO_PROVIDER, saveHistory } from "./config";
 import { openFolder, Session } from "./session";
-import { askLine, atKeyboard, bold, clean, cyan, dim, interactive, line, readAll, red, yellow } from "./term";
+import * as shared from "../../spark-bridge/sessions.js";
+import { askLine, atKeyboard, bold, clean, cyan, dim, interactive, interject, line, readAll, red, yellow } from "./term";
 
 declare const __VERSION__: string;
 
 const MODES: Record<Mode, string> = {
   code: "writes and edits files, runs commands",
   chat: "answers questions, changes nothing",
-  plan: "reads the project and proposes a plan, changes nothing",
-  cowork: "documents, files and research",
+  cowork: "plans big tasks with you, then carries them out",
 };
 const isMode = (s: string): s is Mode => Object.hasOwn(MODES, s);
 const isEffort = (s: string): s is Effort => Object.hasOwn(EFFORT_LABEL, s);
@@ -32,9 +32,11 @@ const HELP = `${bold("spark")}  Spark Studio in the terminal
   git diff | spark "review this"     use what another program prints
 
   -m, --model <name>      model for this run, for example opus or anthropic:claude-opus-5-5
-      --mode <mode>       code, chat, plan or cowork
+      --mode <mode>       code, chat or cowork
       --effort <level>    auto, low, medium, high…
   -C, --cwd <folder>      work in another folder
+  -c, --continue          carry on with the last conversation in this folder
+  -r, --resume            choose an earlier conversation, also one from the Spark Studio app
   -y, --yes               accept file edits without asking
       --allow-commands    run commands without asking (only where you trust the project)
       --models            list the models you can use
@@ -42,10 +44,10 @@ const HELP = `${bold("spark")}  Spark Studio in the terminal
   -v, --version
   -h, --help
 
-In a conversation: /mode  /model  /effort  /status  /clear  /help  /exit
+In a conversation: /resume  /mode  /model  /effort  /subagents  /status  /clear  /help  /exit
 Ctrl+C stops what Spark is doing.`;
 
-const COMMANDS = ["/mode", "/model", "/effort", "/status", "/clear", "/help", "/exit"];
+const COMMANDS = ["/resume", "/mode", "/model", "/effort", "/subagents", "/status", "/clear", "/help", "/exit"];
 
 const short = (p: string) => (p === os.homedir() || p.startsWith(os.homedir() + path.sep) ? `~${p.slice(os.homedir().length)}` : p);
 
@@ -91,6 +93,49 @@ function setModel(config: Config, wanted: string, keep: boolean): boolean {
   return true;
 }
 
+/* ---------------- conversations ---------------- */
+
+const same = (a: string | null, b: string) => !!a && path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+const ago = (t: number) => {
+  const m = Math.round((Date.now() - t) / 60_000);
+  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
+};
+
+/** the end of a conversation, to remember where it was */
+function recap(session: Session, messages = session.messages.slice(-4)): string {
+  return messages
+    .map((m) => {
+      if (m.role === "user") return `${cyan("›")} ${clean(m.text ?? "").slice(0, 400)}`;
+      const said = (m.blocks ?? []).flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n").trim();
+      const files = (m.blocks ?? []).filter((b) => b.type === "file" && b.status === "synced").length;
+      return [files ? dim(`  ${files} file${files === 1 ? "" : "s"} changed`) : "", clean(said).slice(-1200)].filter(Boolean).join("\n");
+    })
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/** let the user pick one; false when they don't */
+async function resume(session: Session): Promise<boolean> {
+  const all = shared.list().filter((m) => m.id !== session.id).slice(0, 15);
+  if (!all.length) return line(dim("There are no earlier conversations.")), false;
+  all.forEach((m, i) => line(`  ${cyan(String(i + 1).padStart(2))} ${clean(m.title || "Untitled").slice(0, 60)}  ${dim([ago(m.updatedAt), m.source === "app" ? "Spark Studio" : "", m.cwd && !same(m.cwd, session.folder.root) ? short(m.cwd) : "", shared.working(m) ? "running now" : ""].filter(Boolean).join(", "))}`));
+  const a = (await askLine(dim("\nNumber (Enter for none): ")))?.trim();
+  const picked = a ? all[Number(a) - 1] : undefined;
+  if (!picked) return false;
+  return open(session, picked);
+}
+
+function open(session: Session, meta: shared.SharedMeta): boolean {
+  if (shared.working(meta)) return line(yellow(`That conversation is running ${meta.by === "app" ? "in Spark Studio" : "in another terminal"} right now.`)), false;
+  const s = shared.read(meta.id);
+  if (!s) return line(red("That conversation can't be read.")), false;
+  session.adopt(s);
+  line(`\n${bold(clean(s.title || "Untitled"))} ${dim(short(session.folder.root))}\n`);
+  const r = recap(session);
+  if (r) line(r);
+  return true;
+}
+
 /** a /command typed in a conversation; "exit" ends it, false = not a command */
 async function command(input: string, config: Config, session: Session): Promise<boolean | "exit"> {
   const [name, ...rest] = input.trim().split(/\s+/);
@@ -106,10 +151,20 @@ async function command(input: string, config: Config, session: Session): Promise
       session.clear();
       line(dim("New conversation."));
       return true;
+    case "/resume":
+      await resume(session);
+      return true;
     case "/status":
       config.load();
       await showStatus(config, session);
       return true;
+    case "/subagents": {
+      if (arg && arg !== "on" && arg !== "off") return line(red("Use /subagents on or /subagents off.")), true;
+      session.subagents = arg ? arg === "on" : !session.subagents;
+      config.choose({ subagents: session.subagents });
+      line(session.subagents ? "Subagents on: big tasks are split between several agents." : "Subagents off.");
+      return true;
+    }
     case "/mode": {
       if (!arg) for (const [m, what] of Object.entries(MODES)) line(`  ${m === session.mode ? cyan(m.padEnd(7)) : m.padEnd(7)} ${dim(what)}`);
       else if (!isMode(arg)) line(red(`Modes: ${Object.keys(MODES).join(", ")}`));
@@ -157,14 +212,24 @@ async function command(input: string, config: Config, session: Session): Promise
 }
 
 async function talk(config: Config, session: Session): Promise<void> {
-  line(`${bold("Spark")} ${dim(__VERSION__)}`);
+  // a conversation picked up again already has its heading
+  const fresh = !session.messages.length;
+  if (fresh) line(`${bold("Spark")} ${dim(__VERSION__)}`);
+  else line();
   line(dim(`${config.provider ? `${clean(config.label)}, ${prettyModel(config.model)}` : "No provider"}  ${session.mode} mode  ${short(session.folder.root)}`));
   if (!config.provider) line(`\n${yellow(NO_PROVIDER)}`);
-  line(dim("Type what you want, or /help."));
+  if (fresh) line(dim("Type what you want, or /help."));
   const skills = (await session.skills()).map((s) => `/${s.name}`);
   const complete = (l: string) => (l.startsWith("/") ? (l.startsWith("/mode ") ? Object.keys(MODES).map((m) => `/mode ${m}`) : [...COMMANDS, ...skills]).filter((c) => c.startsWith(l)) : []);
   let history = loadHistory();
   let leaving = false;
+  // the same conversation, continued in the app
+  const unwatch = shared.watch("cli", (changed) => {
+    if (session.running || !changed.some((m) => m.id === session.id)) return;
+    const said = session.catchUp();
+    if (said?.length) interject(`\n${dim("In Spark Studio:")}\n${recap(session, said)}`);
+  });
+  process.on("exit", unwatch);
   for (;;) {
     line();
     const typed = await askLine(`${cyan("›")} `, { history, complete });
@@ -205,6 +270,8 @@ async function main(): Promise<number> {
         mode: { type: "string" },
         effort: { type: "string" },
         cwd: { type: "string", short: "C" },
+        continue: { type: "boolean", short: "c" },
+        resume: { type: "boolean", short: "r" },
         yes: { type: "boolean", short: "y" },
         "allow-commands": { type: "boolean" },
         models: { type: "boolean" },
@@ -251,6 +318,14 @@ async function main(): Promise<number> {
   if (!atKeyboard && !(prompt && process.env.CI)) {
     const piped = (await readAll(prompt ? 1500 : 0)).trim();
     if (piped) prompt = prompt ? `${prompt}\n\n<input>\n${piped}\n</input>` : piped;
+  }
+  if (o.continue) {
+    const last = shared.list().find((m) => same(m.cwd, session.folder.root));
+    if (!last) line(dim("There is no earlier conversation in this folder. Starting a new one."));
+    else if (!open(session, last)) return 1;
+  } else if (o.resume) {
+    if (!interactive) return console.error("--resume needs a terminal. Use --continue for the last conversation in this folder."), 2;
+    await resume(session);
   }
   if (!prompt) {
     if (!interactive) return console.error("Nothing to do. Try spark --help"), 2;

@@ -6,8 +6,8 @@ import { nativePath } from "@/core/workspace/native";
 import { useBuilder } from "@/state/builder";
 import { useProcesses } from "@/state/processes";
 import { useSessionDisk, useStore } from "@/state/store";
-import { IconDesktop, IconLink, IconPlay, IconStop, IconTerminal, IconTrash, IconX } from "./icons";
-import { Button, cx, IconButton, inputCls, usePresence } from "./primitives";
+import { IconDesktop, IconLink, IconPlay, IconStop, IconTrash } from "../icons";
+import { Button, cx, IconButton, inputCls } from "../primitives";
 
 const STATUS: Record<ProcInfo["status"], { label: string; dot: string }> = {
   running: { label: "Running", dot: "bg-ok" },
@@ -16,29 +16,8 @@ const STATUS: Record<ProcInfo["status"], { label: string; dot: string }> = {
   failed: { label: "Failed", dot: "bg-bad" },
 };
 
-/** HUD button: how many processes are running */
-export function ProcessButton() {
-  const online = useStore((s) => s.bridge.state === "online");
-  const running = useProcesses((s) => s.list.filter((p) => p.status === "running").length);
-  const open = useProcesses((s) => s.open);
-  const setOpen = useProcesses((s) => s.setOpen);
-  if (!online) return null;
-  return (
-    <button
-      onClick={() => setOpen(!open)}
-      aria-expanded={open}
-      className={cx("flex items-center gap-1.5 hover:text-fg", open ? "text-fg" : running ? "text-muted" : "")}
-      title="Dev servers and other running processes"
-    >
-      <IconTerminal size={12.5} />
-      {running ? `${running} running` : "Processes"}
-      {running > 0 && <span className="size-1.5 rounded-full bg-ok" />}
-    </button>
-  );
-}
-
 /** commands this project offers: its package.json scripts, long-running ones first */
-function useSuggestions(): string[] {
+export function useSuggestions(): string[] {
   const files = useStore((s) => s.files);
   return useMemo(() => {
     try {
@@ -54,25 +33,8 @@ function useSuggestions(): string[] {
   }, [files]);
 }
 
-export function ProcessDrawer() {
-  const open = useProcesses((s) => s.open);
-  const online = useStore((s) => s.bridge.state === "online");
-  const anyRunning = useProcesses((s) => s.list.some((p) => p.status === "running"));
-  const refresh = useProcesses((s) => s.refresh);
-  const { mounted, state } = usePresence(open && online, 220);
-
-  // quick while you're looking, slow otherwise (the agent may have started one)
-  useEffect(() => {
-    if (!online) return;
-    void refresh();
-    const t = window.setInterval(() => !document.hidden && void refresh(), open ? 900 : anyRunning ? 4000 : 10_000);
-    return () => window.clearInterval(t);
-  }, [online, open, anyRunning, refresh]);
-
-  return mounted ? <Drawer state={state} /> : null;
-}
-
-function Drawer({ state }: { state: "open" | "closing" }) {
+/** dev servers and watchers */
+export function ProcessesView() {
   const list = useProcesses((s) => s.list);
   const selected = useProcesses((s) => s.selected);
   const select = useProcesses((s) => s.select);
@@ -81,17 +43,10 @@ function Drawer({ state }: { state: "open" | "closing" }) {
   const stop = useProcesses((s) => s.stop);
   const remove = useProcesses((s) => s.remove);
   const disk = useSessionDisk();
-  const bridgeCwd = useStore((s) => s.bridge.cwd ?? null);
   const suggestions = useSuggestions();
   const [command, setCommand] = useState("");
   const current = list.find((p) => p.id === selected);
   const cwd = (disk.connected && nativePath(getSyncRoot())) || null;
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [setOpen]);
 
   const run = (c: string) => {
     if (!c.trim()) return;
@@ -100,20 +55,6 @@ function Drawer({ state }: { state: "open" | "closing" }) {
   };
 
   return (
-    <section
-      data-state={state}
-      data-from="bottom"
-      aria-label="Running processes"
-      className="drawer fixed inset-x-0 bottom-8 z-30 flex h-[min(340px,55vh)] flex-col border-t border-line-strong bg-panel shadow-[0_-24px_60px_-30px_rgba(0,0,0,0.7)]"
-    >
-      <header className="flex h-10 flex-none items-center gap-3 border-b border-line pl-4 pr-2">
-        <h2 className="text-[13px] font-medium">Running processes</h2>
-        <span className="min-w-0 truncate text-[11.5px] text-faint">in {cwd ?? bridgeCwd ?? "your home folder"}</span>
-        <div className="flex-1" />
-        <IconButton onClick={() => setOpen(false)} aria-label="Close">
-          <IconX size={15} />
-        </IconButton>
-      </header>
       <div className="flex min-h-0 flex-1">
         <div className="flex w-[300px] flex-none flex-col border-r border-line">
           <form
@@ -195,7 +136,6 @@ function Drawer({ state }: { state: "open" | "closing" }) {
           )}
         </div>
       </div>
-    </section>
   );
 }
 

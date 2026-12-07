@@ -186,7 +186,7 @@ function Breakdown({ title, rows, label }: { title: string; rows: Group[]; label
   );
 }
 
-const modeLabel = (m: Mode) => ({ code: "Code", cowork: "Cowork", plan: "Plan", chat: "Chat" })[m] ?? m;
+const modeLabel = (m: Mode) => ({ code: "Code", cowork: "Cowork", chat: "Chat" })[m] ?? m;
 
 function exportCsv(rows: LedgerEntry[]) {
   const head = ["time", "task", "mode", "provider", "model", "input", "output", "cache_read", "cache_write", "active_ms", "cost_usd"];

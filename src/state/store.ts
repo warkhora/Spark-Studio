@@ -8,6 +8,8 @@ import { create } from "zustand";
 import { runAgent } from "@/core/agent/engine";
 import type { AgentHost, Capability } from "@/core/agent/executor";
 import { buildSystem, COMPACT_PROMPT, SUBAGENT_SYSTEM } from "@/core/agent/prompts";
+import { runPlayers } from "@/core/agent/players";
+import { approved, ORCHESTRATOR_PROMPT, reportOf, REVIEW_PROMPT, runWorkers, subagentTool, TEAM_REPORTS, type WorkerContext, type WorkerModel, type WorkerSpec } from "@/core/agent/workers";
 import {
   bridgeMcpTools,
   bridgeStatus,
@@ -47,7 +49,7 @@ import { clearTick, holdWakeLock, isHidden, onVisibility, releaseWakeLock, tickI
 import { meter, type MeterSnapshot } from "@/core/runtime/meter";
 import { cliConfigOf } from "@/core/cliConfig";
 import { apiFetch, desktop } from "@/core/platform";
-import { nativePath } from "@/core/workspace/native";
+import { nativePath, reviveNative } from "@/core/workspace/native";
 import { brandIconUrl, NOTIF_PROMPTED_KEY, osNotify, requestNotifications } from "@/core/runtime/notify";
 import { BUILTIN_THEMES, normalizeCustomTheme, type CustomTheme, type ThemeId } from "@/core/theme";
 import { runJavaScript } from "@/core/runtime/sandbox";
@@ -68,7 +70,7 @@ import type {
   UiMessage,
   Usage,
 } from "@/core/types";
-import { BUDDY_SCHEDULE_MS, buddyEmoji, emptyUsage, newBuddyConfig } from "@/core/types";
+import { asMode, BUDDY_SCHEDULE_MS, buddyEmoji, emptyUsage, newBuddyConfig } from "@/core/types";
 import {
   diskSupported,
   ensurePermission,
@@ -96,6 +98,9 @@ import { MOTION_LEVELS, systemMotion, type MotionLevel } from "@/ui/motion";
 import { previewStorageKey } from "@/ui/previewBuild";
 import { probePreview, verifyWork } from "@/ui/previewProbe";
 import { useBuilder } from "./builder";
+import { useTerminal } from "./terminal";
+import { sandboxMode, sceneFrame, useSandbox, type PlaySetup } from "./sandbox";
+import { addSandboxTools, checkScene, isSceneFile } from "./sandboxTools";
 import { KEYS, load, remove, save } from "./persist";
 
 /* ---------------- types ---------------- */
@@ -106,6 +111,13 @@ export type { CustomTheme, ThemeId };
 export type SearchMode = "spark" | "provider";
 export type PermLevel = "ask" | "allow";
 export type Permissions = Record<Capability, PermLevel>;
+
+interface RunOptions {
+  activeSkills?: Skill[];
+  saveSkill?: boolean;
+  /** let these play in the 3D sandbox first; the agent then tells how it went */
+  players?: PlaySetup;
+}
 
 export interface SpendAlerts {
   /** USD thresholds; null = disabled */
@@ -191,6 +203,9 @@ interface DiskState {
   syncing: number;
 }
 
+/** what the main area shows */
+export type View = "studio" | "buddy" | "market";
+
 interface State {
   settings: Settings;
   sessions: Session[];
@@ -219,8 +234,8 @@ interface State {
   confirm: "clear" | null;
   /** bumped to force the preview iframe to reload */
   previewNonce: number;
-  /** top-level view: the Studio (chats/code/plan/cowork) or SparkBuddy (agents) */
-  view: "studio" | "buddy";
+  /** top-level view: the Studio (chat/code/cowork) or SparkBuddy (agents) */
+  view: View;
   /** the left sidebar is showing */
   sidebar: boolean;
 }
@@ -241,7 +256,10 @@ interface Actions {
   newSession(mode?: Mode): void;
   selectSession(id: string): void;
   deleteSession(id: string): void;
+  /** a new conversation that starts with these files */
+  openProject(title: string, files: Files): void;
   setMode(mode: Mode): void;
+  setSubagents(on: boolean): void;
   // agent
   send(text: string, attachments: Attachment[]): Promise<void>;
   stop(): void;
@@ -276,12 +294,16 @@ interface Actions {
   // workspace (always scoped to the active session)
   connectFolder(): Promise<void>;
   connectRecentFolder(id: string): Promise<void>;
+  /** connect a folder of this computer the user just agreed to (desktop) */
+  connectPath(path: string): Promise<void>;
   forgetRecentFolder(id: string): Promise<void>;
   disconnectFolder(): Promise<void>;
   setFileContent(path: string, content: string): void;
   clearWorkspace(): void;
   // ui
   openPanel(tab: PanelTab | null): void;
+  /** let agents play in this conversation's 3D scene */
+  startPlayers(setup: PlaySetup): void;
   openArtifact(id: string): void;
   /** open the panel on Preview and reload the latest workspace state */
   openPreview(): void;
@@ -450,7 +472,14 @@ function loadSettings(): Settings {
 function loadSessions(): { sessions: Session[]; activeId: string } {
   const sessions = load<Session[]>(KEYS.sessions, []).filter((s) => s && Array.isArray(s.messages));
   // a run interrupted by a reload / crash is resumable: its history was saved after each step
-  for (const s of sessions) for (const m of s.messages) if (m.status === "streaming") m.status = "paused";
+  for (const s of sessions) {
+    s.mode = asMode(s.mode);
+    if (s.terminal) s.terminal = { ...s.terminal, running: false };
+    for (const m of s.messages) {
+      m.mode = asMode(m.mode);
+      if (m.status === "streaming") m.status = "paused";
+    }
+  }
   if (!sessions.length) sessions.push(makeSession());
   const active = load<string>(KEYS.active, sessions[0].id);
   return { sessions, activeId: sessions.some((s) => s.id === active) ? active : sessions[0].id };
@@ -730,7 +759,27 @@ export const useStore = create<Store>()((set, get) => {
     return bridge;
   };
 
-  async function startRun(sid: string, mid: string, history: ChatMsg[], opts: { activeSkills?: Skill[]; saveSkill?: boolean } = {}) {
+  /** a provider + model choice, ready to run (a missing or unusable one falls back to the main choice) */
+  const resolveModel = (wantProvider?: string, wantModel?: string, effort?: Effort): WorkerModel & { key: ProviderKey } => {
+    const st = get();
+    const key: ProviderKey = wantProvider && providerReady(wantProvider) ? wantProvider : st.settings.provider;
+    const kind = kindOf(key);
+    const config = providerCfg(key);
+    const model = (wantProvider === key && wantModel) || (key === st.settings.provider ? currentModel() : st.settings.models[key] || modelListFor(kind, config)[0]?.id || "");
+    return {
+      key,
+      provider: kind,
+      providerName: labelOf(key, config),
+      config,
+      model,
+      price: priceFor(model, config.livePrices),
+      effort: resolveEffort(effort ?? st.settings.effort, effortSupport(kind, model, config)),
+      textTools: st.settings.toolMode === "text" || (st.settings.toolMode === "auto" && prefersTextTools(model)),
+      vision: supportsVision(model, config),
+    };
+  };
+
+  async function startRun(sid: string, mid: string, history: ChatMsg[], opts: RunOptions = {}) {
     if (get().settings.connectors.bridge.enabled || get().settings.connectors.mcp.some((m) => m.enabled && !m.tools)) {
       set({ running: sid });
       patchMessage(sid, mid, (m) => ({ ...m, status: "streaming" }));
@@ -740,16 +789,9 @@ export const useStore = create<Store>()((set, get) => {
     const session = st.sessions.find((s) => s.id === sid)!;
     const buddy = session.buddy;
     // a SparkBuddy may pin its own provider + model (falls back to the global choice)
-    const provider: ProviderKey = buddy?.provider && providerReady(buddy.provider) ? buddy.provider : st.settings.provider;
-    const kind = kindOf(provider);
-    const cfg = providerCfg(provider);
-    const model =
-      (buddy?.provider === provider && buddy.model) ||
-      (provider === st.settings.provider ? currentModel() : st.settings.models[provider] || modelListFor(kind, cfg)[0]?.id || "");
-    const price = priceFor(model, cfg.livePrices);
+    const main = resolveModel(buddy?.provider, buddy?.model, buddy?.effort ?? session.effort);
+    const { key: provider, provider: kind, config: cfg, model, price, vision } = main;
     const mode = session.mode;
-    const vision = supportsVision(model, cfg);
-    const textTools = st.settings.toolMode === "text" || (st.settings.toolMode === "auto" && prefersTextTools(model));
     const runStarted = performance.now();
 
     controller = new AbortController();
@@ -789,7 +831,7 @@ export const useStore = create<Store>()((set, get) => {
     const grantedThisPrompt = new Set<Capability>();
 
     // ---- connectors (GitHub, Supabase, remote MCP, Local Bridge) ----
-    const regCtx = { connectors: buddy ? scopeConnectors(st.settings.connectors, buddy) : st.settings.connectors, bridge: st.bridge, mode, folder: diskOwnedBy(sid) ? nativePath(getSyncRoot()) : null, onServer: (url: string) => useBuilder.getState().showServer(sid, url) };
+    const regCtx = { connectors: buddy ? scopeConnectors(st.settings.connectors, buddy) : st.settings.connectors, bridge: st.bridge, mode, folder: diskOwnedBy(sid) ? nativePath(getSyncRoot()) : null, onServer: (url: string) => useBuilder.getState().showServer(sid, url), onCommand: (id: string, command: string, cwd: string) => useTerminal.getState().follow(sid, id, command, cwd) };
     const connList = buildConnectorTools(regCtx);
     const connectorTools = new Map<string, ConnectorTool>(connList.map((t) => [t.spec.name, t]));
 
@@ -831,7 +873,12 @@ export const useStore = create<Store>()((set, get) => {
         shown = true;
       };
       const t = tickTimeout(show, 400);
-      const v = await verifyWork(filesOf(sid), paths, probeTarget()).catch(() => null);
+      let v = await verifyWork(filesOf(sid), paths, probeTarget()).catch(() => null);
+      if (sandbox3d && paths.some(isSceneFile) && sandboxMode(sid, filesOf(sid)) === "3d" && !signal.aborted) {
+        const bad = await checkScene(sid, filesOf(sid)).catch(() => null);
+        if (bad) v = { ok: false, summary: "problems in the 3D scene", report: [v && !v.ok ? v.report : "", bad].filter(Boolean).join("\n") };
+        else if (!v || v.ok) v = { ok: true, summary: "The 3D scene loads and runs without errors", report: "" };
+      }
       clearTick(t);
       if (!v) {
         if (shown) host.updateBlock(id, { status: "done", output: "Nothing to check." } as Partial<Block>);
@@ -914,8 +961,7 @@ export const useStore = create<Store>()((set, get) => {
         set((s) => ({ settings: { ...s.settings, memory: [...s.settings.memory, { id: uid(), text, createdAt: Date.now() }].slice(-60) } }));
         return { ok: true, message: "Saved to the cross-session profile." };
       },
-      proposePlan: (title, steps) =>
-        patchMessage(sid, mid, (m) => ({ ...m, committable: true, plan: steps.map((t) => ({ title: t, status: "pending" as const })), text: title })),
+      proposePlan: (title, steps) => patchMessage(sid, mid, (m) => ({ ...m, committable: true, plan: steps, text: title })),
       requestApproval: (action, detail) =>
         new Promise<boolean>((resolve) => {
           const id = uid();
@@ -1000,6 +1046,7 @@ export const useStore = create<Store>()((set, get) => {
         }
       },
       vision,
+      signal,
       runSubagent: async (task) => {
         const subModel = get().settings.subagentModel.trim() || model;
         meter.label = "Sub-agent working…";
@@ -1025,31 +1072,139 @@ export const useStore = create<Store>()((set, get) => {
 
     patchMessage(sid, mid, (m) => ({ ...m, status: "streaming", model, provider }));
 
+    /* ---- the 3D sandbox ---- */
+    const play = async (setup: PlaySetup, title: string): Promise<string> => {
+      const frame = sceneFrame(sid);
+      const running = meter.label;
+      meter.label = "Playing in the sandbox…";
+      useSandbox.getState().patch(sid, { setup: { ...setup, limit: setup.limit || 160 } });
+      const state = await frame.call("inspect", {});
+      const inTurns = state.turn != null || state.over != null;
+      const { runs, result } = await runPlayers(
+        setup.players.map((p) => {
+          const b = p.buddy ? get().sessions.find((x) => x.buddy && (x.id === p.buddy || x.buddy.name.toLowerCase() === p.buddy!.toLowerCase()))?.buddy : undefined;
+          return { name: p.name, icon: b?.icon, goal: p.goal, role: b?.mission, object: p.object, side: p.side, human: p.human, model: b?.provider ? resolveModel(b.provider, b.model, b.effort) : main };
+        }),
+        {
+          host,
+          title,
+          limit: Math.max(1, Math.min(600, setup.limit || (inTurns ? 160 : 14))),
+          signal,
+          inspect: () => frame.call("inspect", {}),
+          control: (ops) => frame.call("control", { ops }, 200_000),
+          picture: () => frame.call("picture", { type: "image/jpeg", samples: 1, width: 640 }, 60_000),
+          onUsage: (u, c) => {
+            meter.extra(u, c);
+            subUsage = addUsage(subUsage, u);
+            subCost = subCost == null || c == null ? null : subCost + c;
+          },
+        }
+      );
+      meter.label = running;
+      return `${result}
+
+${reportOf(runs)}`;
+    };
+    const sandbox3d =
+      desktop && (mode === "code" || mode === "cowork")
+        ? addSandboxTools({
+            sid,
+            host,
+            tools: connectorTools,
+            show: () => {
+              if (get().activeId !== sid) return false;
+              if (get().panel !== "preview") set({ panel: "preview" });
+              return true;
+            },
+            play,
+          })
+        : null;
+
+    /* ---- everything the run and its subagents have in common ---- */
+    const canSplit = !buddy?.team && session.subagents === true && (mode === "code" || mode === "cowork");
+    const base: WorkerContext["base"] = {
+      provider: kind,
+      providerName: main.providerName,
+      config: cfg,
+      model,
+      mode,
+      memory: st.settings.crossSessionMemory ? st.settings.memory : [],
+      memoryEnabled: st.settings.crossSessionMemory,
+      webTools: st.settings.webSearch && st.settings.searchMode === "spark" && (!buddy || buddy.connectors.web),
+      webSearch: st.settings.webSearch && st.settings.searchMode === "provider" && defOf(provider).webSearchLabel != null && (!buddy || buddy.connectors.web),
+      effort: main.effort,
+      textTools: main.textTools,
+      vision,
+      workspaceSummary: mode === "chat" ? "" : treeString(filesOf(sid), 120),
+      diskName: diskOwnedBy(sid) ? get().disk.name : null,
+      connectorPrompt: connectorPrompt(regCtx, connList),
+      skillsPrompt: skillsPrompt(skills, rules, active),
+      skillsAvailable: skills.length > 0,
+      saveSkill: false,
+      livePrompt: sandbox3d ?? undefined,
+    };
+    const addSources = (src: Source[]) =>
+      patchMessage(sid, mid, (m) => {
+        const seen = new Set((m.sources ?? []).map((s) => normUrl(s.url)));
+        const fresh = src.filter((s) => {
+          const k = normUrl(s.url);
+          if (seen.has(k)) return false;
+          seen.add(k);
+          return true;
+        });
+        return fresh.length ? { ...m, sources: [...(m.sources ?? []), ...fresh] } : m;
+      });
+    const workers = (title: string, flow: WorkerContext["flow"]): WorkerContext => ({
+      host,
+      base: { ...base, workspaceSummary: mode === "chat" ? "" : treeString(filesOf(sid), 120) },
+      model: main,
+      title,
+      flow,
+      signal,
+      onSources: addSources,
+      onUsage: (u, c) => {
+        meter.extra(u, c);
+        subUsage = addUsage(subUsage, u);
+        subCost = subCost == null || c == null ? null : subCost + c;
+      },
+    });
+    if (canSplit) {
+      const t = subagentTool((specs, title) => {
+        meter.label = `${specs.length} subagents working…`;
+        return runWorkers(specs, workers(title, "parallel"));
+      });
+      connectorTools.set(t.spec.name, t);
+    }
+
     let outcome;
     try {
+      let turns = history;
+      if (buddy?.team?.members.length && lastUserText && !lastUserText.includes(TEAM_REPORTS)) {
+        turns = await runTeam(buddy, lastUserText, history, workers);
+        patchSession(sid, (s) => ({ ...s, history: turns }));
+      }
+      if (opts.players && sandbox3d) {
+        useSandbox.getState().patch(sid, { tab: "scene" });
+        await sceneFrame(sid).sync(filesOf(sid));
+        const log = await play(opts.players, opts.players.players.map((p) => p.name).join(" and "));
+        const turn = turns[turns.length - 1] as Extract<ChatMsg, { role: "user" }>;
+        turns = [...turns.slice(0, -1), { ...turn, content: `${turn.content}
+
+[What happened in the sandbox]
+${log}
+
+Tell the user in a few sentences how it went. Don't start another game.` }];
+        patchSession(sid, (s) => ({ ...s, history: turns }));
+      }
       outcome = await runAgent({
+        ...base,
         host,
-        provider: kind,
-        providerName: labelOf(provider, cfg),
-        config: cfg,
-        model,
-        mode,
-        history,
-        memory: st.settings.crossSessionMemory ? st.settings.memory : [],
-        memoryEnabled: st.settings.crossSessionMemory,
-        webTools: st.settings.webSearch && st.settings.searchMode === "spark" && (!buddy || buddy.connectors.web),
-        webSearch: st.settings.webSearch && st.settings.searchMode === "provider" && defOf(provider).webSearchLabel != null && (!buddy || buddy.connectors.web),
-        effort: resolveEffort(buddy?.effort ?? session.effort ?? st.settings.effort, effortSupport(kind, model, cfg)),
-        textTools,
-        vision,
-        workspaceSummary: mode === "chat" ? "" : treeString(filesOf(sid), 120),
-        diskName: diskOwnedBy(sid) ? get().disk.name : null,
-        connectorPrompt: connectorPrompt(regCtx, connList),
-        skillsPrompt: [buddy ? buddyPrompt(buddy) : "", skillsPrompt(skills, rules, active)].filter(Boolean).join("\n\n"),
-        skillsAvailable: skills.length > 0,
+        history: turns,
+        skillsPrompt: [buddy ? buddyPrompt(buddy) : "", canSplit ? ORCHESTRATOR_PROMPT : "", base.skillsPrompt].filter(Boolean).join("\n\n"),
         saveSkill: !!opts.saveSkill,
         planning: !!buddy,
         maxSteps: buddy ? Math.max(8, Math.min(120, buddy.maxSteps || 40)) : undefined,
+        excludeTools: canSplit ? ["delegate_task"] : undefined,
         drainSteering: buddy
           ? () => {
               const q = steering.get(sid) ?? [];
@@ -1061,17 +1216,7 @@ export const useStore = create<Store>()((set, get) => {
         signal,
         onText: (d) => pushText(sid, mid, "text", d),
         onReasoning: (d) => pushText(sid, mid, "reasoning", d),
-        onSources: (src: Source[]) =>
-          patchMessage(sid, mid, (m) => {
-            const seen = new Set((m.sources ?? []).map((s) => normUrl(s.url)));
-            const fresh = src.filter((s) => {
-              const k = normUrl(s.url);
-              if (seen.has(k)) return false;
-              seen.add(k);
-              return true;
-            });
-            return fresh.length ? { ...m, sources: [...(m.sources ?? []), ...fresh] } : m;
-          }),
+        onSources: addSources,
         onNotice: (tone, text) => addBlockNow(sid, mid, { id: uid(), type: "notice", tone, text }),
         onHistory: (h) => patchSession(sid, (s) => ({ ...s, history: h })),
         onStepUsage: (u) => (stepUsage = addUsage(stepUsage, u)),
@@ -1108,7 +1253,7 @@ export const useStore = create<Store>()((set, get) => {
       const blocks = [...(m.blocks ?? [])];
       if (outcome.status === "error" && outcome.error) blocks.push({ id: uid(), type: "notice", tone: "error", text: outcome.error });
       if (outcome.status === "paused")
-        blocks.push({ id: uid(), type: "notice", tone: "warn", text: `Paused — ${outcome.error ?? "the connection was interrupted"}. Everything so far is saved; click Resume to continue.` });
+        blocks.push({ id: uid(), type: "notice", tone: "warn", text: `Paused: ${(outcome.error ?? "the connection was interrupted").replace(/[.\s]+$/, "")}. Everything so far is saved; click Resume to continue.` });
       const plan =
         outcome.status === "stopped" || outcome.status === "error"
           ? m.plan?.map((p) => (p.status === "in_progress" ? { ...p, status: "failed" as const } : p))
@@ -1172,6 +1317,39 @@ export const useStore = create<Store>()((set, get) => {
             : { kind: "done", title: `${who} — finished`, body: final.slice(0, 160) || "The task is done.", sessionId: sid }
       );
     }
+  }
+
+  /** an Agent Team works on a task; returns the conversation for its leader to finish */
+  async function runTeam(buddy: BuddyConfig, task: string, history: ChatMsg[], workers: (title: string, flow: WorkerContext["flow"]) => WorkerContext): Promise<ChatMsg[]> {
+    const team = buddy.team!;
+    const inTurn = team.flow === "sequence";
+    const rounds = inTurn ? Math.min(3, Math.max(1, team.rounds)) : 1;
+    // what was said before, so "make it blue" means something to them
+    const before = history
+      .slice(0, -1)
+      .filter((m) => (m.role === "user" || m.role === "assistant") && m.content.trim())
+      .slice(-6)
+      .map((m) => `${m.role === "user" ? "User" : "Team"}: ${m.content.split(TEAM_REPORTS)[0].slice(0, 1500)}`)
+      .join("\n\n");
+    let log = "";
+    for (let n = 1; n <= rounds; n++) {
+      const specs: WorkerSpec[] = team.members.map((m, i) => ({
+        name: m.name,
+        icon: m.icon,
+        role: [m.role, rounds > 1 && i === team.members.length - 1 ? REVIEW_PROMPT : ""].filter(Boolean).join("\n\n"),
+        task: [buddy.mission.trim() ? `The team's mission:\n${buddy.mission.trim()}` : "", before ? `Earlier in this conversation:\n${before}` : "", `The task:\n${task}`, log ? `The last round ended like this:\n${log}\n\nFix what the review asked for.` : ""]
+          .filter(Boolean)
+          .join("\n\n"),
+        model: m.provider ? resolveModel(m.provider, m.model, buddy.effort) : undefined,
+      }));
+      meter.label = `${buddy.name} is working…`;
+      const runs = await runWorkers(specs, workers(rounds > 1 ? `Round ${n} of up to ${rounds}` : inTurn ? "Working in turn" : "Working together", inTurn ? "sequence" : "parallel"));
+      log = reportOf(runs);
+      const last = runs[runs.length - 1];
+      if (runs.some((r) => r.status === "stopped") || last.status !== "done" || approved(last.report)) break;
+    }
+    const turn = history[history.length - 1] as Extract<ChatMsg, { role: "user" }>;
+    return [...history.slice(0, -1), { ...turn, content: `${turn.content}\n\n${TEAM_REPORTS}\n${log}\n\nYou lead this team and have the last word. Check the result, fix or finish what's missing yourself, then tell the user what was done. Don't repeat the reports.` }];
   }
 
   /** is a provider usable (key / base URL present)? */
@@ -1315,7 +1493,7 @@ export const useStore = create<Store>()((set, get) => {
   }
 
   /** append a user turn + empty assistant turn and run the agent */
-  async function dispatch(display: string, content: string, attachments: Attachment[], opts: { activeSkills?: Skill[]; saveSkill?: boolean } = {}) {
+  async function dispatch(display: string, content: string, attachments: Attachment[], opts: RunOptions = {}) {
     const session = activeSession();
     const userMsg: UiMessage = { id: uid(), role: "user", mode: session.mode, createdAt: Date.now(), text: display, attachments };
     const asstMsg: UiMessage = { id: uid(), role: "assistant", mode: session.mode, createdAt: Date.now(), blocks: [], status: "streaming" };
@@ -1330,9 +1508,17 @@ export const useStore = create<Store>()((set, get) => {
     await startRun(session.id, asstMsg.id, history, opts);
   }
 
+  /** the terminal works on this conversation right now */
+  const busyInTerminal = () => {
+    if (!activeSession().terminal?.running) return false;
+    get().toast("This conversation is running in your terminal. Wait until it's done, or stop it there.", "info");
+    return true;
+  };
+
   /** the configured provider + model are usable; toasts and returns false otherwise */
   const readyToRun = (attachments: Attachment[]) => {
     const { settings } = get();
+    if (busyInTerminal()) return false;
     const cfg = settings.providers[settings.provider];
     if (!providerReady(settings.provider)) {
       get().toast(`Connect ${labelOf(settings.provider, cfg)} first.`, "error");
@@ -1361,7 +1547,7 @@ export const useStore = create<Store>()((set, get) => {
     activeArtifact: null,
     panel: null,
     openFile: null,
-    ledger: load<LedgerEntry[]>(KEYS.ledger, []),
+    ledger: load<LedgerEntry[]>(KEYS.ledger, []).map((e) => (e.mode === asMode(e.mode) ? e : { ...e, mode: asMode(e.mode) })),
     running: null,
     hud: IDLE_HUD,
     hidden: isHidden(),
@@ -1430,11 +1616,18 @@ export const useStore = create<Store>()((set, get) => {
     setSessionEffort: (effort) => patchSession(get().activeId, (s) => ({ ...s, effort })),
 
     /* ---------- sessions ---------- */
+    openProject: (title, files) => {
+      const s: Session = { ...makeSession("code"), title: title.slice(0, 60) || "New session" };
+      filesCache.set(s.id, files);
+      activate(s.id, { sessions: [s, ...get().sessions], view: "studio", panel: "preview" });
+      schedulePersist();
+    },
     newSession: (mode) => {
       const cur = activeSession();
       // reuse the current session only when it's still a genuinely blank slate
       if (cur && !cur.buddy && !cur.messages.length && !Object.keys(get().files).length && get().disk.owner !== cur.id) {
         if (mode) patchSession(cur.id, (s) => ({ ...s, mode }));
+        if (get().view === "market") set({ view: "studio" });
         return;
       }
       // a brand-new conversation is a blank slate: no files, no folder, no preview state
@@ -1448,6 +1641,7 @@ export const useStore = create<Store>()((set, get) => {
     },
     selectSession: (id) => {
       if (id !== get().activeId && get().sessions.some((s) => s.id === id)) activate(id);
+      if (get().view === "market") set({ view: "studio" });
     },
     deleteSession: (id) => {
       if (get().running === id) get().stop();
@@ -1463,6 +1657,7 @@ export const useStore = create<Store>()((set, get) => {
       purgeSessionData(id);
     },
     setMode: (mode) => patchSession(get().activeId, (s) => ({ ...s, mode })),
+    setSubagents: (on) => patchSession(get().activeId, (s) => ({ ...s, subagents: on })),
 
     /* ---------- agent ---------- */
     send: async (raw, attachments) => {
@@ -1542,7 +1737,7 @@ export const useStore = create<Store>()((set, get) => {
       const session = activeSession();
       const msg = session.messages.find((m) => m.id === messageId);
       const block = msg?.blocks?.find((b) => b.id === blockId);
-      if (!msg || !block || block.type !== "ask" || get().running) return;
+      if (!msg || !block || block.type !== "ask" || get().running || busyInTerminal()) return;
       patchMessage(session.id, messageId, (m) => ({
         ...m,
         blocks: (m.blocks ?? []).map((b) => (b.id === blockId ? ({ ...b, answers } as Block) : b)),
@@ -1559,7 +1754,7 @@ export const useStore = create<Store>()((set, get) => {
       const session = activeSession();
       const msg = session.messages.find((m) => m.id === messageId);
       const block = msg?.blocks?.find((b) => b.id === blockId);
-      if (!msg || !block || block.type !== "question" || block.answer || get().running) return;
+      if (!msg || !block || block.type !== "question" || block.answer || get().running || busyInTerminal()) return;
       patchMessage(session.id, messageId, (m) => ({
         ...m,
         blocks: (m.blocks ?? []).map((b) => (b.id === blockId ? ({ ...b, answer } as Block) : b)),
@@ -1710,7 +1905,7 @@ export const useStore = create<Store>()((set, get) => {
     resume: (messageId) => {
       const session = activeSession();
       const msg = session.messages.find((m) => m.id === messageId);
-      if (!msg || msg.status !== "paused" || get().running) return;
+      if (!msg || msg.status !== "paused" || get().running || busyInTerminal()) return;
       const last = session.history[session.history.length - 1];
       // nothing left to do if the model had already answered
       if (!last || (last.role === "assistant" && !last.toolCalls?.length)) {
@@ -1761,17 +1956,20 @@ export const useStore = create<Store>()((set, get) => {
       const msg = session.messages.find((m) => m.id === messageId);
       if (!msg?.plan?.length) return;
       patchMessage(session.id, messageId, (m) => ({ ...m, committable: false }));
-      patchSession(session.id, (s) => ({ ...s, mode: "code" }));
-      const steps = msg.plan.map((p, i) => `${i + 1}. ${p.title}`).join("\n");
-      void get().send(
-        `Execute the approved plan${msg.text ? ` “${msg.text}”` : ""}. Track progress with update_plan using exactly these steps, verify with run_checks, and summarize at the end.\n\n${steps}`,
-        []
-      );
+      const steps = msg.plan
+        .map((p, i) => `${i + 1}. ${p.title}${p.after?.length ? ` (after ${p.after.join(", ")})` : ""}${p.detail ? `\n   Done when: ${p.detail}` : ""}`)
+        .join("\n");
+      const content = `Carry out the plan${msg.text ? ` “${msg.text}”` : ""} now, without proposing it again. Track progress with update_plan using these steps, check your work, and summarize at the end.\n\n${steps}`;
+      if (get().running) return get().toast("A task is already running — stop it first.", "error");
+      if (!readyToRun([])) return;
+      if (session.mode === "chat") patchSession(session.id, (s) => ({ ...s, mode: "cowork" }));
+      void dispatch(`Start the plan${msg.text ? `: ${msg.text}` : ""}`, content, []);
     },
 
     compact: async () => {
       const session = activeSession();
       if (get().running) return;
+      if (busyInTerminal()) return;
       if (session.history.length < 3) return get().toast("Nothing to compact yet.", "info");
       const { settings } = get();
       const cfg = providerCfg();
@@ -1860,6 +2058,11 @@ ${context}` : transcript }],
     forgetRecentFolder: async (id) => {
       set({ recentFolders: await forgetRecentFolder(id) });
     },
+    connectPath: async (path) => {
+      const handle = await reviveNative({ sparkNative: path }, true);
+      if (handle) await attachFolder(handle);
+      else get().toast("That folder is no longer there.", "error");
+    },
     disconnectFolder: async () => {
       const owner = get().disk.owner;
       const root = getSyncRoot();
@@ -1886,6 +2089,14 @@ ${context}` : transcript }],
 
     /* ---------- ui ---------- */
     openPanel: (tab) => set({ panel: tab }),
+    startPlayers: (setup) => {
+      if (get().running) return get().toast("Wait until the current task is done.", "info");
+      if (!readyToRun([])) return;
+      const s = activeSession();
+      if (s.mode === "chat") get().setMode("code");
+      const names = setup.players.map((p) => p.name).join(", ");
+      void dispatch(`Play: ${names}`, `I started these players in the 3D sandbox: ${setup.players.map((p) => `${p.name}${p.human ? " (me)" : ""}: ${p.goal}`).join("; ")}`, [], { players: setup });
+    },
     toggleSidebar: () => {
       const sidebar = !get().sidebar;
       save("spark.v4.sidebar", sidebar);
@@ -1950,6 +2161,8 @@ ${context}` : transcript }],
     clearLedger: () => set({ ledger: [] }),
     /* ---------- SparkBuddy ---------- */
     setView: (v) => {
+      // the Marketplace is somewhere you visit: it has no conversation, and it isn't where you start
+      if (v === "market") return set({ view: v, panel: null });
       save("spark.v3.view", v);
       const st = get();
       const cur = activeSession();
@@ -2128,6 +2341,12 @@ ${context}` : transcript }],
     );
   }
 });
+
+/** the files of any conversation */
+export function sessionFiles(sid: string): Files {
+  const st = useStore.getState();
+  return sid === st.activeId ? st.files : (filesCache.get(sid) ?? load<Files>(fileKey(sid), {}));
+}
 
 /** forget everything stored for a deleted session */
 function purgeSessionData(sid: string) {

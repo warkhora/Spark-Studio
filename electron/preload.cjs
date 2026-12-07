@@ -39,6 +39,12 @@ if (init) {
     cliInstall: (config) => ipcRenderer.invoke("cli:install", config),
     cliUninstall: () => ipcRenderer.invoke("cli:uninstall"),
     cliShare: (config) => ipcRenderer.invoke("cli:config", config),
+    capture: (rect) => ipcRenderer.invoke("page:capture", rect),
+    sharedSessions: () => ipcRenderer.invoke("sessions:list"),
+    saveSharedSession: (s) => ipcRenderer.invoke("sessions:save", s),
+    removeSharedSession: (id) => ipcRenderer.invoke("sessions:remove", id),
+    sharedFolder: (id) => ipcRenderer.invoke("sessions:folder", id),
+    onSharedSessions: (cb) => void ipcRenderer.on("sessions:changed", (_e, list) => cb(list)),
     openExternal: (url) => ipcRenderer.invoke("open", url),
     revealFolder: (path) => ipcRenderer.invoke("folder:reveal", path),
 

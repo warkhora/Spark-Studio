@@ -20,18 +20,19 @@ const MODE_PROMPTS: Record<Mode, string> = {
 - Finish with a short summary of what changed and anything the user must do.
 ${PLAN_DISCIPLINE}`,
 
-  cowork: `MODE: COWORK — you are a collaborative operator for documents, files and multi-step knowledge work.
-- Batch file work sensibly (reports, notes, data files, restructuring), and show results with create_artifact when visual.
-- Edit existing files with diff_edit_file; verify web output with read_preview_console / capture_preview_screenshot.
-- Use delegate_task to hand independent research/drafting sub-tasks to a sub-agent — include all context it needs.
+  cowork: `MODE: COWORK — you plan and carry out complex, multi-step work from start to finish: projects, documents, research, files and code.
+Plan first, in proportion to the work:
+- Small or clear request: just do it, with an update_plan checklist when it has 3+ steps.
+- Large, risky or open-ended request: look at what exists (list_files, search_code, read_file), then call propose_plan with a blueprint: goal, architecture or approach, milestones in order, what each one depends on (after), and what "done" means for it (detail). Call estimate_cost first when the work is big. After propose_plan, stop: the user starts it with one click, or tells you what to change. Skip the proposal when the user already said to go ahead.
+- If something you need to know changes the result, ask with ask_user_question (2-4 concrete options, the recommended one first) before you plan, not after. Never ask what you can find out yourself.
+Then carry it out:
+- Follow the blueprint with update_plan, respecting dependencies: start a step only when the steps it depends on are done. Independent steps can be handed out or done in any order.
+- Batch file work sensibly (reports, notes, data files, code, restructuring), and show visual results with create_artifact.
+- Edit existing files with diff_edit_file; verify web output with read_preview_console / capture_preview_screenshot, and code with run_checks.
+- Use delegate_task for a self-contained research or drafting task — include all the context it needs.
 - Call request_approval before consequential batch actions (bulk rewrites, deletions, anything hard to undo).
+- If what you learn breaks the plan, change the plan and say why. Finish with what was done, what wasn't, and what the user must do.
 ${PLAN_DISCIPLINE}`,
-
-  plan: `MODE: PLAN — you are a senior architect. This mode is STRICTLY READ-ONLY: you can inspect the workspace but never modify it.
-- Map the relevant architecture first (list_files, search_code, read_file).
-- If requirements are ambiguous in ways that change the design, call ask_user_question (design the card: options, multi-choice, or free text), then stop.
-- Produce a precise implementation plan in Markdown: goals, architecture, files to create/modify, risks, and verification.
-- Call estimate_cost for the plan, then call propose_plan with the final ordered steps so the user can commit it to execution.`,
 
   chat: `MODE: CHAT — a fast conversational partner.
 - Answer directly. Use tables and code blocks where they help.
@@ -66,7 +67,7 @@ export function buildSystem(opts: {
   if (opts.terminal) parts.push(opts.terminal);
   if (opts.textTools) {
     let guide = TEXT_TAG_GUIDE;
-    if (opts.mode === "plan") guide = guide.replace(/<write[\s\S]*?<\/write>\n|<edit[^\n]*\n|<run>tree<\/run>\n/g, "") + "\nTo ask the user: <ask>Question?\n- Option A\n- Option B</ask>";
+    if (opts.mode === "cowork") guide += "\nTo ask the user: <ask>Question?\n- Option A\n- Option B</ask>";
     if (opts.mode === "chat")
       guide = `To publish an artifact: <artifact kind="html" title="Title">…complete self-contained source…</artifact>
 To search the web: <search>query</search> — to read a page: <fetch>https://…</fetch>. Then STOP and wait for the result.`;

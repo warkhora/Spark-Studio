@@ -319,7 +319,7 @@ function apply(kind: Kind, id: string, data: Data): boolean {
   } else if (kind === "buddy") {
     const b = data as unknown as SyncedBuddy;
     // missing optional fields must clear the ones here
-    const full = { provider: undefined, model: undefined, effort: undefined, ...b };
+    const full = { provider: undefined, model: undefined, effort: undefined, team: undefined, ...b };
     const here = sessions.find((x) => x.id === id);
     if (running === id) return false;
     if (here?.buddy) updateBuddy(id, full);

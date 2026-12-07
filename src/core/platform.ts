@@ -2,6 +2,7 @@
    exposes window.sparkDesktop; in a browser it's absent. */
 
 import type { BridgeStatus } from "./connectors/types";
+import type { ChatMsg, Mode, UiMessage } from "./types";
 
 export interface DesktopState {
   /** closing the window keeps SparkBuddies running in the tray */
@@ -32,6 +33,22 @@ export interface CliStatus {
   error?: string;
 }
 
+/** a conversation shared with the `spark` command on this computer */
+export interface SharedSession {
+  id: string;
+  title: string;
+  mode: Mode;
+  cwd: string | null;
+  source?: "cli" | "app";
+  by?: "cli" | "app";
+  /** being worked on right now, by the terminal (from it) or by the app (to it) */
+  running: boolean;
+  createdAt: number;
+  updatedAt: number;
+  messages: UiMessage[];
+  history: ChatMsg[];
+}
+
 export interface SparkDesktop {
   version: string;
   platform: string;
@@ -55,6 +72,16 @@ export interface SparkDesktop {
   cliUninstall: () => Promise<CliStatus>;
   /** refresh the settings the `spark` command uses (does nothing unless it's installed) */
   cliShare: (config: unknown) => Promise<void>;
+  /** a picture of part of this window */
+  capture: (rect: { x: number; y: number; width: number; height: number }) => Promise<string | null>;
+  /** conversations from the terminal; changes follow through onSharedSessions */
+  sharedSessions: () => Promise<SharedSession[]>;
+  /** false: the terminal is busy with it */
+  saveSharedSession: (s: SharedSession) => Promise<boolean>;
+  removeSharedSession: (id: string) => Promise<void>;
+  /** connect the folder a terminal conversation works in (asks the user) */
+  sharedFolder: (id: string) => Promise<{ path: string; name: string } | null>;
+  onSharedSessions: (cb: (list: SharedSession[]) => void) => void;
   openExternal: (url: string) => Promise<void>;
   revealFolder: (path: string) => Promise<void>;
   googleSignIn: (opts: { clientId: string; clientSecret?: string; scopes: string[] }) => Promise<{ ok: true; data: { accessToken: string; expiresAt: number } } | { ok: false; error: string }>;

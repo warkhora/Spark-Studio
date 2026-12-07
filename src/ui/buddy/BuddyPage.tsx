@@ -13,6 +13,7 @@ import { useFlip } from "../motion";
 import { Button, cx, formatTokens, IconButton, usePresence } from "../primitives";
 import { BuddyConfigPanel } from "./BuddyConfig";
 import { BUDDY_TEMPLATES, SCHEDULE_LABEL, StatusBadge, when } from "./common";
+import { TEAM_TEMPLATES } from "./TeamTab";
 
 export function BuddyPage() {
   const session = useActiveSession();
@@ -36,7 +37,8 @@ function BuddyHome() {
           Persistent autonomous agents. Each one has its own mission, model, schedule, connectors, skills and permission rules. It plans, works through the steps on its own, and asks you
           before anything risky — here or on your phone.
         </p>
-        <div className="mt-6 grid gap-3 sm:grid-cols-2">
+        <h2 className="mt-8 text-[14px] font-medium">Agents</h2>
+        <div className="mt-2.5 grid gap-3 sm:grid-cols-2">
           {BUDDY_TEMPLATES.map((t) => (
             <button
               key={t.name}
@@ -52,7 +54,31 @@ function BuddyHome() {
             </button>
           ))}
         </div>
-        <div className="mt-4 flex flex-wrap items-center gap-3">
+        <h2 className="mt-8 text-[14px] font-medium">Teams</h2>
+        <p className="mt-1 text-[12.5px] text-faint">Several agents with different jobs, sharing one workspace.</p>
+        <div className="mt-2.5 grid gap-3 sm:grid-cols-3">
+          {TEAM_TEMPLATES.map((t) => {
+            const team = t.team();
+            return (
+              <button
+                key={t.name}
+                onClick={() => create({ icon: t.icon, name: t.name, mission: t.mission, team })}
+                className="card glass flex flex-col rounded-xl border border-line px-4 py-3.5 text-left transition-colors hover:border-line-strong"
+              >
+                <span className="text-[13.5px] font-medium">{t.name}</span>
+                <span className="mt-1 flex-1 text-[12px] leading-relaxed text-faint">{t.line}</span>
+                <span className="mt-2.5 flex items-center gap-1.5 text-[15px] leading-none" aria-label={team.members.map((m) => m.name).join(", ")}>
+                  {team.members.map((m) => (
+                    <span key={m.id} title={m.name}>
+                      {m.icon}
+                    </span>
+                  ))}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <div className="mt-6 flex flex-wrap items-center gap-3">
           <Button variant="primary" onClick={() => create()}>
             Start from scratch
           </Button>
@@ -170,6 +196,20 @@ function BuddyIntro({ onConfig }: { onConfig: () => void }) {
         ) : (
           <p className="mt-2 text-[13.5px] text-faint">Give this buddy a mission in Configure → Identity, then run it — or just send it a task below.</p>
         )}
+        {b.team && (
+          <ol className="mt-5 overflow-hidden rounded-xl border border-line">
+            {b.team.members.map((m, i) => (
+              <li key={m.id} className={cx("flex items-start gap-3 px-4 py-3", i > 0 && "border-t border-line")}>
+                {b.team!.flow === "sequence" && <span className="w-3 flex-none pt-0.5 text-[12px] tabular-nums text-dim">{i + 1}</span>}
+                <BuddyAvatar icon={m.icon} size={18} className="mt-0.5" />
+                <div className="min-w-0">
+                  <div className="text-[13px] font-medium">{m.name}</div>
+                  <div className="line-clamp-2 text-[12px] leading-relaxed text-faint">{m.role}</div>
+                </div>
+              </li>
+            ))}
+          </ol>
+        )}
         <div className="mt-5 flex flex-wrap gap-2">
           <Button variant="primary" onClick={() => void runBuddy(session.id)} disabled={running || !b.mission.trim()}>
             <IconPlay size={12} /> Run mission now
@@ -177,6 +217,7 @@ function BuddyIntro({ onConfig }: { onConfig: () => void }) {
           <Button onClick={onConfig}>Configure</Button>
         </div>
         <ul className="mt-6 space-y-1.5 text-[12.5px] text-faint">
+          {b.team && <li>• The team works first{b.team.flow === "sequence" ? ", one after another" : ", all at once"}; then {b.name} checks and finishes the result.</li>}
           <li>• Each run starts with a plan, then works through it — tools, connectors and thoughts stream in here live.</li>
           <li>• Type below at any time: while it's running your message steers its next step; when idle it starts a new run.</li>
           <li>• Risky actions follow this buddy's own permission rules (Configure → Rules).</li>

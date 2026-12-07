@@ -13,6 +13,7 @@ import { randomBytes } from "node:crypto";
 import { mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { follow, runningChildren, terminalRoutes } from "./terminal.js";
 
 export const VERSION = "1.3.0";
 export const MAX_BODY = 10 * 1024 * 1024;
@@ -85,16 +86,19 @@ function runCommand({ command, cwd, timeoutMs, id }) {
     commands.set(key, child);
     const out = capped();
     const err = capped();
+    const live = follow(key, dir);
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
       killTree(child);
     }, limit);
-    child.stdout.on("data", (c) => out.add(c));
-    child.stderr.on("data", (c) => err.add(c));
-    child.on("error", (e) => err.add(Buffer.from(String(e.message))));
+    child.stdout.on("data", (c) => (out.add(c), live.add(c, "out")));
+    child.stderr.on("data", (c) => (err.add(c), live.add(c, "err")));
+    child.on("error", (e) => (err.add(Buffer.from(String(e.message))), live.add(`${e.message}\n`)));
     child.on("close", (code) => {
       clearTimeout(timer);
+      live.stopping = child.cancelled;
+      live.end(code);
       commands.delete(key);
       resolve({ exitCode: code, stdout: out.value, stderr: err.value, timedOut, durationMs: Date.now() - started, cwd: dir });
     });
@@ -549,7 +553,10 @@ export const routes = {
   "POST /exec": (b) => runCommand(b),
   "POST /exec/cancel": async (b) => {
     const child = commands.get(String(b.id ?? ""));
-    if (child) killTree(child);
+    if (child) {
+      child.cancelled = true;
+      killTree(child);
+    }
     return { ok: !!child };
   },
   "POST /fs/read": async (b) => {
@@ -598,6 +605,7 @@ export const routes = {
     return { result: await s.request("tools/call", { name: String(b.tool ?? ""), arguments: b.arguments ?? {} }, 120_000) };
   },
   ...procRoutes,
+  ...terminalRoutes({ root: () => ROOT, resolvePath, killTree }),
   ...buddyRoutes,
 };
 
@@ -620,6 +628,7 @@ export function stop() {
   tg.abort?.abort();
   for (const s of mcpServers.values()) killTree(s.child);
   for (const c of commands.values()) killTree(c);
+  for (const c of runningChildren()) killTree(c);
   for (const p of procs.values()) if (p.status === "running") killTree(p.child);
 }
 

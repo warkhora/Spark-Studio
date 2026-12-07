@@ -11,7 +11,7 @@ export function TopBar() {
   const panel = useStore((s) => s.panel);
   const openPanel = useStore((s) => s.openPanel);
   const newSession = useStore((s) => s.newSession);
-  const mode = MODES.find((m) => m.value === session.mode) ?? MODES[0];
+  const mode = MODES.find((m) => m.value === session.mode) ?? MODES[1];
   const bridgeOn = useStore((s) => s.settings.connectors.bridge.enabled);
   const bridge = useStore((s) => s.bridge);
   const setModal = useStore((s) => s.setModal);

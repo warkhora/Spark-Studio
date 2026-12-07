@@ -121,7 +121,7 @@ export function BuilderDemo() {
           [
             ["It checks its own work", "After every change, Spark compiles and runs the site. Errors go back to the agent, which fixes them before it says it's done."],
             ["It's your code", "Plain HTML or React, in a folder you choose. Edit it in any other program and the preview follows."],
-            ["It runs real projects", "Start a Vite or Next.js dev server from the Processes drawer and click around in that instead."],
+            ["It runs real projects", "Start a Vite or Next.js dev server in the app's terminal and click around in that instead."],
           ] as const
         ).map(([t, d]) => (
           <div key={t}>

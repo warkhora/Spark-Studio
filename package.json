@@ -1,7 +1,7 @@
 {
   "name": "spark-studio",
   "private": true,
-  "version": "4.2.0",
+  "version": "5.0.0",
   "type": "module",
   "bin": {
     "spark": "./packages/spark-cli/bin/spark.js"
@@ -33,13 +33,18 @@
     "@types/node": "22.19.1",
     "@types/react": "19.2.2",
     "@types/react-dom": "19.2.2",
+    "@types/three": "^0.187.0",
     "@vitejs/plugin-react": "5.1.0",
+    "cannon-es": "^0.20.0",
+    "chess.js": "^1.4.0",
     "concurrently": "^10.1.0",
     "electron": "^45.6.1",
     "electron-builder": "^26.18.0",
     "esbuild": "^0.25.12",
     "esbuild-wasm": "^0.25.12",
     "tailwindcss": "4.1.17",
+    "three": "^0.187.0",
+    "three-mesh-bvh": "^0.10.0",
     "typescript": "5.9.3",
     "vite": "7.2.2",
     "wait-on": "^9.5.1"
@@ -62,6 +67,8 @@
       "electron/**/*",
       "dist-desktop/**/*",
       "packages/spark-bridge/core.js",
+      "packages/spark-bridge/sessions.js",
+      "packages/spark-bridge/terminal.js",
       "packages/spark-bridge/package.json",
       "packages/spark-cli/dist/spark.mjs",
       "package.json",
@@ -91,6 +98,13 @@
     },
     "nsis": {
       "oneClick": false,
+      "language": "1033",
+      "unicode": true,
+      "multiLanguageInstaller": false,
+      "installerLanguages": [
+        "en_US"
+      ],
+      "displayLanguageSelector": false,
       "allowToChangeInstallationDirectory": true,
       "perMachine": false,
       "artifactName": "Spark-Studio-Setup-Windows.${ext}",

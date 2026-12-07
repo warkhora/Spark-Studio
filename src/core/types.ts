@@ -4,7 +4,10 @@
    provider-neutral wire history (ChatMsg) the engine sends.
    ============================================================ */
 
-export type Mode = "code" | "cowork" | "plan" | "chat";
+export type Mode = "code" | "cowork" | "chat";
+
+/** a mode from storage: Plan became part of Cowork in v5 */
+export const asMode = (m: unknown, fallback: Mode = "code"): Mode => (m === "code" || m === "cowork" || m === "chat" ? m : m === "plan" ? "cowork" : fallback);
 
 export type ProviderId = "arena" | "openrouter" | "groq" | "anthropic" | "gemini" | "custom";
 
@@ -92,6 +95,10 @@ export interface QuestionAnswer {
 export interface PlanStep {
   title: string;
   status: StepStatus;
+  /** 1-based steps that must be finished first */
+  after?: number[];
+  /** what "done" means for a milestone */
+  detail?: string;
 }
 
 export type FileOpStatus = "writing" | "synced" | "failed";
@@ -157,8 +164,39 @@ export type Block =
       target: string;
       decision?: "once" | "forever" | "deny";
     }
+  | { id: string; type: "agents"; title: string; flow: AgentsFlow; agents: AgentRun[] }
   | { id: string; type: "artifact"; artifactId: string; title: string; kind: ArtifactKind }
   | { id: string; type: "notice"; tone: "info" | "warn" | "error"; text: string };
+
+/* ---------------- subagents and teams ---------------- */
+
+/** at the same time, one after another, or taking turns (sandbox players) */
+export type AgentsFlow = "parallel" | "sequence" | "turns";
+
+export interface AgentLogItem {
+  id: string;
+  kind: "tool" | "file" | "note";
+  text: string;
+  status: "running" | "done" | "failed";
+}
+
+export interface AgentRun {
+  id: string;
+  name: string;
+  icon?: string;
+  task: string;
+  status: "queued" | "running" | "done" | "failed" | "stopped";
+  /** what it's doing right now, one line */
+  activity: string;
+  log: AgentLogItem[];
+  report?: string;
+  error?: string;
+  files?: string[];
+  tokens?: number;
+  cost?: number | null;
+  startedAt?: number;
+  endedAt?: number;
+}
 
 export type ArtifactKind = "html" | "svg" | "markdown" | "code";
 
@@ -190,7 +228,7 @@ export interface UiMessage {
   usage?: Usage;
   cost?: number | null;
   durationMs?: number;
-  /** plan mode: offer "Commit Plan to Execution" */
+  /** a proposed blueprint is waiting for the user to start it */
   committable?: boolean;
   /** multi-model compare (Arena) run */
   compare?: CompareRun;
@@ -237,6 +275,10 @@ export interface Session {
   alertedSession?: number;
   /** per-session reasoning effort override (composer pill) */
   effort?: import("./effort").Effort;
+  /** the agent may hand parts of its work to subagents */
+  subagents?: boolean;
+  /** also open in the terminal (the `spark` command) */
+  terminal?: { cwd: string | null; running: boolean };
   /** set when this session is a SparkBuddy (an autonomous agent with its own config) */
   buddy?: BuddyConfig;
 }
@@ -266,6 +308,26 @@ export interface BuddyConnectorScope {
   bridge: boolean;
 }
 
+export interface TeamMember {
+  id: string;
+  name: string;
+  /** one emoji */
+  icon: string;
+  /** what it's good at and how it works */
+  role: string;
+  /** its own model (unset = the team's) */
+  provider?: string;
+  model?: string;
+}
+
+export interface TeamConfig {
+  /** one after another, or all at once */
+  flow: "sequence" | "parallel";
+  /** sequence only: how often the last member may send the work back (1 = never) */
+  rounds: number;
+  members: TeamMember[];
+}
+
 export interface BuddyConfig {
   name: string;
   /** one emoji */
@@ -292,6 +354,8 @@ export interface BuddyConfig {
   remote: boolean;
   /** autonomous step budget per run */
   maxSteps: number;
+  /** a team of agents instead of one; this SparkBuddy leads it */
+  team?: TeamConfig;
 }
 
 export const DEFAULT_BUDDY_SCOPE: BuddyConnectorScope = { web: true, github: true, google: true, supabase: true, mcp: true, bridge: true };

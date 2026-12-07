@@ -1,4 +1,4 @@
-# Spark Studio v4.2
+# Spark Studio v5.0
 
 A multi-provider, agentic AI workspace for Windows, macOS and Linux. Bring your own key and pick any model. The agent plans, writes, patches and verifies files in your real folders.
 
@@ -42,13 +42,13 @@ spark --yes --model haiku "fix the typos in README.md" # accept edits without as
 spark --help
 ```
 
-In a conversation: `/mode`, `/model`, `/effort`, `/status`, `/clear`, `/help` and `/exit`. Ctrl+C or Escape stops what Spark is doing.
+In a conversation: `/resume`, `/mode`, `/model`, `/effort`, `/subagents`, `/status`, `/clear`, `/help` and `/exit`. Conversations are shared with the app: `spark --continue` carries on with this folder's last one, `spark --resume` lets you pick. Ctrl+C or Escape stops what Spark is doing.
 
 The command only reads and changes files in the folder it's started in. It asks before running a command, unless you pass `--allow-commands`, and before reading files such as `.env`.
 
 ### Releasing the desktop app
 
-1. Push the project to GitHub, then push a tag such as `v4.2.0`. `.github/workflows/release-desktop.yml` builds the Windows, macOS and Linux installers and attaches them to a GitHub Release.
+1. Push the project to GitHub, then push a tag such as `v5.0.0`. `.github/workflows/release-desktop.yml` builds the Windows, macOS and Linux installers and attaches them to a GitHub Release.
 2. That's it: the website's download buttons always point at the newest release of `warkhora/Spark-Studio`. To use another repository, set `VITE_GITHUB_REPO` to `owner/name` in Vercel and redeploy.
 
 The installers aren't code-signed, so Windows and macOS show a warning the first time. `server-secrets/` is git-ignored; on Vercel, set `LANGSEARCH_API_KEY` if you deploy from GitHub.
@@ -58,6 +58,7 @@ The installers aren't code-signed, so Windows and macOS show a warning the first
 Optional; signed-out use never loads Firebase. Accounts live in the Firebase project `webify-ff374` (`src/core/firebase.ts`). Override any value with `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID` and so on in `.env`.
 
 - **What syncs:** custom themes and appearance, SparkBuddies (not their conversations), skills, and model and search preferences, in `users/{uid}/spark/*`. Conversations, files, tokens and permission rules don't. API keys only if the user turns it on, encrypted on the device with a passphrase.
+- **The Marketplace** is in `marketplace_items/{id}`, its files in `marketplace_items/{id}/content/*` (Firestore, not Storage, so it works on Firebase's free plan; up to about 4 MB packed per item). Anyone can read; signed-in people can publish; only the author can change or remove.
 - **Rules:** `firestore.rules`. Publishing **replaces every Firestore rule in the project**, so merge first if another app uses it:
 
   ```bash
@@ -71,6 +72,21 @@ Optional; signed-out use never loads Firebase. Accounts live in the Firebase pro
 ### Deploying the website
 
 Run `vercel --prod`, or upload `spark-studio-vercel-deploy.zip`. `vercel.json` pins `npm run build` → `dist/`.
+
+## What's new in v5.0
+
+- **Plan is part of Cowork.** For a big or risky job, Cowork asks what it needs to know, shows a plan with milestones, and starts when you press **Start**. Conversations from Plan mode open in Cowork.
+- **Marketplace** (top of the sidebar): projects and skills people shared. Try a project in a sandboxed preview, open your own copy in a new conversation, or import a skill. Publishing needs a Spark account, takes the cover picture for you, and leaves out files that look like they hold a password or a key.
+- **3D sandbox** (the builder's 2D / 3D switch): scenes and games with physics, as ordinary workspace files (`scene.json`, `scene.js`, `assets/*.asset.json`).
+  - **Rendering:** real time, ray traced or path traced, with the samples and bounces you choose.
+  - **Asset Studio:** model, texture, unwrap and animate objects, yourself or with an agent; export GLB.
+  - **Timeline:** keyframes for the camera and objects, recorded as MP4 or WebM.
+  - **Players:** agents that play or test what you built, against each other or against you. 3D chess has the full rules.
+- **Subagents** (the switch under the message box): the agent hands out parts of a job to several agents that work at the same time.
+- **Agent Teams** (SparkBuddy): a crew of specialists that work one after another or side by side, with an optional review round.
+- **Terminal** (Ctrl+`): a command line under the chat, with colors, history, the files each command changed, and what the agent runs. Dev servers are in its Processes tab.
+- **One conversation, two places:** what you start in the `spark` command shows up in the app as it happens, and the other way round.
+- **English installer** on Windows.
 
 ## What's new in v4.2
 
@@ -233,6 +249,8 @@ src/
       textTags.ts            streaming <run>/<read>/<write>/<edit>/<plan> fallback parser
       executor.ts            the single place tools touch the workspace (mode + permission enforcement)
       engine.ts              the agent loop (capability fallback, retries, pause/resume)
+      workers.ts             subagents and Agent Teams
+      players.ts             agents that play in the 3D sandbox
       prompts.ts             cache-stable system prompts per mode
     workspace/
       vfs.ts                 in-memory workspace, search, symbols, exact-match edit, diff
@@ -242,6 +260,11 @@ src/
     runtime/
       clock.ts               Web-Worker timers + performance.now() (background-tab immune), wake lock
       meter.ts               live telemetry (tokens, t/s, cost) sampled by the HUD
+  sandbox3d/                 the 3D sandbox's file formats, starter scenes and engine (runtime/, its own bundle)
+  core/market/               what can be published, and how it's packed
+  state/market*.ts           the Marketplace
+  state/terminal.ts          the terminal panel (its shells run in packages/spark-bridge/terminal.js)
+  state/cliSync.ts           conversations shared with the `spark` command
   state/cloud.ts             accounts + Firestore sync (merge rules in core/cloud/)
   state/store.ts             zustand store: sessions, runs, approvals, ledger, persistence
   ui/                        components (chat blocks, composer, HUD, panels, modals)
@@ -277,8 +300,7 @@ The key is never checked against a prefix. Requests go **only** to the selected 
 ### Modes
 
 - **Code**: full workspace read/write/edit/delete, sandbox shell, verification loop, symbol search, permission gate (auto-accept edits or ask every time; deletes always ask).
-- **Cowork**: file and document batching, `delegate_task` sub-agents (separately priced), `request_approval` gates, artifacts.
-- **Plan**: strictly read-only (enforced in the executor, not just the prompt). Structured `ask_user` cards pause and resume the run. Includes `estimate_cost`, then `propose_plan` and a one-click **Commit Plan to Execution**.
+- **Cowork**: plans and carries out bigger jobs: `ask_user_question` before planning, `propose_plan` with milestones and dependencies (the run waits for **Start**), then file and document batching, `request_approval` gates and artifacts.
 - **Chat**: live artifact preview panel, `/compact` context compressor, persistent memory.
 
 Slash commands: `/compact`, `/clear`, `/new`, `/compare`, `/preview`, `/memory`, `/usage`, `/skills`, `/help`, and `/skill-name` for any enabled skill.

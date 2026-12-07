@@ -7,6 +7,7 @@ import {
   IconBrain,
   IconChat,
   IconCode,
+  IconCube,
   IconEye,
   IconFile,
   IconFolder,
@@ -16,6 +17,7 @@ import {
   IconLink,
   IconMap,
   IconPhone,
+  IconPlay,
   IconRefresh,
   IconSearch,
   IconTerminal,
@@ -27,7 +29,7 @@ import { Select } from "@/ui/pickers";
 import { cx, Segmented } from "@/ui/primitives";
 
 type Kind = "tool" | "connector" | "skill";
-type Mode = "chat" | "code" | "plan" | "cowork" | "buddy";
+type Mode = "chat" | "code" | "cowork" | "buddy";
 
 interface Entry {
   kind: Kind;
@@ -41,7 +43,7 @@ interface Entry {
 }
 
 const WORK: Mode[] = ["code", "cowork", "buddy"];
-const ALL_BUT_CHAT: Mode[] = ["code", "plan", "cowork", "buddy"];
+const ALL_BUT_CHAT: Mode[] = ["code", "cowork", "buddy"];
 
 const ENTRIES: Entry[] = [
   { kind: "tool", name: "Web search", desc: "Finds current information and cites the pages it used. No search key needed.", icon: IconSearch, words: "internet google news browse" },
@@ -53,12 +55,17 @@ const ENTRIES: Entry[] = [
   { kind: "tool", name: "Website builder", desc: "Click anything on the page to change its text, colors and spacing. The code is rewritten as you go.", icon: IconWrench, modes: ["code", "cowork", "buddy"], words: "visual editor inspector design responsive phone tablet wysiwyg" },
   { kind: "tool", name: "Automatic check", desc: "Compiles and runs what it built after every change, and fixes the errors it finds.", icon: IconRefresh, modes: ["code", "cowork", "buddy"], words: "sandbox verify test build error vite react" },
   { kind: "tool", name: "Console and screenshot check", desc: "Reads the preview's errors and looks at a screenshot to check its own work.", icon: IconImage, modes: ["code", "cowork", "buddy"], words: "debug capture vision test" },
-  { kind: "tool", name: "Processes", desc: "Every dev server and program an agent started, with its output and a stop button.", icon: IconTerminal, modes: WORK, words: "dev server vite next logs running port" },
+  { kind: "tool", name: "Terminal panel", desc: "Your own command line under the chat. See what Spark runs, which files a command changed, and stop any server.", icon: IconTerminal, modes: WORK, words: "dev server vite next logs running port processes console" },
   { kind: "tool", name: "Folder watcher", desc: "Notices when another program changes a file in your connected folder, right away.", icon: IconFolder, modes: WORK, words: "sync live reload editor vscode" },
-  { kind: "tool", name: "spark command", desc: "The same agent in any terminal: spark \"fix the failing test\".", icon: IconTerminal, words: "cli command line repl terminal npm" },
+  { kind: "tool", name: "spark command", desc: "The same agent in any terminal. Start a conversation there and carry on in the app, or the other way round.", icon: IconTerminal, words: "cli command line repl terminal npm sync resume session" },
   { kind: "tool", name: "Question cards", desc: "When a decision is yours, the agent stops and gives you buttons to choose from (ask_user_question).", icon: IconChat, modes: ALL_BUT_CHAT, words: "ask user approval choice" },
   { kind: "tool", name: "Plans and checklists", desc: "Breaks big work into steps and ticks them off as it goes.", icon: IconMap, modes: ALL_BUT_CHAT, words: "todo tasks blueprint" },
-  { kind: "tool", name: "Sub-agents", desc: "Hands part of a job to a second agent, which can run on a cheaper model.", icon: IconUsers, modes: WORK, words: "delegate parallel" },
+  { kind: "tool", name: "Subagents", desc: "Splits a job between several agents that work at the same time. Switch it on under the message box.", icon: IconUsers, modes: WORK, words: "delegate parallel workers sub-agents" },
+  { kind: "tool", name: "Agent Teams", desc: "A SparkBuddy made of specialists, like an architect, a builder and a reviewer who sends work back.", icon: IconUsers, modes: ["buddy"], words: "crew multi agent workflow pipeline" },
+  { kind: "tool", name: "3D sandbox", desc: "Games and scenes with physics, in real time or path traced.", icon: IconCube, modes: ["code", "cowork", "buddy"], words: "three.js webgl world game physics ray tracing render video" },
+  { kind: "tool", name: "Asset Studio", desc: "Model, paint and animate 3D objects, yourself or with an agent, and export them as GLB.", icon: IconCube, modes: ["code", "cowork", "buddy"], words: "blender mesh uv texture animation keyframe gltf" },
+  { kind: "tool", name: "Players", desc: "Agents that play what you built: against each other, against you, or to find bugs.", icon: IconPlay, modes: ["code", "cowork", "buddy"], words: "playtest chess multi agent npc" },
+  { kind: "tool", name: "Marketplace", desc: "Copy a project or skill somebody shared, or publish your own.", icon: IconGlobe, words: "community share publish remix template import" },
   { kind: "tool", name: "/compact", desc: "Shrinks a long conversation to its key points, so it keeps going and costs less.", icon: IconRefresh, words: "context summary tokens command slash" },
   { kind: "tool", name: "/compare", desc: "Sends one question to two models side by side.", icon: IconCode, words: "multi model comparison versus slash" },
   { kind: "tool", name: "/usage", desc: "Shows what each prompt, chat and model has cost you, with spend alerts.", icon: IconKey, words: "cost price tokens budget slash" },
@@ -150,7 +157,6 @@ export function Catalog() {
               { value: "all", label: "Any mode" },
               { value: "chat", label: "Chat" },
               { value: "code", label: "Code" },
-              { value: "plan", label: "Plan" },
               { value: "cowork", label: "Cowork" },
               { value: "buddy", label: "SparkBuddy" },
             ]}

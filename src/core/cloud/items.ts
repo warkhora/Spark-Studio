@@ -6,7 +6,7 @@
    know can't make two computers overwrite each other forever. */
 
 import { BUILTIN_THEMES, normalizeCustomTheme } from "../theme";
-import { BUDDY_LOGO_ICON, BUDDY_SCHEDULE_MS, DEFAULT_BUDDY_SCOPE, type BuddyConfig, type BuddyConnectorScope } from "../types";
+import { BUDDY_LOGO_ICON, BUDDY_SCHEDULE_MS, DEFAULT_BUDDY_SCOPE, type BuddyConfig, type BuddyConnectorScope, type TeamConfig } from "../types";
 import { EFFORT_LABEL, type Effort } from "../effort";
 import type { ProviderConfig } from "../providers";
 import type { Skill } from "../skills/skills";
@@ -32,7 +32,16 @@ const oneOf = <T extends string>(v: unknown, list: readonly T[]) => (list.includ
    Not synced: paused and run times (each computer runs its own schedule), Telegram
    mirroring, and permission rules (one computer's "always allow" isn't another's). */
 
-export type SyncedBuddy = Pick<BuddyConfig, "name" | "icon" | "mission" | "schedule" | "scheduledTask" | "provider" | "model" | "effort" | "connectors" | "disabledSkills" | "maxSteps">;
+export type SyncedBuddy = Pick<BuddyConfig, "name" | "icon" | "mission" | "schedule" | "scheduledTask" | "provider" | "model" | "effort" | "connectors" | "disabledSkills" | "maxSteps" | "team">;
+
+function cleanTeam(x: unknown): TeamConfig | undefined {
+  const t = obj(x);
+  const members = (Array.isArray(t.members) ? t.members : []).slice(0, 8).map((v, i) => {
+    const m = obj(v);
+    return { id: str(m.id, 40) || `m${i}`, name: str(m.name, 80) || "Agent", icon: str(m.icon, 40) || BUDDY_LOGO_ICON, role: str(m.role, 20_000), provider: str(m.provider, 200) || undefined, model: str(m.model, 300) || undefined };
+  });
+  return members.length ? { flow: oneOf(t.flow, ["sequence", "parallel"] as const), rounds: Math.min(3, Math.max(1, Math.round(Number(t.rounds)) || 1)), members } : undefined;
+}
 
 export function cleanBuddy(x: Data): SyncedBuddy {
   const scope = obj(x.connectors);
@@ -48,6 +57,7 @@ export function cleanBuddy(x: Data): SyncedBuddy {
     connectors: Object.fromEntries(Object.entries(DEFAULT_BUDDY_SCOPE).map(([k, d]) => [k, typeof scope[k] === "boolean" ? scope[k] : d])) as unknown as BuddyConnectorScope,
     disabledSkills: strs(x.disabledSkills),
     maxSteps: Math.min(1000, Math.max(1, Math.round(Number(x.maxSteps)) || 40)),
+    team: cleanTeam(x.team),
   };
 }
 

@@ -2,11 +2,12 @@
 
 import { useState } from "react";
 import { buddyStatus, useStore } from "@/state/store";
-import { IconPhone, IconPlus, IconTrash } from "../icons";
+import { IconPhone, IconPlus, IconTrash, IconUsers } from "../icons";
 import { BuddyAvatar } from "../BrandLogo";
 import { ConfirmDialog, cx } from "../primitives";
 import { SCHEDULE_LABEL, StatusBadge, when } from "./common";
 import { RemoteControlModal } from "./RemoteControl";
+import { TEAM_TEMPLATES } from "./TeamTab";
 
 export function BuddyList() {
   const sessions = useStore((s) => s.sessions);
@@ -31,6 +32,18 @@ export function BuddyList() {
           New SparkBuddy
         </button>
       </div>
+      <div className="px-2.5 pb-2">
+        <button
+          onClick={() => {
+            const t = TEAM_TEMPLATES[0];
+            create({ icon: t.icon, name: "New team", mission: t.mission, team: t.team() });
+          }}
+          className="flex h-8.5 w-full items-center gap-2 rounded-lg px-3 text-[13px] text-muted transition-colors hover:bg-hover hover:text-fg"
+        >
+          <IconUsers size={15} />
+          New team
+        </button>
+      </div>
       <div className="px-4 pb-1.5 pt-3 text-[11px] font-medium uppercase tracking-wider text-dim">Agents</div>
       <nav className="flex-1 overflow-y-auto px-2.5 pb-3" aria-label="SparkBuddies">
         {buddies.length === 0 && <div className="px-2.5 py-3 text-[12px] leading-relaxed text-dim">No SparkBuddies yet. Create one, or turn a Cowork session into one.</div>}
@@ -50,6 +63,7 @@ export function BuddyList() {
                 <span className="block truncate text-[13px]">{b.name}</span>
                 <span className="mt-0.5 flex items-center gap-1.5">
                   <StatusBadge status={st} />
+                  {b.team && <span className="text-[10.5px] text-dim">{b.team.members.length} agents</span>}
                 </span>
                 {b.schedule !== "manual" && !b.paused && <span className="mt-0.5 block truncate text-[10.5px] text-dim">{SCHEDULE_LABEL[b.schedule]} · next {when(b.nextRunAt)}</span>}
               </span>

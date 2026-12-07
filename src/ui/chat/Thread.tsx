@@ -4,9 +4,10 @@ import { prettyModel } from "@/core/providers";
 import type { CompareSide, Mode, UiMessage } from "@/core/types";
 import { useActiveSession, useStore } from "@/state/store";
 import { BrandLogo } from "../BrandLogo";
-import { IconChat, IconChevron, IconCode, IconFile, IconGlobe, IconMap, IconUsers } from "../icons";
+import { IconChat, IconChevron, IconCode, IconFile, IconGlobe, IconUsers } from "../icons";
 import { previewEntry } from "../previewBuild";
 import { Button, cx, formatDuration, formatTokens } from "../primitives";
+import { AgentsCard } from "./AgentsCard";
 import { ApprovalCard, ArtifactChip, AskCard, Citations, FileRow, NoticeRow, PermissionCard, PlanChecklist, QuestionCard, ReasoningRow, ToolRow } from "./blocks";
 import { Markdown } from "./Markdown";
 
@@ -116,7 +117,7 @@ const AssistantMessage = memo(function AssistantMessage({ m, isLast }: { m: UiMe
 
   return (
     <div className="fade-in mb-8">
-      {m.plan && m.plan.length > 0 && <PlanChecklist steps={m.plan} title={m.committable || m.mode === "plan" ? (m.text ?? "Plan") : "Tasks"} live={live || m.status === "awaiting"} />}
+      {m.plan && m.plan.length > 0 && <PlanChecklist steps={m.plan} title={m.text || "Tasks"} live={live || m.status === "awaiting"} />}
 
       {nothingYet && (
         <div className="flex items-center gap-2 text-[13px] text-faint py-1">
@@ -156,6 +157,9 @@ const AssistantMessage = memo(function AssistantMessage({ m, isLast }: { m: UiMe
           case "question":
             el = <QuestionCard block={b} messageId={m.id} />;
             break;
+          case "agents":
+            el = <AgentsCard block={b} />;
+            break;
           case "artifact":
             el = <ArtifactChip block={b} />;
             break;
@@ -193,9 +197,9 @@ const AssistantMessage = memo(function AssistantMessage({ m, isLast }: { m: UiMe
 
       {m.committable && m.status === "done" && (
         <div className="mt-4 flex items-center gap-3 rounded-xl border border-line-strong bg-raised px-4 py-3">
-          <div className="flex-1 text-[13px] text-muted">Ready to build this plan in Code mode.</div>
+          <div className="flex-1 text-[13px] text-muted">Start this plan, or reply with what to change.</div>
           <Button variant="primary" size="sm" disabled={running} onClick={() => commit(m.id)}>
-            Commit Plan to Execution
+            Start plan
           </Button>
         </div>
       )}
@@ -336,14 +340,8 @@ const MODE_INFO: Record<Mode, { icon: typeof IconCode; title: string; blurb: str
   cowork: {
     icon: IconUsers,
     title: "Cowork",
-    blurb: "Batches document and file work, delegates research to sub-agents, and asks before anything consequential.",
-    prompts: ["Draft a product launch plan as markdown docs in /launch", "Summarize every markdown file into an index.md", "Create a meeting-notes template set"],
-  },
-  plan: {
-    icon: IconMap,
-    title: "Plan",
-    blurb: "Strictly read-only. Maps the architecture, asks clarifying questions, estimates cost, then hands off to Code.",
-    prompts: ["Plan a migration of this app to TypeScript", "Design a REST API for a habit tracker", "Plan adding offline support"],
+    blurb: "Plans big tasks with you, asks what it needs to know, then carries them out step by step.",
+    prompts: ["Plan and write a product launch: brief, emails and a press release", "Plan a migration of this app to TypeScript", "Research habit trackers and design a better one"],
   },
   chat: {
     icon: IconChat,

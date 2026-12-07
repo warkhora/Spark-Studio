@@ -3,9 +3,12 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import { Markdown } from "./chat/Markdown";
 import type { Artifact } from "@/core/types";
 import { listDir, type Files } from "@/core/workspace/vfs";
+import { desktop } from "@/core/platform";
 import { useBuilder } from "@/state/builder";
+import { modeFor, useSandbox, type SandboxMode } from "@/state/sandbox";
+import { useMarket } from "@/state/market";
 import { useStore, type PanelTab } from "@/state/store";
-import { IconChevron, IconDownload, IconFile, IconFolder, IconSidebar, IconX } from "./icons";
+import { IconChevron, IconDownload, IconFile, IconFolder, IconSidebar, IconX, IconUpload } from "./icons";
 import { Builder } from "./builder/Builder";
 import { PREVIEW_ALLOW, PREVIEW_SANDBOX } from "./builder/sandbox";
 import { CodeEditor } from "./CodeEditor";
@@ -97,7 +100,7 @@ export function SplitWorkspace({ children }: { children: ReactNode }) {
   return (
     <div
       ref={ref}
-      className="workspace flex min-w-0 flex-1"
+      className="workspace relative flex min-h-0 min-w-0 flex-1"
       data-sidebar={sidebar ? "open" : "closed"}
       data-panel={panel ? "open" : "closed"}
       style={{ "--panel": `${frac * 100}%` } as CSSProperties}
@@ -168,6 +171,7 @@ function SidePanel({ tab, open, children }: { tab: PanelTab; open: boolean; chil
           ]}
         />
         <div className="flex-1" />
+        {tab === "preview" && desktop && <DimensionSwitch />}
         <IconButton onClick={() => openPanel(null)} aria-label="Close panel">
           <IconX size={15} />
         </IconButton>
@@ -182,6 +186,25 @@ function SidePanel({ tab, open, children }: { tab: PanelTab; open: boolean; chil
   );
 }
 
+/** web pages or a 3D scene */
+function DimensionSwitch() {
+  const sid = useStore((s) => s.activeId);
+  const chosen = useSandbox((s) => s.modes[sid]);
+  const mode = useStore((s) => modeFor(chosen, s.files));
+  const setMode = useSandbox((s) => s.setMode);
+  return (
+    <Segmented<SandboxMode>
+      size="sm"
+      value={mode}
+      onChange={(m) => setMode(sid, m)}
+      options={[
+        { value: "2d", label: "2D", title: "Web pages and 2D games" },
+        { value: "3d", label: "3D", title: "A 3D scene with physics" },
+      ]}
+    />
+  );
+}
+
 /* ---------------- files ---------------- */
 
 function FilesView() {
@@ -190,6 +213,8 @@ function FilesView() {
   const setOpenFile = useStore((s) => s.setOpenFile);
   const setFileContent = useStore((s) => s.setFileContent);
   const count = Object.keys(files).length;
+  const sid = useStore((s) => s.activeId);
+  const publish = useMarket((s) => s.publish);
   const [draft, setDraft] = useState<string | null>(null);
 
   useEffect(() => setDraft(null), [openFile]);
@@ -222,6 +247,9 @@ function FilesView() {
       <div className="w-[38%] min-w-[150px] flex-none overflow-y-auto border-r border-line py-2">
         <div className="flex items-center justify-between px-3 pb-2 text-[11px] uppercase tracking-wider text-dim">
           <span>{count} files</span>
+          <button onClick={() => publish({ type: "project", sid })} className="ml-auto mr-3 flex items-center gap-1 normal-case tracking-normal text-faint hover:text-muted" title="Publish to the Marketplace">
+            <IconUpload size={12} /> publish
+          </button>
           <button onClick={() => void download()} className="flex items-center gap-1 normal-case tracking-normal text-faint hover:text-muted" title="Download workspace as ZIP">
             <IconDownload size={12} /> zip
           </button>

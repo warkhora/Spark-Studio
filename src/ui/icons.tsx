@@ -148,3 +148,19 @@ export const IconDesktop = make(
 export const IconTablet = make(<rect x="5.5" y="3" width="13" height="18" rx="2.5" />);
 export const IconCursor = make(<path d="M5 4l5.6 15 2.3-6.1L19 10.6z" />);
 export const IconExpand = make(<path d="M14.5 4.5h5v5M9.5 19.5h-5v-5M19.5 4.5l-6 6M4.5 19.5l6-6" />);
+export const IconCube = make(<path d="M12 3l7.5 4.3v9.4L12 21l-7.5-4.3V7.3zM4.8 7.5L12 11.6l7.2-4.1M12 11.6V21" />);
+export const IconMove = make(<path d="M12 3v18M3 12h18M9.5 5.5L12 3l2.5 2.5M9.5 18.5L12 21l2.5-2.5M5.5 9.5L3 12l2.5 2.5M18.5 9.5L21 12l-2.5 2.5" />);
+export const IconRotate = make(<path d="M19.5 12a7.5 7.5 0 1 1-2.4-5.5M19.5 3.5v4h-4" />);
+export const IconScale = make(<path d="M4.5 13.5h6v6h-6zM13 11l6.5-6.5M14.5 4.5h5v5" />);
+export const IconRestart = make(<path d="M5 5v14M19 6v12L9 12z" />);
+export const IconFrame = make(<path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15" />);
+export const IconRecord = make(<circle cx="12" cy="12" r="6" fill="currentColor" stroke="none" />);
+export const IconCopy = make(
+  <>
+    <rect x="8.5" y="8.5" width="11" height="11" rx="2" />
+    <path d="M15.5 8.5v-2a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2" />
+  </>
+);
+export const IconStore = make(<path d="M4.5 9.5l1.3-5h12.4l1.3 5M4.5 9.5a2.5 2.5 0 0 0 5 0 2.5 2.5 0 0 0 5 0 2.5 2.5 0 0 0 5 0M5.5 12v7.5h13V12M10 19.5V15h4v4.5" />);
+export const IconStar = make(<path d="M12 4l2.5 5.1 5.5.8-4 3.9 1 5.5-5-2.6-5 2.6 1-5.5-4-3.9 5.5-.8z" />);
+export const IconUpload = make(<path d="M12 15.5V4.5M7.5 8.5L12 4l4.5 4.5M4.5 15.5v3a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5v-3" />);

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
 import { supportsVision } from "@/core/models";
 import type { Attachment } from "@/core/types";
-import { selectModel, useActiveSession, useStore } from "@/state/store";
-import { FolderMenu, ModelPill, ModePill, SearchToggle } from "./ComposerControls";
+import { desktop } from "@/core/platform";
+import { selectModel, useActiveSession, useSessionDisk, useStore } from "@/state/store";
+import { FolderMenu, ModelPill, ModePill, SearchToggle, SubagentsToggle } from "./ComposerControls";
 import { ComparePill, ContextMeter, SlashMenu, useSlashItems, type SlashItem } from "./ComposerExtras";
-import { IconDesktop, IconFile, IconImage, IconPlus, IconSend, IconStop, IconX } from "./icons";
+import { IconDesktop, IconFile, IconImage, IconPlus, IconSend, IconStop, IconTerminal, IconX } from "./icons";
 import { EffortPill } from "./EffortPill";
 import { ConfirmDialog, cx, PopoverPanel, useDismiss } from "./primitives";
 
@@ -29,6 +30,33 @@ async function readAttachment(file: File): Promise<Attachment | string> {
     return { ...base, kind: "text", text: await file.text() };
   }
   return { ...base, kind: "binary" };
+}
+
+/** a conversation that's also open in the terminal */
+function TerminalNote() {
+  const session = useActiveSession();
+  const disk = useSessionDisk();
+  const connect = useStore((s) => s.connectPath);
+  const t = session.terminal!;
+  if (!t.running && (disk.connected || !t.cwd)) return null;
+  const join = async () => {
+    const f = await desktop?.sharedFolder(session.id).catch(() => null);
+    if (f) await connect(f.path);
+  };
+  return (
+    <div className="mx-auto flex w-full max-w-[760px] items-center gap-2 px-3 pb-1.5 text-[12.5px] text-faint">
+      {t.running ? <span className="step-dot !size-3 flex-none" data-s="in_progress" /> : <IconTerminal size={13} className="flex-none" />}
+      <span className="min-w-0 truncate" title={t.cwd ?? undefined}>
+        {t.running ? "Running in your terminal" : "From your terminal"}
+        {t.cwd && `, in ${t.cwd}`}
+      </span>
+      {!t.running && !disk.connected && (
+        <button onClick={() => void join()} className="flex-none text-muted underline decoration-line-strong underline-offset-4 hover:text-fg">
+          Connect this folder
+        </button>
+      )}
+    </div>
+  );
 }
 
 export function Composer() {
@@ -120,10 +148,11 @@ export function Composer() {
     ? "Ask both models — answers stream side by side…"
     : session.pendingAsk
     ? "Answer the question above, or type your own reply…"
-    : { code: "Describe a change, a bug, or something to build…", cowork: "Describe the documents or files to work on…", plan: "What should we plan? (read-only)", chat: "Ask anything — type / for commands and skills" }[session.mode];
+    : { code: "Describe a change, a bug, or something to build…", cowork: "Describe a task to plan and carry out…", chat: "Ask anything — type / for commands and skills" }[session.mode];
 
   return (
     <div className="px-5 pb-3">
+      {session.terminal && <TerminalNote />}
       <div
         data-flip
         className={cx(
@@ -203,7 +232,7 @@ export function Composer() {
         />
 
         <div className="flex items-end gap-1 px-2 pb-2 pt-1.5">
-          <div className="relative flex-none" ref={menuRef}>
+          <div className="relative flex-none self-start" ref={menuRef}>
             <button
               onClick={() => setMenu((m) => !m)}
               className={cx("grid size-8 place-items-center rounded-lg text-faint transition-colors duration-200 hover:bg-hover hover:text-fg", menu && "bg-hover text-fg")}
@@ -234,8 +263,8 @@ export function Composer() {
               />
               <MenuItem
                 icon={<IconDesktop size={15} />}
-                label="Open website builder"
-                hint="Live preview, click to edit"
+                label="Open the builder"
+                hint="Websites and 3D scenes, live"
                 onClick={() => {
                   useStore.getState().openPreview();
                   setMenu(false);
@@ -247,6 +276,7 @@ export function Composer() {
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1">
             <ModePill />
             <ComparePill />
+            <SubagentsToggle />
             <EffortPill />
             <SearchToggle />
             <div className="ml-auto flex min-w-0 items-center gap-x-1">

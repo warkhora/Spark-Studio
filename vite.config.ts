@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
+import { build } from "esbuild";
 import { defineConfig, type Connect, type Plugin } from "vite";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
@@ -92,6 +93,33 @@ function sparkApi(): Plugin {
   };
 }
 
+/* The 3D sandbox's engine runs inside a preview frame, so it's a bundle of its own (with three.js and
+   the physics in it): the app fetches /sandbox3d.js as text and publishes it into the frame. The
+   website shows it too, in a page of its own. */
+function sandbox3d(page: boolean): Plugin {
+  const html = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><title>3D sandbox</title></head><body><script src="/sandbox3d.js"></script></body></html>';
+  const bundle = async (minify: boolean) =>
+    (await build({ entryPoints: [path.resolve(root, "src/sandbox3d/runtime/main.ts")], bundle: true, minify, write: false, format: "iife", target: "es2022", legalComments: "none", logLevel: "warning" })).outputFiles[0].text;
+  return {
+    name: "spark-sandbox3d",
+    configureServer(server) {
+      server.middlewares.use("/sandbox3d.js", async (_req, res) => {
+        res.setHeader("content-type", "text/javascript");
+        res.end(await bundle(false));
+      });
+      if (page)
+        server.middlewares.use("/sandbox3d.html", (_req, res) => {
+          res.setHeader("content-type", "text/html");
+          res.end(html);
+        });
+    },
+    async generateBundle() {
+      this.emitFile({ type: "asset", fileName: "sandbox3d.js", source: await bundle(true) });
+      if (page) this.emitFile({ type: "asset", fileName: "sandbox3d.html", source: html });
+    },
+  };
+}
+
 /* Two products, one codebase:
      vite build                 → dist/          the product website (index.html → src/site)
      vite build --mode desktop  → dist-desktop/  the Spark Studio workspace (desktop.html → src),
@@ -99,7 +127,7 @@ function sparkApi(): Plugin {
 export default defineConfig(({ mode }) => {
   const desktop = mode === "desktop";
   return {
-    plugins: [react(), tailwindcss(), sparkApi()],
+    plugins: [react(), tailwindcss(), sparkApi(), sandbox3d(!desktop)],
     resolve: { alias: { "@": path.resolve(root, "src") } },
     // Tailwind runs via its Vite plugin; an inline (empty) PostCSS config stops
     // Vite from picking up stray postcss.config files in parent directories.

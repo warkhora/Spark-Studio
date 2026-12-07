@@ -1,6 +1,6 @@
 /* ============================================================
    Tool executor — the single place tools touch the workspace.
-   Enforces mode scoping (Plan = read-only) and the permission system
+   Enforces mode scoping and the permission system
    (Settings → Local & Sandbox Permissions) independently of what the
    model claims. When a local folder is connected, the real folder is the
    source of truth: reads come fresh from disk and writes land on disk
@@ -90,7 +90,7 @@ export interface AgentHost {
   addArtifact(a: Artifact): void;
   /** cross-session profile memory (opt-in); refuses code / file contents / transcripts */
   remember(text: string): { ok: boolean; message: string };
-  proposePlan(title: string, steps: string[]): void;
+  proposePlan(title: string, steps: PlanStep[]): void;
   /** yes/no approval card (Cowork request_approval) */
   requestApproval(action: string, detail: string): Promise<boolean>;
   /** permission gate: true when the setting allows it or the user accepts the card (perCall: never reuse an earlier grant) */
@@ -113,6 +113,8 @@ export interface AgentHost {
   runJavaScript(code: string, timeoutMs: number): Promise<{ logs: string[]; result?: string; error?: string; timedOut?: boolean }>;
   download(filename: string, content: string, mime?: string): void;
   copyToClipboard(text: string): Promise<{ ok: boolean; error?: string }>;
+  /** aborted when the user stops the run */
+  signal?: AbortSignal;
   /** the active model accepts images */
   vision: boolean;
   price: Price | null;
@@ -142,10 +144,9 @@ export async function executeTool(call: ToolCall, mode: Mode, host: AgentHost, f
     return { content: `Tool arguments were not valid JSON. Re-issue the ${call.name} call with valid JSON arguments.`, isError: true };
   }
   const connector = host.connectorTools.get(call.name);
-  if (connector) return runConnector(call, connector, mode, host);
+  if (connector) return runConnector(call, connector, host);
   if (!isAllowedInMode(mode, call.name)) {
-    const why = mode === "plan" ? "Plan mode is read-only." : `Tool "${call.name}" is not available in ${mode} mode.`;
-    return { content: why, isError: true };
+    return { content: `Tool "${call.name}" is not available in ${mode} mode.`, isError: true };
   }
   const s = (k: string) => (typeof a[k] === "string" ? (a[k] as string) : "");
 
@@ -227,7 +228,7 @@ export async function executeTool(call: ToolCall, mode: Mode, host: AgentHost, f
     return { content: ok ? "granted" : "denied — do not perform this action; tell the user it was declined", isError: !ok };
   }
   if (["write_file", "edit_file", "diff_edit_file", "delete_file", "move_file", "create_folder"].includes(call.name)) {
-    return fileOp(call, mode, host, fileBlocks);
+    return fileOp(call, host, fileBlocks);
   }
 
   // ---- visible tool row ----
@@ -348,10 +349,10 @@ export async function executeTool(call: ToolCall, mode: Mode, host: AgentHost, f
       case "estimate_cost":
         return done(estimate(host, Number(a.files_to_touch) || 3, s("complexity") || "medium"));
       case "propose_plan": {
-        const steps = (Array.isArray(a.steps) ? a.steps : []).map(String).filter(Boolean);
+        const steps = planSteps(a.steps);
         if (!steps.length) return done("propose_plan needs steps.", true);
-        host.proposePlan(s("title") || "Implementation plan", steps);
-        return done(`Plan "${s("title")}" proposed with ${steps.length} steps. The user can now commit it to execution.`);
+        host.proposePlan(s("title") || "Plan", steps);
+        return done(`Plan "${s("title")}" proposed with ${steps.length} steps. The user can now start it or ask for changes. Stop here.`);
       }
       case "create_artifact": {
         const kind = (["html", "svg", "markdown", "code"].includes(s("kind")) ? s("kind") : "html") as ArtifactKind;
@@ -457,7 +458,20 @@ export async function executeTool(call: ToolCall, mode: Mode, host: AgentHost, f
   }
 }
 
-async function fileOp(call: ToolCall, mode: Mode, host: AgentHost, fileBlocks: FileBlockMap): Promise<ExecResult> {
+/** milestones from propose_plan: plain titles, or with details and dependencies */
+function planSteps(raw: unknown): PlanStep[] {
+  const list = (Array.isArray(raw) ? raw : [])
+    .map((x: any) => (typeof x === "string" ? { title: x } : { title: String(x?.title ?? ""), detail: x?.detail ? String(x.detail).slice(0, 240) : undefined, after: Array.isArray(x?.after) ? x.after.map(Number) : undefined }))
+    .filter((x) => x.title.trim())
+    .slice(0, 16) as { title: string; detail?: string; after?: number[] }[];
+  return list.map((x, i) => {
+    // a step can only wait for earlier ones
+    const after = [...new Set(x.after ?? [])].filter((n) => Number.isInteger(n) && n >= 1 && n <= i);
+    return { title: x.title.trim(), status: "pending" as const, ...(x.detail ? { detail: x.detail } : {}), ...(after.length ? { after } : {}) };
+  });
+}
+
+async function fileOp(call: ToolCall, host: AgentHost, fileBlocks: FileBlockMap): Promise<ExecResult> {
   const a = call.args;
   const raw = typeof a.path === "string" ? a.path : typeof a.from === "string" ? a.from : "";
   const path = normPath(raw);
@@ -479,7 +493,6 @@ async function fileOp(call: ToolCall, mode: Mode, host: AgentHost, fileBlocks: F
     return { content };
   };
 
-  if (mode === "plan") return fail("Plan mode is read-only.");
   if (!path) return fail(`Invalid path "${raw}" (must be relative and stay inside the workspace).`);
   const where = local ? "local folder" : "workspace";
 
@@ -569,13 +582,12 @@ async function fileOp(call: ToolCall, mode: Mode, host: AgentHost, fileBlocks: F
 }
 
 /** connector tools: permission gate → run → timeline row (+ images for vision models) */
-async function runConnector(call: ToolCall, tool: ConnectorTool, mode: Mode, host: AgentHost): Promise<ExecResult> {
-  if (mode === "plan" && tool.spec.writes) return { content: "Plan mode is read-only.", isError: true };
+async function runConnector(call: ToolCall, tool: ConnectorTool, host: AgentHost): Promise<ExecResult> {
   const blockId = uid();
   const summary = tool.summary(call.args);
-  host.addBlock({ id: blockId, type: "tool", name: call.name, summary, status: "running" });
+  if (!tool.silent) host.addBlock({ id: blockId, type: "tool", name: call.name, summary, status: "running" });
   const finish = (content: string, isError = false, attachments?: Attachment[]): ExecResult => {
-    host.updateBlock(blockId, { status: isError ? "failed" : "done", output: content.slice(0, 4000) } as Partial<Block>);
+    if (!tool.silent) host.updateBlock(blockId, { status: isError ? "failed" : "done", output: content.slice(0, 4000) } as Partial<Block>);
     return { content, isError, attachments };
   };
   if (tool.capability) {
@@ -584,7 +596,8 @@ async function runConnector(call: ToolCall, tool: ConnectorTool, mode: Mode, hos
     if (!ok) return finish(`Permission denied: the user did not allow “${summary}”. Do not retry it; tell the user what you wanted to do.`, true);
   }
   try {
-    const r = await tool.run(call.args, AbortSignal.timeout(150_000));
+    const r = await tool.run(call.args, tool.untimed ? (host.signal ?? new AbortController().signal) : AbortSignal.timeout(150_000));
+    if (r.images?.length && !tool.silent) host.updateBlock(blockId, { image: r.images[0].dataUrl } as Partial<Block>);
     const images = host.vision ? (r.images ?? []).slice(0, 4) : [];
     const note = r.images?.length && !host.vision ? `\n(${r.images.length} image(s) omitted — the current model can't see images)` : images.length ? `\n(${images.length} image(s) attached to the next message)` : "";
     return finish(

@@ -27,6 +27,7 @@ const { createFiles } = require("./files.cjs");
 const { createSandbox } = require("./sandbox.cjs");
 const { createWatcher } = require("./watch.cjs");
 const { createCli } = require("./cli.cjs");
+const { createSessions } = require("./sessions.cjs");
 const { googleSignIn } = require("./google.cjs");
 const { accountSignIn, cancelAccountSignIn } = require("./account.cjs");
 
@@ -102,6 +103,20 @@ const sandbox = createSandbox({ fetch: (u, o) => net.fetch(u, { ...o, bypassCust
 const watcher = createWatcher((change) => win?.webContents.send("folder:changed", change));
 /** the `spark` terminal command */
 const cli = createCli({ app, root: ROOT, installed: () => prefs.cli, setInstalled: (on) => savePrefs({ cli: on }) });
+
+/** conversations shared with it */
+const shared = createSessions({
+  root: ROOT,
+  send: (list) => win?.webContents.send("sessions:changed", list),
+  grant: (p) => files.grant(p),
+  confirm: async (folder) => {
+    if (files.isGranted(folder)) return true;
+    const r = await dialog.showMessageBox(win, { type: "question", message: "Work in this folder?", detail: `${folder}
+
+This conversation was started there with the spark command. Spark Studio will read and change files in it.`, buttons: ["Connect folder", "Cancel"], defaultId: 0, cancelId: 1 });
+    return r.response === 0;
+  },
+});
 
 /* ---------------- app://spark ---------------- */
 
@@ -390,11 +405,23 @@ function setupIpc() {
     return false;
   });
   handle("preview:publish", (key, site) => sandbox.publish(key, files.isGranted(site?.root) ? site : { ...site, root: null }));
+  // a picture of part of the window, for a Marketplace cover
+  handle("page:capture", async (r) => {
+    const n = (v) => Math.max(0, Math.round(Number(v) || 0));
+    const rect = { x: n(r?.x), y: n(r?.y), width: n(r?.width), height: n(r?.height) };
+    if (!win || rect.width < 8 || rect.height < 8) return null;
+    const image = await win.webContents.capturePage(rect);
+    return image.isEmpty() ? null : `data:image/jpeg;base64,${image.toJPEG(88).toString("base64")}`;
+  });
   handle("preview:proxy", (key, target, head) => sandbox.proxy(key, target, head));
   handle("cli:status", () => cli.status());
   handle("cli:install", (config) => cli.install(config));
   handle("cli:uninstall", () => cli.uninstall());
   handle("cli:config", (config) => cli.share(config));
+  handle("sessions:list", () => shared.list());
+  handle("sessions:save", (s) => shared.save(s));
+  handle("sessions:remove", (id) => shared.remove(id));
+  handle("sessions:folder", (id) => shared.folder(id));
   handle("open", (url) => typeof url === "string" && /^https?:/i.test(url) && openOutside(url));
   handle("folder:reveal", (p) => {
     if (typeof p === "string" && isDir(p)) void shell.openPath(p);
@@ -466,6 +493,9 @@ function setupMenu() {
 }
 
 /* ---------------- lifecycle ---------------- */
+
+// the whole app is in English, also what Chromium draws itself (number fields, file pickers, menus)
+app.commandLine.appendSwitch("lang", "en-US");
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {

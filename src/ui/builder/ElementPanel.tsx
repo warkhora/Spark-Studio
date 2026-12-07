@@ -3,7 +3,7 @@ import { locate, setAttr, setStyle, setText } from "@/core/builder/sourceEdit";
 import { useStore } from "@/state/store";
 import { IconX } from "../icons";
 import { Button, cx, IconButton, inputCls, usePresence } from "../primitives";
-import { askSpark } from "./Builder";
+import { askSpark } from "./ask";
 import type { ElementInfo, FrameCommand } from "./frameScript";
 
 type Tell = (c: FrameCommand) => void;

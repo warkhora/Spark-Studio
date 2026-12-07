@@ -8,8 +8,10 @@ import { BuilderDemo } from "./Builder";
 import { Catalog } from "./Catalog";
 import { Logo, setSiteMode, useSiteMode } from "./common";
 import { DownloadLink, DownloadPanel, DownloadProvider, InstallSteps, OS, REPO, ScrollCue, useHub } from "./downloads";
+import { Market } from "./Market";
 import { Showcase } from "./Showcase";
 import { Terminal } from "./Terminal";
+import { World } from "./World";
 
 export function Site() {
   return (
@@ -23,6 +25,8 @@ export function Site() {
         <Hero />
         <Showcase />
         <BuilderDemo />
+        <World />
+        <Market />
         <Why />
         <MeetBuddy />
         <Terminal />
@@ -39,7 +43,8 @@ export function Site() {
 const LINKS = [
   ["#modes", "Modes"],
   ["#builder", "Builder"],
-  ["#why", "Why Spark"],
+  ["#sandbox", "3D"],
+  ["#marketplace", "Marketplace"],
   ["#terminal", "Terminal"],
   ["#features", "Features"],
   ["#start", "Get started"],
@@ -268,7 +273,7 @@ function DataMap() {
 /* ---------------- SparkBuddy ---------------- */
 
 const DAY: { name: string; what: string; at: number[]; color: string }[] = [
-  { name: "Morning brief", what: "Daily at 7:30", at: [7.5], color: "var(--c-plan)" },
+  { name: "Morning brief", what: "Daily at 7:30", at: [7.5], color: "var(--c-chat)" },
   { name: "Inbox triage", what: "Every hour", at: Array.from({ length: 24 }, (_, i) => i), color: "var(--c-cowork)" },
   { name: "Repo watcher", what: "Every 6 hours", at: [0, 6, 12, 18], color: "var(--c-buddy)" },
 ];
@@ -321,7 +326,7 @@ function MeetBuddy() {
           </div>
           <div className="buddy-now-layer">
             <div className="buddy-now" style={{ left: pct(hour) }}>
-              <span>{now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>
+              <span>{now.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</span>
             </div>
           </div>
         </div>
@@ -375,7 +380,7 @@ function Guide() {
         </Step>
         <Step n={3} title="Pick a mode, or make a SparkBuddy">
           <p className="site-prose">
-            Use <b>Chat</b> for questions, <b>Code</b> to build something, <b>Plan</b> to think it through first, and <b>Cowork</b> for files and documents. If it should happen again and again, make a <b>SparkBuddy</b>.
+            Use <b>Chat</b> for questions, <b>Code</b> to build something, and <b>Cowork</b> for bigger jobs it should plan first. If it should happen again and again, make a <b>SparkBuddy</b>.
           </p>
         </Step>
         <Step n={4} title="Connect your things">

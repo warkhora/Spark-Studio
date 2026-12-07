@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import type { Mode } from "@/core/types";
-import { useStore } from "@/state/store";
+import { useStore, type View } from "@/state/store";
 import { AccountPill } from "./AccountPill";
 import { BrandLogo } from "./BrandLogo";
 import { BuddyList } from "./buddy/BuddyList";
-import { IconChart, IconChat, IconCode, IconMap, IconSidebar, IconPlus, IconSettings, IconTrash, IconUsers } from "./icons";
+import { IconChart, IconChat, IconCode, IconSidebar, IconPlus, IconSettings, IconTerminal, IconTrash, IconUsers } from "./icons";
 import { switchView } from "./motion";
 import { ConfirmDialog, cx } from "./primitives";
 import { ThemeCards, useThemeList } from "./themes";
 
-const MODE_ICON: Record<Mode, typeof IconCode> = { code: IconCode, cowork: IconUsers, plan: IconMap, chat: IconChat };
+const VIEWS: View[] = ["studio", "buddy", "market"];
+const MODE_ICON: Record<Mode, typeof IconCode> = { code: IconCode, cowork: IconUsers, chat: IconChat };
 
 function ago(t: number): string {
   const s = (Date.now() - t) / 1000;
@@ -39,33 +40,33 @@ export function Sidebar() {
       <div className="flex h-12 items-center gap-2.5 px-4">
         <BrandLogo variant="studio" size={24} />
         <span className="text-[14px] font-semibold tracking-tight">Spark Studio</span>
-        <span className="rounded border border-line px-1.5 text-[10px] text-faint">v4.2</span>
+        <span className="rounded border border-line px-1.5 text-[10px] text-faint">v5.0</span>
         <button onClick={toggleSidebar} className="-mr-1.5 ml-auto grid size-7 place-items-center rounded-lg text-faint transition-colors hover:bg-hover hover:text-fg" title="Hide sidebar (Ctrl+B)" aria-label="Hide sidebar">
           <IconSidebar size={15} />
         </button>
       </div>
 
-      {/* top-level view switcher: the Studio (chats, code, plan, cowork) ↔ SparkBuddy (agents) */}
-      <div data-view={view} className="view-switch mx-2.5 mb-2.5 grid grid-cols-2 gap-0.5 rounded-lg border border-line bg-bg p-0.5" role="tablist" aria-label="View">
+      {/* top-level views: the Studio (chat, code, cowork), SparkBuddy (agents), the Marketplace */}
+      <div data-view={view} className="view-switch mx-2.5 mb-2.5 grid grid-cols-[56px_1fr_1fr] rounded-lg border border-line bg-bg p-0.5" role="tablist" aria-label="View">
         {(
           [
             ["studio", "Studio"],
             ["buddy", "SparkBuddy"],
+            ["market", "Marketplace"],
           ] as const
         ).map(([v, label]) => (
           <button
             key={v}
             role="tab"
             aria-selected={view === v}
-            onClick={() => v !== view && switchView(v === "buddy" ? "forward" : "back", () => setView(v))}
+            onClick={() => v !== view && switchView(VIEWS.indexOf(v) > VIEWS.indexOf(view) ? "forward" : "back", () => setView(v))}
             className={cx(
-              "relative flex h-7 items-center justify-center gap-1.5 rounded-md text-[12.5px] font-medium transition-colors",
+              "relative flex h-7 items-center justify-center rounded-md text-[12px] font-medium transition-colors",
               view === v ? "text-fg" : "text-faint hover:text-muted"
             )}
           >
-            <BrandLogo variant={v} size={15} />
             {label}
-            {v === "buddy" && waiting && view !== "buddy" && <span className="absolute right-1.5 top-1.5 size-1.5 rounded-full bg-warn" aria-label="A SparkBuddy is active" />}
+            {v === "buddy" && waiting && view !== "buddy" && <span className="absolute right-1 top-1 size-1.5 rounded-full bg-warn" aria-label="A SparkBuddy is active" />}
           </button>
         ))}
       </div>
@@ -89,17 +90,19 @@ export function Sidebar() {
       <div className="px-4 pt-3 pb-1.5 text-[11px] font-medium uppercase tracking-wider text-dim">Sessions</div>
       <nav className="flex-1 overflow-y-auto px-2.5 pb-3">
         {sessions.filter((s) => !s.buddy).map((s) => {
-          const Icon = MODE_ICON[s.mode];
+          const Icon = s.terminal ? IconTerminal : MODE_ICON[s.mode];
           return (
             <div
               key={s.id}
               className={cx(
                 "group flex items-center gap-2 rounded-lg px-2.5 h-8.5 cursor-pointer transition-colors",
-                s.id === activeId ? "bg-hover text-fg" : "text-muted hover:bg-hover/60 hover:text-fg"
+                s.id === activeId && view !== "market" ? "bg-hover text-fg" : "text-muted hover:bg-hover/60 hover:text-fg"
               )}
               onClick={() => select(s.id)}
+              title={s.terminal?.running ? `${s.title}
+Running in your terminal` : s.title}
             >
-              {running === s.id ? <span className="step-dot !size-3.5" data-s="in_progress" /> : <Icon size={14} className="flex-none text-faint" />}
+              {running === s.id || s.terminal?.running ? <span className="step-dot !size-3.5" data-s="in_progress" /> : <Icon size={14} className="flex-none text-faint" />}
               <span className="flex-1 truncate text-[13px]">{s.title}</span>
               <span className="text-[10.5px] text-dim group-hover:hidden">{ago(s.updatedAt)}</span>
               <button

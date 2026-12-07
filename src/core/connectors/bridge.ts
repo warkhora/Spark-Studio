@@ -81,8 +81,9 @@ export interface ExecResult {
 }
 
 /** pressing Stop also stops the command itself */
-export async function bridgeExec(cfg: BridgeConfig, command: string, cwd: string | undefined, timeoutMs: number, signal?: AbortSignal): Promise<ExecResult> {
+export async function bridgeExec(cfg: BridgeConfig, command: string, cwd: string | undefined, timeoutMs: number, signal?: AbortSignal, onStart?: (id: string) => void): Promise<ExecResult> {
   const id = crypto.randomUUID?.() ?? Math.random().toString(36).slice(2);
+  onStart?.(id);
   const cancel = () => void call(cfg, "/exec/cancel", { id }, undefined, 8000).catch(() => {});
   signal?.addEventListener("abort", cancel);
   try {
@@ -129,6 +130,33 @@ export const procStart = (cfg: BridgeConfig, p: { command: string; cwd?: string;
 export const procLogs = (cfg: BridgeConfig, id: string, since = 0) => call<{ process: ProcInfo; lines: ProcLine[]; next: number }>(cfg, "/proc/logs", { id, since }, undefined, 8000);
 export const procStop = (cfg: BridgeConfig, id: string) => call<{ ok: boolean }>(cfg, "/proc/stop", { id }, undefined, 8000);
 export const procRemove = (cfg: BridgeConfig, id: string) => call<{ ok: boolean }>(cfg, "/proc/remove", { id }, undefined, 8000);
+
+/* ---------------- terminal ---------------- */
+
+export interface TermShells {
+  shells: { id: string; name: string }[];
+  home: string;
+  cwd: string;
+}
+export interface TermOutput {
+  text: string;
+  /** where the next read begins */
+  next: number;
+  status: "running" | "done" | "failed" | "stopped";
+  exitCode: number | null;
+  endedAt: number | null;
+  /** the folder it ended in */
+  cwd: string;
+  url: string | null;
+}
+
+export const termShells = (cfg: BridgeConfig) => call<TermShells>(cfg, "/term/shells", undefined, undefined, 5000);
+/** no id: the command only changed the folder */
+export const termStart = (cfg: BridgeConfig, p: { command: string; cwd?: string; shell?: string }) => call<{ id: string | null; cwd: string }>(cfg, "/term/start", p, undefined, 10_000);
+/** waits a moment when there is nothing new */
+export const termRead = (cfg: BridgeConfig, id: string, since: number) => call<TermOutput>(cfg, "/term/read", { id, since }, undefined, 10_000);
+export const termInput = (cfg: BridgeConfig, id: string, text: string) => call<{ ok: boolean }>(cfg, "/term/input", { id, text }, undefined, 5000);
+export const termStop = (cfg: BridgeConfig, id: string) => call<{ ok: boolean }>(cfg, "/term/stop", { id }, undefined, 8000);
 
 const serverSpec = (s: LocalMcpConfig) => ({ id: s.id, command: s.command, args: s.args });
 

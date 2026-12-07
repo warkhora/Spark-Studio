@@ -7,5 +7,56 @@ service cloud.firestore {
     match /users/{userId}/{document=**} {
       allow read, write: if request.auth != null && request.auth.uid == userId;
     }
+
+    // The public Marketplace: anyone can look and take a copy, signed-in people can publish,
+    // and only the person who published something can change or remove it.
+    match /marketplace_items/{itemId} {
+      function picture(v) {
+        return v is string && (v == '' || v.matches('^data:image/(png|jpeg|webp);base64,.*'));
+      }
+      function ok(d) {
+        return d.keys().hasAll(['type', 'title', 'description', 'tags', 'version', 'authorUid', 'authorName', 'thumb', 'hasCover', 'files', 'bytes', 'chunks', 'createdAt', 'updatedAt'])
+          && d.keys().hasOnly(['type', 'kind', 'title', 'description', 'tags', 'version', 'authorUid', 'authorName', 'thumb', 'hasCover', 'files', 'bytes', 'chunks', 'createdAt', 'updatedAt'])
+          && d.type in ['project', 'skill']
+          && (!('kind' in d) || d.kind in ['website', 'app', '3d'])
+          && d.title is string && d.title.size() > 0 && d.title.size() <= 80
+          && d.description is string && d.description.size() <= 6000
+          && d.tags is list && d.tags.size() <= 6
+          && d.version is string && d.version.size() <= 20
+          && d.authorName is string && d.authorName.size() > 0 && d.authorName.size() <= 40
+          && picture(d.thumb) && d.thumb.size() <= 150000
+          && d.hasCover is bool
+          && d.files is int && d.bytes is int
+          && d.chunks is int && d.chunks >= 1 && d.chunks <= 8
+          && d.updatedAt == request.time;
+      }
+
+      allow read: if true;
+      allow create: if request.auth != null
+        && request.resource.data.authorUid == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && ok(request.resource.data);
+      allow update: if request.auth != null
+        && resource.data.authorUid == request.auth.uid
+        && request.resource.data.authorUid == request.auth.uid
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.type == resource.data.type
+        && ok(request.resource.data);
+      allow delete: if request.auth != null && resource.data.authorUid == request.auth.uid;
+
+      // Its files, written together with it.
+      match /content/{part} {
+        allow read: if true;
+        allow create, update: if request.auth != null
+          && part in ['0', '1', '2', '3', '4', '5', '6', '7', 'cover']
+          && request.resource.data.keys().hasOnly(['text'])
+          && request.resource.data.text is string
+          && request.resource.data.text.size() <= 720000
+          && (part != 'cover' || picture(request.resource.data.text))
+          && getAfter(/databases/$(database)/documents/marketplace_items/$(itemId)).data.authorUid == request.auth.uid;
+        allow delete: if request.auth != null
+          && get(/databases/$(database)/documents/marketplace_items/$(itemId)).data.authorUid == request.auth.uid;
+      }
+    }
   }
 }

@@ -8,6 +8,7 @@ import path from "node:path";
 import { CAPABILITY_LABEL, type AgentHost, type Capability, type PageResult } from "@/core/agent/executor";
 import { runAgent } from "@/core/agent/engine";
 import { SUBAGENT_SYSTEM } from "@/core/agent/prompts";
+import { ORCHESTRATOR_PROMPT, runWorkers, subagentTool } from "@/core/agent/workers";
 import type { ConnectorTool } from "@/core/connectors/registry";
 import { effortSupport, resolveEffort, type Effort } from "@/core/effort";
 import { completeOnce } from "@/core/llm/client";
@@ -16,10 +17,11 @@ import { costOf, formatUsd, priceFor } from "@/core/pricing";
 import { kindOf, prettyModel } from "@/core/providers";
 import { meter } from "@/core/runtime/meter";
 import { discoverProject, matchSkills, skillsPrompt, skillSlug, slashSkill, type Skill } from "@/core/skills/skills";
-import type { Block, ChatMsg, Mode, PlanStep } from "@/core/types";
+import { asMode, emptyUsage, type Block, type ChatMsg, type Mode, type PlanStep, type TurnStatus, type UiMessage } from "@/core/types";
 import { treeString } from "@/core/workspace/vfs";
 import pageReader from "../../../api/fetch-page";
 import { configure, handle, stop as stopProcesses } from "../../spark-bridge/core.js";
+import * as shared from "../../spark-bridge/sessions.js";
 import { NO_PROVIDER, type Config } from "./config";
 import { Folder, isSecret } from "./folder";
 import { askKey, askLine, bold, clean, cyan, diff, dim, green, interactive, line, Markdown, red, startStatus, watchKeys, yellow } from "./term";
@@ -47,6 +49,7 @@ interface Proc {
 
 const str = (description: string) => ({ type: "string", description });
 const text = (v: unknown) => (typeof v === "string" ? v : "");
+const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 
 function killTree(child: ChildProcess): void {
   if (!child.pid) return;
@@ -61,8 +64,19 @@ function killTree(child: ChildProcess): void {
 
 export class Session {
   history: ChatMsg[] = [];
+  /** what Spark Studio shows of this conversation */
+  messages: UiMessage[] = [];
+  id = uid();
+  title = "";
+  private createdAt = Date.now();
+  /** when the shared copy was last written or read */
+  private stamp = 0;
+  private turn: UiMessage | null = null;
+  private saving: NodeJS.Timeout | null = null;
   mode: Mode;
   effort: Effort;
+  /** big tasks may be split between several agents */
+  subagents: boolean;
   private abort: AbortController | null = null;
   private allowedCommands = new Set<string>();
   private allowed = new Set<Capability>();
@@ -73,11 +87,12 @@ export class Session {
 
   constructor(
     readonly config: Config,
-    readonly folder: Folder,
+    public folder: Folder,
     readonly opts: Options
   ) {
-    this.mode = config.choices.mode ?? "code";
+    this.mode = asMode(config.choices.mode);
     this.effort = config.choices.effort ?? config.shared.effort;
+    this.subagents = config.choices.subagents === true;
     configure({ root: folder.root, stateDir: path.join(os.homedir(), ".spark", "bridge") });
   }
 
@@ -89,6 +104,61 @@ export class Session {
   }
   clear(): void {
     this.history = [];
+    this.messages = [];
+    this.id = uid();
+    this.title = "";
+    this.createdAt = Date.now();
+    this.stamp = 0;
+  }
+
+  /* ---------------- the same conversation in Spark Studio ---------------- */
+
+  private save(): void {
+    if (this.saving) clearTimeout(this.saving);
+    this.saving = null;
+    if (!this.messages.length) return;
+    try {
+      this.stamp = Date.now();
+      shared.write({ id: this.id, title: this.title, mode: this.mode, cwd: this.folder.root, status: this.running ? "running" : "idle", pid: process.pid, createdAt: this.createdAt, updatedAt: this.stamp, messages: this.messages, history: this.history }, "cli");
+    } catch {
+      /* the conversation goes on without it */
+    }
+  }
+  private saveSoon(): void {
+    this.saving ??= setTimeout(() => this.save(), 300);
+  }
+
+  /** carry on with a conversation from Spark Studio or an earlier terminal */
+  adopt(s: shared.SharedSession): void {
+    this.id = s.id;
+    this.title = s.title;
+    this.mode = asMode(s.mode);
+    this.createdAt = s.createdAt;
+    this.messages = s.messages;
+    this.history = s.history;
+    this.stamp = s.updatedAt;
+    const folder = s.cwd && fs.existsSync(s.cwd) ? path.resolve(s.cwd) : this.folder.root;
+    if (folder === this.folder.root) return;
+    this.folder = openFolder(folder);
+    configure({ root: folder });
+  }
+  /** what was said in Spark Studio since; null when nothing was */
+  catchUp(): UiMessage[] | null {
+    const meta = shared.list().find((m) => m.id === this.id);
+    if (!meta || meta.by !== "app" || meta.updatedAt <= this.stamp || shared.working(meta)) return null;
+    const s = shared.read(this.id);
+    if (!s) return null;
+    const known = new Set(this.messages.map((m) => m.id));
+    this.adopt(s);
+    return s.messages.filter((m) => !known.has(m.id));
+  }
+  get busyInApp(): boolean {
+    const meta = shared.list().find((m) => m.id === this.id);
+    return meta?.by === "app" && shared.working(meta);
+  }
+  private note(b: Block): void {
+    this.turn?.blocks!.push(b);
+    this.saveSoon();
   }
   get usage() {
     return this.spent;
@@ -253,7 +323,7 @@ export class Session {
         },
       },
     ];
-    return new Map(list.filter((t) => this.mode !== "plan" || !t.spec.writes).map((t) => [t.spec.name, t]));
+    return new Map(list.map((t) => [t.spec.name, t]));
   }
 
   /* ---------------- checking the result ---------------- */
@@ -298,6 +368,11 @@ export class Session {
       line(yellow(`${this.config.label} has no model chosen. Pick one with /model.`));
       return false;
     }
+    if (this.busyInApp) {
+      line(yellow("Spark Studio is working on this conversation. Send your message when it's done, or stop it there."));
+      return false;
+    }
+    this.catchUp();
     const files = await this.folder.files(true);
     const skills = await this.skills();
     const slash = slashSkill(skills, prompt);
@@ -309,6 +384,11 @@ export class Session {
     const price = priceFor(model, cfg.livePrices);
     this.abort = new AbortController();
     const signal = this.abort.signal;
+    this.title ||= prompt.replace(/\s+/g, " ").trim().slice(0, 60);
+    const turn: UiMessage = { id: uid(), role: "assistant", mode: this.mode, createdAt: Date.now(), blocks: [], status: "streaming", model, provider };
+    this.turn = turn;
+    this.messages.push({ id: uid(), role: "user", mode: this.mode, createdAt: Date.now(), text: prompt }, turn);
+    this.save();
     const changed = new Set<string>();
     const md = new Markdown();
     let open = false; // Markdown is being printed
@@ -332,14 +412,13 @@ export class Session {
       const stopStatus = startStatus(() => meter.label || "Thinking…");
       const stopWatching = watchKeys(() => process.emit("SIGINT"));
       try {
-        outcome = await runAgent({
-          host,
+        const split = this.subagents && this.mode !== "chat";
+        const base = {
           provider: kind,
           providerName: this.config.label,
           config: cfg,
           model,
           mode: this.mode,
-          history: this.history,
           memory: [],
           memoryEnabled: false,
           webTools: shared.web,
@@ -353,26 +432,52 @@ export class Session {
           skillsPrompt: [shared.memory.length ? `User profile (preferences):\n${shared.memory.map((m) => `- ${m}`).join("\n")}` : "", skillsPrompt(skills, rules, active)].filter(Boolean).join("\n\n"),
           skillsAvailable: skills.length > 0,
           saveSkill: false,
-          excludeTools: NOT_HERE,
+          excludeTools: split ? [...NOT_HERE, "delegate_task"] : NOT_HERE,
           terminal: [
             `You're running as the spark command line in the user's terminal, in ${this.folder.root} on ${os.type()}. File tools work on that folder directly.`,
-            this.mode === "plan" || this.mode === "chat" ? "" : "run_local_command runs real commands there (npm, git, tests…) and start_dev_server keeps a server running; the user approves each one.",
+            this.mode === "chat" ? "" : "run_local_command runs real commands there (npm, git, tests…) and start_dev_server keeps a server running; the user approves each one.",
             "What you write is printed in the terminal: keep it short, avoid tables and wide lines, and don't repeat file contents you have just written.",
           ]
             .filter(Boolean)
             .join(" "),
+        };
+        if (split) {
+          const t = subagentTool((specs, title) => {
+            meter.label = `${specs.length} subagents working…`;
+            return runWorkers(specs, {
+              host,
+              base,
+              model: { ...base, price },
+              title,
+              flow: "parallel",
+              signal,
+              onUsage: (u, cost) => meter.extra(u, cost),
+            });
+          });
+          tools.set(t.spec.name, t);
+        }
+        outcome = await runAgent({
+          ...base,
+          host,
+          history: this.history,
+          skillsPrompt: [split ? ORCHESTRATOR_PROMPT : "", base.skillsPrompt].filter(Boolean).join("\n\n"),
           verify: shared.autoVerify && (this.mode === "code" || this.mode === "cowork") ? () => this.verify(changed) : undefined,
           signal,
           onText: (d) => {
             if (!open && !d.trim()) return;
             open = true;
             md.feed(d);
+            const last = turn.blocks!.at(-1);
+            if (last?.type === "text") last.text += d;
+            else turn.blocks!.push({ id: uid(), type: "text", text: d });
+            this.saveSoon();
           },
           onReasoning: () => {},
           onSources: () => {},
           onNotice: (tone, t) => {
             closeText();
             line((tone === "info" ? dim : yellow)(`! ${clean(t)}`));
+            this.note({ id: uid(), type: "notice", tone, text: t });
           },
           onHistory: (h) => (this.history = [...h]),
           onStepUsage: () => closeText(),
@@ -386,6 +491,7 @@ export class Session {
       }
       if (outcome.status !== "awaiting" || !asked) break;
       const answer = await this.answer(asked);
+      this.turn?.blocks!.push({ id: uid(), type: "notice", tone: "info", text: answer ?? "The question was dismissed." });
       if (answer === null) {
         // leave the conversation in a state the provider accepts
         this.reply(asked, "The user dismissed the question without answering.");
@@ -398,6 +504,19 @@ export class Session {
     meter.endRun();
     const snap = meter.snapshot();
     this.spent = { input: this.spent.input + snap.input, output: this.spent.output + snap.output, cost: this.spent.cost === null || snap.cost === null ? null : this.spent.cost + snap.cost };
+
+    const ended: Partial<Record<typeof outcome.status, TurnStatus>> = { done: "done", stopped: "stopped", error: "error", paused: "paused" };
+    turn.status = ended[outcome.status] ?? "done";
+    turn.usage = { ...emptyUsage(), input: snap.input, output: snap.output };
+    turn.cost = snap.cost;
+    turn.durationMs = Date.now() - started;
+    for (const b of turn.blocks!) {
+      if (b.type === "tool" && b.status === "running") b.status = "failed";
+      if (b.type === "file" && b.status === "writing") b.status = "failed";
+    }
+    if (outcome.error && outcome.status !== "stopped") turn.blocks!.push({ id: uid(), type: "notice", tone: "error", text: outcome.error });
+    this.turn = null;
+    this.save();
 
     if (outcome.status === "stopped") line(yellow("Stopped."));
     else if (outcome.error) line(red(`${outcome.status === "paused" ? "Connection lost. Send a message to carry on. " : ""}${clean(outcome.error)}`));
@@ -446,6 +565,7 @@ export class Session {
     const { folder, config } = this;
     const blocks = new Map<string, Block>();
     let plan: PlanStep[] = [];
+    const told = new Set<string>();
 
     const printBlock = (b: Block) => {
       if (b.type === "file" && b.status !== "writing") {
@@ -458,6 +578,17 @@ export class Session {
           if (!this.shown.delete(clean(b.path)) && b.diff) diff(b.diff);
         }
         blocks.delete(b.id);
+      } else if (b.type === "agents") {
+        // said once when they start, and once when each one is done
+        for (const a of b.agents) {
+          const key = `${b.id}:${a.id}:${a.status}`;
+          if (told.has(key) || a.status === "queued") continue;
+          told.add(key);
+          c.closeText();
+          const secs = a.startedAt && a.endedAt ? `${((a.endedAt - a.startedAt) / 1000).toFixed(0)}s` : "";
+          if (a.status === "running") line(`${cyan("▸")} ${bold(clean(a.name))} ${dim(clean(a.task).split("\n")[0].slice(0, 90))}`);
+          else line(`${a.status === "done" ? green("✓") : red("✗")} ${bold(clean(a.name))} ${dim([secs, a.error ? clean(a.error) : a.files?.length ? clean(a.files.join(", ")) : ""].filter(Boolean).join("  ").slice(0, 120))}`);
+        }
       } else if (b.type === "tool" && b.status !== "running") {
         c.closeText();
         blocks.delete(b.id);
@@ -521,10 +652,17 @@ export class Session {
       makeDir: (rel) => attempt(() => folder.mkdir(rel)),
       addBlock: (b) => {
         blocks.set(b.id, b);
+        // questions and permissions are answered here, in the terminal
+        if (b.type !== "ask" && b.type !== "question" && b.type !== "permission" && b.type !== "approval") this.note({ ...b });
         if (b.type === "ask" || b.type === "question") c.onQuestion(b);
         else printBlock(b);
       },
       updateBlock: (id, patch) => {
+        const at = this.turn?.blocks!.findIndex((x) => x.id === id) ?? -1;
+        if (at >= 0) {
+          this.turn!.blocks![at] = { ...this.turn!.blocks![at], ...patch } as Block;
+          this.saveSoon();
+        }
         const b = blocks.get(id);
         if (!b) return;
         const next = { ...b, ...patch } as Block;
@@ -537,6 +675,8 @@ export class Session {
         const before = new Map(plan.map((s) => [s.title, s.status]));
         const fresh = !plan.length || steps.filter((s) => before.has(s.title)).length < steps.length / 2;
         plan = steps;
+        if (this.turn) this.turn.plan = steps;
+        this.saveSoon();
         for (const s of steps) {
           if (!fresh && before.get(s.title) === s.status) continue;
           if (!fresh && s.status === "pending") continue;
@@ -549,8 +689,8 @@ export class Session {
       proposePlan: (title, steps) => {
         c.closeText();
         line(bold(clean(title)));
-        steps.forEach((s, i) => line(`  ${i + 1}. ${clean(s)}`));
-        line(dim("  To carry it out: /mode code, then say go ahead."));
+        steps.forEach((s, i) => line(`  ${i + 1}. ${clean(s.title)}${s.after?.length ? dim(`  after ${s.after.join(", ")}`) : ""}`));
+        line(dim("  Say go ahead to start, or what to change."));
       },
       requestApproval: async (action, detail) => {
         if (this.opts.yes && /^(Create|Edit) file$/.test(action)) return true;
@@ -591,6 +731,7 @@ export class Session {
       runJavaScript: unavailable,
       download: () => {},
       copyToClipboard: async () => ({ ok: false, error: "Not available in the terminal." }),
+      signal: c.signal,
       vision: supportsVision(config.model, config.cfg),
       price: priceFor(config.model, config.cfg.livePrices),
       modelLabel: prettyModel(config.model),

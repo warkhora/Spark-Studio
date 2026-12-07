@@ -24,11 +24,15 @@ export interface ConnectorResult {
 
 export interface ConnectorTool {
   spec: ToolSpec;
-  source: "mcp" | "github" | "supabase" | "google" | "bridge" | "local-mcp";
+  source: "mcp" | "github" | "supabase" | "google" | "bridge" | "local-mcp" | "spark";
   /** permission gate (null = read-only, no prompt) */
   capability: Capability | null;
   /** ask for every call instead of once per prompt */
   perCall?: boolean;
+  /** shows its own progress, so no row in the timeline */
+  silent?: boolean;
+  /** may take as long as it needs; stops with the run */
+  untimed?: boolean;
   summary(args: Record<string, unknown>): string;
   run(args: Record<string, unknown>, signal: AbortSignal): Promise<ConnectorResult>;
 }
@@ -64,6 +68,8 @@ export interface RegistryContext {
   folder?: string | null;
   /** a dev server the agent started is up (the website builder can show it) */
   onServer?: (url: string) => void;
+  /** a command starts: its output can be read under this id */
+  onCommand?: (id: string, command: string, cwd: string) => void;
 }
 
 export function buildConnectorTools(ctx: RegistryContext): ConnectorTool[] {
@@ -342,7 +348,6 @@ export function buildConnectorTools(ctx: RegistryContext): ConnectorTool[] {
     if (!server.enabled || !server.tools?.length) continue;
     for (const t of server.tools) {
       const readOnly = t.annotations?.readOnlyHint === true;
-      if (ctx.mode === "plan" && !readOnly) continue;
       const name = uniqueName(`mcp_${slug(server.name)}_${t.name}`, used);
       tools.push({
         source: "mcp",
@@ -368,8 +373,7 @@ export function buildConnectorTools(ctx: RegistryContext): ConnectorTool[] {
     const home = ctx.folder || ctx.bridge.cwd || "the bridge's folder";
     /** relative paths belong to the connected folder */
     const at = (p: string) => (!ctx.folder ? p : !p || p === "." ? ctx.folder : /^([a-z]:[\\/]|[\\/~])/i.test(p) ? p : `${ctx.folder}/${p}`);
-    if (ctx.mode !== "plan")
-      tools.push(
+    tools.push(
         {
           source: "bridge",
           capability: "local_system",
@@ -385,7 +389,8 @@ export function buildConnectorTools(ctx: RegistryContext): ConnectorTool[] {
           },
           summary: (a) => `$ ${s(a, "command")} (local)`,
           run: async (a, sig) => {
-            const r = await bridgeExec(b, s(a, "command"), at(s(a, "cwd")) || undefined, Math.min(600_000, Math.max(1000, Number(a.timeout_ms) || 120_000)), sig);
+            const cwd = at(s(a, "cwd")) || ctx.folder || undefined;
+            const r = await bridgeExec(b, s(a, "command"), cwd, Math.min(600_000, Math.max(1000, Number(a.timeout_ms) || 120_000)), sig, (id) => ctx.onCommand?.(id, s(a, "command"), cwd ?? ctx.bridge.cwd ?? ""));
             const out = [`exit code: ${r.exitCode ?? "none"}${r.timedOut ? " (timed out)" : ""} · ${(r.durationMs / 1000).toFixed(1)}s`, r.stdout && `stdout:\n${r.stdout}`, r.stderr && `stderr:\n${r.stderr}`]
               .filter(Boolean)
               .join("\n");
@@ -409,15 +414,14 @@ export function buildConnectorTools(ctx: RegistryContext): ConnectorTool[] {
           },
         }
       );
-    if (ctx.mode !== "plan")
-      tools.push(
+    tools.push(
         {
           source: "bridge",
           capability: "local_system",
           perCall: true,
           spec: {
             name: "start_dev_server",
-            description: `Start a long-running command (dev server, watcher, API) on the user's machine and keep it running: "npm run dev", "npx vite", "python -m http.server"… Returns once it prints its address, exits, or after 25 s. The user sees it in Running Processes, and a local web server opens in the website builder. Use run_local_command for commands that finish. Default cwd ${home}. Asks the user first.`,
+            description: `Start a long-running command (dev server, watcher, API) on the user's machine and keep it running: "npm run dev", "npx vite", "python -m http.server"… Returns once it prints its address, exits, or after 25 s. The user sees it under Terminal, Processes, and a local web server opens in the website builder. Use run_local_command for commands that finish. Default cwd ${home}. Asks the user first.`,
             parameters: obj({ command: str("The command line."), cwd: str(`Working directory (absolute, or relative to ${home}).`), name: str("Short label, e.g. 'Vite'.") }, ["command"]),
             writes: true,
           },
@@ -440,7 +444,7 @@ export function buildConnectorTools(ctx: RegistryContext): ConnectorTool[] {
         {
           source: "bridge",
           capability: "local_system",
-          spec: { name: "stop_process", description: "Stop a process from Running Processes.", parameters: obj({ id: str("Process id.") }, ["id"]), writes: true },
+          spec: { name: "stop_process", description: "Stop a running process.", parameters: obj({ id: str("Process id.") }, ["id"]), writes: true },
           summary: (a) => `Stop process ${s(a, "id")}`,
           run: async (a) => {
             await procStop(b, s(a, "id"));
@@ -499,8 +503,7 @@ export function buildConnectorTools(ctx: RegistryContext): ConnectorTool[] {
       if (!server.enabled || !server.tools?.length) continue;
       for (const t of server.tools) {
         const readOnly = t.annotations?.readOnlyHint === true;
-        if (ctx.mode === "plan" && !readOnly) continue;
-        const name = uniqueName(`local_${slug(server.name)}_${t.name}`, used);
+          const name = uniqueName(`local_${slug(server.name)}_${t.name}`, used);
         tools.push({
           source: "local-mcp",
           capability: "local_system",
@@ -515,8 +518,7 @@ export function buildConnectorTools(ctx: RegistryContext): ConnectorTool[] {
     }
   }
 
-  // Plan mode is read-only: connector writes are never offered there
-  return ctx.mode === "plan" ? tools.filter((t) => !t.spec.writes) : tools;
+  return tools;
 }
 
 /** one paragraph for the system prompt describing what's connected */

@@ -6,12 +6,15 @@ import { getSyncRoot } from "@/core/workspace/disk";
 import { nativePath } from "@/core/workspace/native";
 import { DEVICE_SIZE, useBuilder, type Device } from "@/state/builder";
 import { serversOf, useProcesses } from "@/state/processes";
+import { modeFor, useSandbox } from "@/state/sandbox";
 import { useSessionDisk, useStore } from "@/state/store";
 import { CodeEditor, useCodeDraft } from "../CodeEditor";
 import { IconAlert, IconCheck, IconCode, IconCursor, IconDesktop, IconExpand, IconPhone, IconRefresh, IconTablet, IconX } from "../icons";
 import { Select } from "../pickers";
 import { previewStorageKey } from "../previewBuild";
 import { Button, cx, IconButton, usePresence } from "../primitives";
+import { Sandbox } from "../sandbox/Sandbox";
+import { askSpark } from "./ask";
 import { ElementPanel } from "./ElementPanel";
 import type { ElementInfo, FrameCommand, FrameMessage } from "./frameScript";
 import { buildTarget, PREVIEW_ALLOW, PREVIEW_SANDBOX, problemOf, uniqueProblems, type Built, type ConsoleItem } from "./sandbox";
@@ -34,17 +37,12 @@ const DEVICES: { id: Device; label: string; Icon: typeof IconDesktop }[] = [
   { id: "mobile", label: "Phone", Icon: IconPhone },
 ];
 
-/** ask the agent to do something with this project */
-export function askSpark(text: string) {
-  const st = useStore.getState();
-  const mode = st.sessions.find((s) => s.id === st.activeId)?.mode;
-  if (mode !== "code" && mode !== "cowork") st.setMode("code");
-  void st.send(text, []);
-}
-
 export function Builder() {
   const sid = useStore((s) => s.activeId);
+  const chosen = useSandbox((s) => s.modes[sid]);
+  const mode = useStore((s) => modeFor(chosen, s.files));
   // every conversation has its own site: start clean when switching
+  if (mode === "3d") return <Sandbox key={sid} sid={sid} />;
   return <SessionBuilder key={sid} sid={sid} />;
 }
 

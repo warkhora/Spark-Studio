@@ -425,14 +425,23 @@ body {
   position: absolute;
   z-index: -1;
   inset: 2px auto 2px 2px;
-  width: calc(50% - 3px);
+  --tab: calc((100% - 60px) / 2);
+  width: var(--tab);
   border-radius: 6px;
   background: var(--color-raised);
   box-shadow: inset 0 0 0 1px var(--color-line);
-  transition: transform 380ms var(--ease-spring);
+  transition:
+    left 380ms var(--ease-spring),
+    width 380ms var(--ease-spring);
+}
+.view-switch[data-view="studio"]::before {
+  width: 56px;
 }
 .view-switch[data-view="buddy"]::before {
-  transform: translateX(calc(100% + 2px));
+  left: 58px;
+}
+.view-switch[data-view="market"]::before {
+  left: calc(58px + var(--tab));
 }
 
 /* ---- left sidebar ---- */
@@ -457,7 +466,8 @@ body {
   overflow: hidden;
 }
 @media (min-width: 768px) {
-  .workspace[data-sidebar="open"] {
+  .workspace[data-sidebar="open"],
+  .terminal-panel[data-sidebar="open"] {
     margin-left: 244px;
   }
 }
@@ -660,6 +670,7 @@ body.is-resizing .side-panel {
 /* agent task & tool timeline: each step flows in (fade, rise, height expand) on a stagger */
 .tl-in {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 1fr;
   animation: tl-in 280ms var(--ease-out) both;
 }
@@ -697,7 +708,7 @@ body.is-resizing .side-panel {
     display: none;
   }
 }
-/* web search: turquoise when on, quiet when off */
+/* web search and subagents: turquoise when on, quiet when off */
 .search-toggle {
   color: var(--color-faint);
 }
@@ -1257,3 +1268,37 @@ body.is-resizing iframe {
     animation: none;
   }
 }
+
+/* ---- 3D sandbox ---- */
+.scene-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+/* scenes nobody is looking at keep running out of sight */
+.scene-lot {
+  position: fixed;
+  top: 0;
+  left: -12000px;
+  width: 960px;
+  height: 540px;
+  pointer-events: none;
+}
+
+/* terminal colors: leaning on the theme's text color, so they read on every theme */
+.ansi-0 { color: var(--color-dim); }
+.ansi-7, .ansi-15 { color: var(--color-fg); }
+.ansi-8 { color: var(--color-faint); }
+.ansi-1 { color: color-mix(in oklab, #ef4444 78%, var(--color-fg)); }
+.ansi-9 { color: color-mix(in oklab, #ef4444 62%, var(--color-fg)); }
+.ansi-2 { color: color-mix(in oklab, #22c55e 78%, var(--color-fg)); }
+.ansi-10 { color: color-mix(in oklab, #22c55e 62%, var(--color-fg)); }
+.ansi-3 { color: color-mix(in oklab, #eab308 78%, var(--color-fg)); }
+.ansi-11 { color: color-mix(in oklab, #eab308 62%, var(--color-fg)); }
+.ansi-4 { color: color-mix(in oklab, #3b82f6 78%, var(--color-fg)); }
+.ansi-12 { color: color-mix(in oklab, #3b82f6 62%, var(--color-fg)); }
+.ansi-5 { color: color-mix(in oklab, #d946ef 78%, var(--color-fg)); }
+.ansi-13 { color: color-mix(in oklab, #d946ef 62%, var(--color-fg)); }
+.ansi-6 { color: color-mix(in oklab, #06b6d4 78%, var(--color-fg)); }
+.ansi-14 { color: color-mix(in oklab, #06b6d4 62%, var(--color-fg)); }

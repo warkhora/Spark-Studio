@@ -9,7 +9,7 @@ import { labelOf, PROVIDERS } from "@/core/providers";
 import type { Mode, ProviderId } from "@/core/types";
 import { SETUP_KEY, useStore, type PermLevel } from "@/state/store";
 import { BrandLogo } from "./BrandLogo";
-import { IconBot, IconChat, IconCheck, IconCode, IconFolder, IconKey, IconMap, IconUsers } from "./icons";
+import { IconBot, IconChat, IconCheck, IconCode, IconFolder, IconKey, IconUsers } from "./icons";
 import { Button, cx, inputCls, Segmented, Toggle } from "./primitives";
 import { CliSetup } from "./settings/CliSetup";
 import { ThemeStudio } from "./settings/ThemeStudio";
@@ -452,8 +452,7 @@ function PrefRow({ title, desc, checked, onChange }: { title: string; desc: stri
 const START: { id: Mode | "buddy"; icon: typeof IconChat; title: string; desc: string }[] = [
   { id: "chat", icon: IconChat, title: "Chat", desc: "Ask questions and compare models" },
   { id: "code", icon: IconCode, title: "Code", desc: "Build an app with a live preview" },
-  { id: "plan", icon: IconMap, title: "Plan", desc: "Think it through before building" },
-  { id: "cowork", icon: IconUsers, title: "Cowork", desc: "Hand over files and documents" },
+  { id: "cowork", icon: IconUsers, title: "Cowork", desc: "Plan a big task and have it carried out" },
   { id: "buddy", icon: IconBot, title: "SparkBuddy", desc: "Set up an agent that works on a schedule" },
 ];
 

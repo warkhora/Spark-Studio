@@ -3,8 +3,9 @@
 
 import { memo, useMemo, useRef, useState } from "react";
 import { discoverProject, parseSkillMd, skillSlug, toSkillMd, type Skill } from "@/core/skills/skills";
+import { useMarket } from "@/state/market";
 import { useActiveSession, useStore } from "@/state/store";
-import { IconDownload, IconPlus, IconTrash } from "../icons";
+import { IconDownload, IconPlus, IconTrash, IconUpload } from "../icons";
 import { Button, cx, Field, inputCls, Toggle } from "../primitives";
 
 const uid = () => Math.random().toString(36).slice(2, 12);
@@ -24,6 +25,7 @@ export const SkillsTab = memo(function SkillsTab() {
   const toast = useStore((s) => s.toast);
   const saveWorkflow = useStore((s) => s.saveWorkflowAsSkill);
   const setModal = useStore((s) => s.setModal);
+  const publish = useMarket((s) => s.publish);
   const files = useStore((s) => s.files);
   const session = useActiveSession();
   const project = useMemo(() => (session.mode === "code" || session.mode === "cowork" ? discoverProject(files) : { skills: [], rules: [] }), [files, session.mode]);
@@ -84,7 +86,20 @@ export const SkillsTab = memo(function SkillsTab() {
       </div>
 
       {skills.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-line py-8 text-center text-[12.5px] text-faint">No global skills yet.</div>
+        <div className="rounded-xl border border-dashed border-line py-8 text-center text-[12.5px] text-faint">
+          No skills yet. Write one, or{" "}
+          <button
+            className="text-muted underline underline-offset-2 hover:text-fg"
+            onClick={() => {
+              setModal(null);
+              useMarket.getState().show(null);
+              useStore.getState().setView("market");
+            }}
+          >
+            find one in the Marketplace
+          </button>
+          .
+        </div>
       ) : (
         <ul className="divide-y divide-line rounded-xl border border-line">
           {skills.map((s) => (
@@ -96,6 +111,17 @@ export const SkillsTab = memo(function SkillsTab() {
               </button>
               <button onClick={() => download(`${s.name}.SKILL.md`, toSkillMd(s))} className="text-dim hover:text-fg" aria-label={`Export ${s.name}`} title="Export SKILL.md">
                 <IconDownload size={14} />
+              </button>
+              <button
+                onClick={() => {
+                  setModal(null);
+                  publish({ type: "skill", skillId: s.id });
+                }}
+                className="text-dim hover:text-fg"
+                aria-label={`Publish ${s.name}`}
+                title="Publish to the Marketplace"
+              >
+                <IconUpload size={14} />
               </button>
               <Toggle checked={s.enabled} onChange={(v) => upsert({ ...s, enabled: v })} label={`Enable ${s.name}`} />
               <button onClick={() => remove(s.id)} className="text-dim hover:text-bad" aria-label={`Delete ${s.name}`}>

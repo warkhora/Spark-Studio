@@ -11,7 +11,7 @@ import { BUILTIN_ORDER, defOf, kindOf, modelListFor, prettyModel, shortOf } from
 import type { Mode } from "@/core/types";
 import { diskSupported } from "@/core/workspace/disk";
 import { selectModel, useActiveSession, useSessionDisk, useStore } from "@/state/store";
-import { IconChat, IconCheck, IconChevronDown, IconCode, IconFolder, IconGlobe, IconMap, IconPlus, IconSearch, IconUsers, IconX } from "./icons";
+import { IconChat, IconCheck, IconChevronDown, IconCode, IconFolder, IconGlobe, IconPlus, IconSearch, IconUsers, IconX } from "./icons";
 import { cx, PopoverPanel, useDismiss } from "./primitives";
 
 /** shared look of every composer control: plain text that lights up, no border or fill */
@@ -26,10 +26,9 @@ export const caretCls = (open: boolean) => cx("flex-none opacity-60 transition-t
 /* ---------------- mode ---------------- */
 
 export const MODES: { value: Mode; label: string; icon: typeof IconCode; title: string }[] = [
-  { value: "code", label: "Code", icon: IconCode, title: "Full workspace read/write, verification loop" },
-  { value: "chat", label: "Chat", icon: IconChat, title: "Conversation + live artifacts" },
-  { value: "plan", label: "Plan", icon: IconMap, title: "Read-only architecture & planning" },
-  { value: "cowork", label: "Cowork", icon: IconUsers, title: "Documents, batching, sub-agents, approvals" },
+  { value: "chat", label: "Chat", icon: IconChat, title: "Ask questions, get live artifacts" },
+  { value: "code", label: "Code", icon: IconCode, title: "Build and fix software, websites and 3D scenes" },
+  { value: "cowork", label: "Cowork", icon: IconUsers, title: "Plan big tasks, then carry them out" },
 ];
 
 export function ModePill() {
@@ -39,7 +38,7 @@ export function ModePill() {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useDismiss(open, ref, () => setOpen(false));
-  const cur = MODES.find((m) => m.value === session.mode) ?? MODES[0];
+  const cur = MODES.find((m) => m.value === session.mode) ?? MODES[1];
 
   return (
     <div className="relative" ref={ref}>
@@ -204,6 +203,29 @@ function PickRow({ label, sub, badge, active, onPick }: { label: string; sub: st
         <span className="block truncate text-[11px] text-faint">{sub}</span>
       </span>
       {active && <span className="size-1.5 rounded-full bg-fg" />}
+    </button>
+  );
+}
+
+/* ---------------- subagents (Code & Cowork) ---------------- */
+
+export function SubagentsToggle() {
+  const session = useActiveSession();
+  const set = useStore((s) => s.setSubagents);
+  const running = useStore((s) => s.running === s.activeId);
+  if (session.mode === "chat") return null;
+  const on = !!session.subagents;
+  return (
+    <button
+      type="button"
+      disabled={running}
+      aria-pressed={on}
+      data-on={on}
+      onClick={() => set(!on)}
+      className={cx(pillCls(), "search-toggle")}
+      title={on ? "Subagents on: big tasks are split between several agents working at once" : "Subagents off: click to let big tasks be split between several agents"}
+    >
+      Subagents
     </button>
   );
 }

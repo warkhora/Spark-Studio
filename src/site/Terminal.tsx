@@ -46,7 +46,8 @@ const DEMOS: Record<Demo, Line[]> = {
 };
 
 const COMMANDS: [string, string][] = [
-  ["/mode", "Switch between code, chat, plan and cowork"],
+  ["/resume", "Carry on with an earlier conversation, also one from the app"],
+  ["/mode", "Switch between code, chat and cowork"],
   ["/model", "Pick another model, from any provider you've added"],
   ["/status", "See the folder, model, cost and running servers"],
   ["/exit", "Leave"],
@@ -69,7 +70,7 @@ export function Terminal() {
       <div className="grid items-start gap-x-16 gap-y-10 [&>*]:min-w-0 lg:grid-cols-[1fr_1.25fr]">
         <div>
           <h2 className="site-h2 max-w-[12ch]">Or just type spark</h2>
-          <p className="mt-6 max-w-[46ch] text-[18px] leading-relaxed text-muted">The same agent, in your terminal. It uses the providers and models you set up in the app, and works in whatever folder you're in. It asks before it runs a command.</p>
+          <p className="mt-6 max-w-[46ch] text-[18px] leading-relaxed text-muted">The same agent, in your terminal. It uses the models you set up in the app, works in the folder you're in, and asks before it runs a command. Every conversation is in both places: start one here, finish it there.</p>
           <dl className="mt-8 max-w-[480px]">
             {COMMANDS.map(([c, d]) => (
               <div key={c} className="flex gap-5 border-t border-line py-2.5 last:border-b">

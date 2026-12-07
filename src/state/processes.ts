@@ -4,6 +4,7 @@
 import { create } from "zustand";
 import { procList, procLogs, procRemove, procStart, procStop, type ProcInfo, type ProcLine } from "@/core/connectors/bridge";
 import { useStore } from "./store";
+import { useTerminal } from "./terminal";
 
 const MAX_LINES = 1500;
 
@@ -74,6 +75,7 @@ export const useProcesses = create<ProcessState>()((set, get) => {
         const p = await procStart(cfg(), { command, cwd: cwd ?? undefined });
         next = 0;
         set({ selected: p.id, logs: [], open: true });
+        useTerminal.getState().setTab("processes");
         await get().refresh();
       } catch (e) {
         failed(e);
