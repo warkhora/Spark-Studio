@@ -106,6 +106,11 @@ export function findSymbols(files: Files, query: string) {
 /** exact-match single replacement (Claude Code style edit). */
 export function applyEdit(content: string, oldStr: string, newStr: string, replaceAll = false): { ok: true; content: string; count: number } | { ok: false; error: string } {
   if (!oldStr) return { ok: false, error: "old_string must not be empty (use write_file to create files)." };
+  // a file with Windows line endings keeps them; models write plain ones
+  if (content.includes("\r\n") && !/(^|[^\r])\n/.test(content)) {
+    oldStr = oldStr.replace(/\r?\n/g, "\r\n");
+    newStr = newStr.replace(/\r?\n/g, "\r\n");
+  }
   const count = content.split(oldStr).length - 1;
   if (count === 0) return { ok: false, error: "old_string not found in file. Read the file and copy the exact text, including whitespace." };
   if (count > 1 && !replaceAll) return { ok: false, error: `old_string matches ${count} places. Add surrounding context to make it unique, or set replace_all.` };

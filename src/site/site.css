@@ -603,3 +603,77 @@ body {
 .cli-line:hover {
   border-color: rgb(255 255 255 / 0.28);
 }
+
+/* ---------------- the AI browser ---------------- */
+
+.browse-page {
+  position: relative;
+  height: 290px;
+  overflow: hidden;
+  padding: clamp(22px, 6%, 40px);
+  border-radius: 14px;
+  background:
+    radial-gradient(90% 70% at 88% 108%, #f2c230 0 42%, transparent 42.4%),
+    #d9e7ea;
+  color: #12303b;
+}
+.browse-title {
+  font-size: clamp(22px, 3vw, 30px);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.1;
+}
+.browse-field {
+  height: 40px;
+  margin-top: 4px;
+  padding: 0 14px;
+  border-radius: 10px;
+  background: #fff;
+  font-size: 15px;
+  line-height: 40px;
+  box-shadow: 0 0 0 0 #12303b;
+  transition: box-shadow 0.2s;
+}
+.browse-field.is-on {
+  box-shadow: 0 0 0 2px #12303b;
+}
+.browse-button {
+  padding: 0.65em 1.25em;
+  border-radius: 999px;
+  background: #12303b;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 600;
+}
+.browse-button.is-pressed {
+  animation: browse-press 0.4s 0.35s var(--ease-out);
+}
+@keyframes browse-press {
+  40% {
+    transform: scale(0.93);
+    background: #1f4b5b;
+  }
+}
+.browse-console {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 9px 16px;
+  background: #15171c;
+  font: 12.5px/1.5 var(--font-mono);
+  color: #ff8f85;
+}
+.browse-pointer {
+  position: absolute;
+  transition:
+    left 0.55s cubic-bezier(0.22, 1, 0.36, 1),
+    top 0.55s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.3s;
+  filter: drop-shadow(0 2px 3px rgb(0 0 0 / 0.25));
+}
+@media (prefers-reduced-motion: reduce) {
+  .browse-pointer,
+  .browse-button.is-pressed {
+    transition: none;
+    animation: none;
+  }
+}

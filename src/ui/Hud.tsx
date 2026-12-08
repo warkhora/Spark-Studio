@@ -1,5 +1,5 @@
 import { formatUsd } from "@/core/pricing";
-import { prettyModel, shortOf } from "@/core/providers";
+import { formatModelDisplayName, shortOf } from "@/core/providers";
 import { selectModel, useSessionDisk, useStore } from "@/state/store";
 import { IconFolder } from "./icons";
 import { TerminalButton } from "./terminal/TerminalPanel";
@@ -26,7 +26,7 @@ export function Hud() {
         <span className={cx("size-1.5 rounded-full", connected ? "bg-ok" : "bg-dim")} />
         <span>{shortOf(provider, cfg)}</span>
         <span className="text-dim">/</span>
-        <span className="text-muted">{model ? prettyModel(model) : "no model"}</span>
+        <span className="text-muted">{model ? formatModelDisplayName(model) : "no model"}</span>
       </button>
 
       {hasData && (

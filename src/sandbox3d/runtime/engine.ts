@@ -151,6 +151,11 @@ export class Engine {
     });
 
     addEventListener("keydown", (e) => {
+      if (!this.playing && (e.ctrlKey || e.metaKey) && !e.altKey && (e.code === "KeyZ" || e.code === "KeyY")) {
+        e.preventDefault();
+        this.emit(e.code === "KeyY" || e.shiftKey ? "redo" : "undo");
+        return;
+      }
       if (this.playing && ["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code)) e.preventDefault();
       if (!e.repeat) {
         this.keys.add(e.code);

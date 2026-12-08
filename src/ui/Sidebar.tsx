@@ -5,7 +5,8 @@ import { AccountPill } from "./AccountPill";
 import { BrandLogo } from "./BrandLogo";
 import { VersionBadge } from "./UpdateModal";
 import { BuddyList } from "./buddy/BuddyList";
-import { IconChart, IconChat, IconCode, IconSidebar, IconPlus, IconSettings, IconTerminal, IconTrash, IconUsers } from "./icons";
+import { IconChart, IconChat, IconCode, IconSidebar, IconPlus, IconSearch, IconSettings, IconTerminal, IconTrash, IconUsers } from "./icons";
+import { usePalette } from "./CommandPalette";
 import { switchView } from "./motion";
 import { ConfirmDialog, cx } from "./primitives";
 import { ThemeCards, useThemeList } from "./themes";
@@ -77,7 +78,7 @@ export function Sidebar() {
         <BuddyList />
       ) : (
         <>
-      <div className="px-2.5 pb-2">
+      <div className="flex gap-1.5 px-2.5 pb-2">
         <button
           onClick={() => newSession()}
           className="flex h-8.5 w-full items-center gap-2 rounded-lg border border-line-strong px-3 text-[13px] text-muted hover:text-fg hover:bg-hover transition-colors"
@@ -85,6 +86,14 @@ export function Sidebar() {
           <IconPlus size={15} />
           New session
           <kbd className="ml-auto text-[10.5px] text-dim font-mono">/new</kbd>
+        </button>
+        <button
+          onClick={() => usePalette.getState().set(true)}
+          className="grid size-8.5 flex-none place-items-center rounded-lg border border-line-strong text-muted transition-colors hover:bg-hover hover:text-fg"
+          title="Search and commands (Ctrl+K)"
+          aria-label="Search and commands"
+        >
+          <IconSearch size={15} />
         </button>
       </div>
 

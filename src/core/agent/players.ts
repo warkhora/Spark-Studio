@@ -44,7 +44,7 @@ export interface PlayersContext {
   inspect(): Promise<SceneState>;
   control(ops: Record<string, unknown>[]): Promise<unknown[]>;
   picture(): Promise<string | null>;
-  onUsage(u: Usage, cost: number | null): void;
+  onUsage(u: Usage, cost: number | null, model: string): void;
 }
 
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -169,7 +169,7 @@ export async function runPlayers(players: PlayerAgent[], ctx: PlayersContext): P
     const history = [...memory[i], { role: "user", content, attachments } as ChatMsg];
     const out = await completeOnce({ provider: p.model.provider, providerName: p.model.providerName, config: p.model.config, model: p.model.model, system: systemFor(p, players, turns), history, vision: p.model.vision, effort: turns ? p.model.effort : undefined, signal: ctx.signal });
     const cost = costOf(p.model.price, out.usage);
-    ctx.onUsage(out.usage, cost);
+    ctx.onUsage(out.usage, cost, p.model.model);
     r.tokens = (r.tokens ?? 0) + out.usage.input + out.usage.cacheRead + out.usage.cacheWrite + out.usage.output;
     r.cost = r.cost === null || cost == null ? null : (r.cost ?? 0) + cost;
     // pictures aren't worth remembering

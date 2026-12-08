@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { downloadBackup, hasWorkspaceData } from "@/core/backup";
 import { IconChat, IconDownload, IconFolder, IconGlobe, IconKey, IconUser, IconX } from "@/ui/icons";
 import { cx, Segmented } from "@/ui/primitives";
+import { Browse } from "./Browse";
 import { BuilderDemo } from "./Builder";
 import { Catalog } from "./Catalog";
 import { Logo, setSiteMode, useSiteMode } from "./common";
@@ -25,6 +26,7 @@ export function Site() {
         <Hero />
         <Showcase />
         <BuilderDemo />
+        <Browse />
         <World />
         <Market />
         <Why />
@@ -43,6 +45,7 @@ export function Site() {
 const LINKS = [
   ["#modes", "Modes"],
   ["#builder", "Builder"],
+  ["#browser", "Browser"],
   ["#sandbox", "3D"],
   ["#marketplace", "Marketplace"],
   ["#terminal", "Terminal"],

@@ -10,6 +10,7 @@
      `extras()` — nothing incompatible leaks across providers.
    ============================================================ */
 
+import { formatModelDisplayName } from "./modelName";
 import { rankModels } from "./modelRank";
 import { isDesktop } from "./platform";
 import type { ProviderId } from "./types";
@@ -348,9 +349,9 @@ export function modelListFor(id: ProviderId, cfg: ProviderConfig | undefined): L
     out.push(m);
   };
   def.pinned.forEach(push);
-  (cfg?.manualModels ?? []).forEach((m) => push({ id: m, label: prettyModel(m) }));
-  (cfg?.models ?? []).forEach((m) => push({ id: m, label: prettyModel(m) }));
-  if (!cfg?.models?.length && !cfg?.manualModels?.length) def.fallbackModels.forEach((m) => push({ id: m, label: prettyModel(m) }));
+  (cfg?.manualModels ?? []).forEach((m) => push({ id: m, label: formatModelDisplayName(m) }));
+  (cfg?.models ?? []).forEach((m) => push({ id: m, label: formatModelDisplayName(m) }));
+  if (!cfg?.models?.length && !cfg?.manualModels?.length) def.fallbackModels.forEach((m) => push({ id: m, label: formatModelDisplayName(m) }));
   const byId = new Map(out.map((m) => [m.id, m]));
   // Arena's router and models typed by hand stay on top
   const own = new Set([...out.filter((m) => m.badge).map((m) => m.id), ...(cfg?.manualModels ?? [])]);
@@ -358,15 +359,4 @@ export function modelListFor(id: ProviderId, cfg: ProviderConfig | undefined): L
   return [...top, ...rankModels(out.filter((m) => !own.has(m.id)).map((m) => m.id)).map((r) => ({ ...byId.get(r.id)!, recommended: r.recommended }))];
 }
 
-export function prettyModel(id: string): string {
-  if (id === "coding-router-preview") return "Max · Coding Router";
-  const tail = id.replace(/^models\//, "").split("/").pop() ?? id;
-  return tail
-    .replace(/:free$/, " (free)")
-    .replace(/[-_]+/g, " ")
-    .replace(/\b(\d+) (\d+)\b/g, "$1.$2")
-    .replace(/\b([a-z])/g, (c) => c.toUpperCase())
-    .replace(/\bGpt\b/g, "GPT")
-    .replace(/\bOss\b/g, "OSS")
-    .replace(/\bGlm\b/g, "GLM");
-}
+export { formatModelDisplayName };

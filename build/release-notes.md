@@ -1,15 +1,15 @@
-## What's new in Spark Studio 6.0
+## What's new in Spark Studio 6.1
 
-**Far fewer tokens.** Agents start with a handful of essential tools and switch on the rest when a task needs them. The new Tools menu under the message box lets you do it yourself. Settings → Token & Context decides how much of a long conversation is sent along.
+**A browser for Spark.** It opens web pages, clicks, types, takes screenshots and reads the console, to look things up or to try out what it built. Watch it in the Browser tab and take over whenever you like. It isn't signed in anywhere, and it asks before it clicks on a website.
 
-**A budget you set.** Enter an amount in Settings → Usage & Budget and see what's left under the message box. Spark stops neatly before you go over. Pacing spreads it across the week, and when little is left, agents can hand their work to a cheaper model.
+**Undo anything.** See every file Spark changed, line by line, and put any of it back. Type `/undo`, or use the arrow under a message to go back to before it.
 
-**Better model list.** The newest flagships come first. Very expensive models, restricted models and effort levels that use a lot more are marked.
+**A quicker message box.** It stays on one line, and long model names are cleaned up. Type `@` to send a file along. Write the next message while Spark is still working, or ask something on the side with `/btw`. Save prompts you use often as macros. Ctrl+K finds any conversation, file, setting or command.
 
-**Real glass.** At 100% transparency, panels have no color of their own: your conversation shows through the message box as it scrolls underneath.
+**Lifetime usage.** Settings → Usage & Budget shows everything you've spent since the start: which model, which mode and which SparkBuddy used the most.
 
-**Updates itself.** From now on, new versions install with one click. In a terminal, use `spark update`.
+**3D.** Ctrl+Z works in the 3D sandbox, and you can download the whole scene for Blender, Unity or Unreal.
 
-**The `spark` command on its own.** Install it without the app: see [sparkstudioai.vercel.app](https://sparkstudioai.vercel.app/#install-cli).
+**In the terminal.** `spark` has the browser, undo, `@file`, macros, `!commands`, and a separate copy of the project for every subagent (`/worktrees on`).
 
-**Sign-in.** Spark Studio now asks you to sign in, or to make a free account, when it opens. Conversations, files and API keys stay on your computer.
+**Fixed:** edits of several lines in files with Windows line endings failed.

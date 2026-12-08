@@ -4,6 +4,7 @@
    users/{uid}/spark/{item}   one document per theme, skill and SparkBuddy, plus
                               "prefs" and (opt-in, encrypted) "keys":
                               { kind, id, data, at }  or  { kind, id, deleted, at }
+                              "usage-<computer>": what that computer has ever used (./lifetime)
    A subcollection, so nothing else the Firebase project keeps in users/{uid} is touched.
 
    Three-way merge (core/cloud/merge.ts) between this computer, the account, and the
@@ -35,6 +36,8 @@ import { desktop } from "@/core/platform";
 import { normalizeCustomTheme } from "@/core/theme";
 import { newBuddyConfig, type Session } from "@/core/types";
 import { setUser, useAccount, type AccountUser } from "./account";
+import { normalizeLifetime, totalRequests } from "@/core/lifetime";
+import { device, lifetimeFromCloud, lifetimeOf, useLifetime } from "./lifetime";
 import { KEYS, load, remove, save } from "./persist";
 import { persistNow, useStore, type Store } from "./store";
 
@@ -97,6 +100,7 @@ const profile = (u: User): AccountUser => ({
   email: u.email ?? "",
   name: u.displayName ?? "",
   photo: u.photoURL ?? "",
+  created: Date.parse(u.metadata.creationTime ?? "") || undefined,
   password: u.providerData.some((p) => p.providerId === "password"),
 });
 
@@ -108,7 +112,9 @@ export function boot(): void {
   onAuthStateChanged(auth, (u) => {
     stop();
     setUser(u ? profile(u) : null);
-    if (u) start(u.uid);
+    if (!u) return;
+    lifetimeOf(u.uid);
+    start(u.uid);
   });
 }
 
@@ -186,12 +192,14 @@ function stop() {
   unsubscribe = null;
   if (pushTimer) clearTimeout(pushTimer);
   if (retryTimer) clearTimeout(retryTimer);
-  pushTimer = retryTimer = null;
+  if (usageTimer) clearTimeout(usageTimer);
+  pushTimer = retryTimer = usageTimer = null;
   ready = false;
   remotes = new Map();
   sent.clear();
   sealed = null;
   keyState = null;
+  sentUses = -1;
 }
 
 function start(id: string) {
@@ -236,9 +244,11 @@ function listen() {
   setSync({ keys: keyState ? "on" : "off" });
   seen = versions();
   const unsubStore = useStore.subscribe(onLocalChange);
+  const unsubUse = useLifetime.subscribe(() => ready && sendUsage(15_000));
   const unsubSnap = onSnapshot(items(), { includeMetadataChanges: true }, onRemote, failed);
   unsubscribe = () => {
     unsubStore();
+    unsubUse();
     unsubSnap();
   };
 }
@@ -382,7 +392,8 @@ function onRemote(snap: QuerySnapshot) {
     setSync({ sync: "offline" });
     return;
   }
-  if (snap.empty && Object.keys(state.base).length && !sent.size) {
+  const usage = new Map(snap.docs.filter((d) => d.id.startsWith(USAGE)).map((d) => [d.id.slice(USAGE.length), d.data()]));
+  if (snap.size === usage.size && Object.keys(state.base).length && !sent.size) {
     state = fresh(uid);
     pause("Your cloud copy was deleted, so sync is paused here. Nothing on this computer was removed.");
     return;
@@ -410,6 +421,8 @@ function onRemote(snap: QuerySnapshot) {
   if (!keysPending && remotes.has("keys")) next.set("keys", remotes.get("keys")!);
   remotes = next;
   ready = true;
+  lifetimeFromCloud(usage);
+  if (totalRequests(normalizeLifetime(usage.get(device))) < totalRequests(useLifetime.getState().mine)) sendUsage(2000);
   if (keysPending) reconcile();
   else void onKeysDoc(keysDoc).then(reconcile, reconcile);
 }
@@ -446,6 +459,26 @@ async function onKeysDoc(raw: Data | null) {
     setSync({ keys: "locked" });
   }
 }
+
+/* ---------------- lifetime usage ---------------- */
+
+const USAGE = "usage-";
+let usageTimer: ReturnType<typeof setTimeout> | null = null;
+
+function sendUsage(wait: number) {
+  usageTimer ??= setTimeout(() => {
+    usageTimer = null;
+    const mine = run;
+    const now = useLifetime.getState().mine;
+    if (!unsubscribe || !ready || !now.rows.length || totalRequests(now) === sentUses) return;
+    const n = totalRequests(now);
+    setDoc(doc(items(), USAGE + device), { kind: "usage", id: device, ...now, at: Date.now() }).then(
+      () => mine === run && (sentUses = n),
+      (e) => mine === run && failed(e)
+    );
+  }, wait);
+}
+let sentUses = -1;
 
 /* ---------------- merge ---------------- */
 

@@ -9,6 +9,8 @@ import { modeFor, useSandbox, type SandboxMode } from "@/state/sandbox";
 import { useMarket } from "@/state/market";
 import { useStore, type PanelTab } from "@/state/store";
 import { IconChevron, IconDownload, IconFile, IconFolder, IconSidebar, IconX, IconUpload } from "./icons";
+import { BrowserPanel } from "./BrowserPanel";
+import { ChangesPanel } from "./ChangesPanel";
 import { Builder } from "./builder/Builder";
 import { PREVIEW_ALLOW, PREVIEW_SANDBOX } from "./builder/sandbox";
 import { CodeEditor } from "./CodeEditor";
@@ -166,7 +168,9 @@ function SidePanel({ tab, open, children }: { tab: PanelTab; open: boolean; chil
           onChange={openPanel}
           options={[
             { value: "files", label: "Files" },
+            { value: "changes", label: "Changes" },
             { value: "preview", label: "Builder" },
+            ...(desktop ? [{ value: "browser" as const, label: "Browser" }] : []),
             ...(artifacts.length ? [{ value: "artifact" as const, label: "Artifacts" }] : []),
           ]}
         />
@@ -180,6 +184,8 @@ function SidePanel({ tab, open, children }: { tab: PanelTab; open: boolean; chil
       <div key={tab} className="tab-in min-h-0 flex-1">
         {tab === "files" && <FilesView />}
         {tab === "preview" && <Builder />}
+        {tab === "changes" && <ChangesPanel />}
+        {tab === "browser" && <BrowserPanel />}
         {tab === "artifact" && <ArtifactView />}
       </div>
     </section>

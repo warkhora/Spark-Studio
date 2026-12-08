@@ -1,4 +1,4 @@
-# Spark Studio v6.0
+# Spark Studio v6.1
 
 A multi-provider, agentic AI workspace for Windows, macOS and Linux. Bring your own key and pick any model. The agent plans, writes, patches and verifies files in your real folders.
 
@@ -55,13 +55,25 @@ spark --yes --model haiku "fix the typos in README.md" # accept edits without as
 spark --help
 ```
 
-In a conversation: `/resume`, `/mode`, `/model`, `/effort`, `/subagents`, `/status`, `/clear`, `/help` and `/exit`. Conversations are shared with the app: `spark --continue` carries on with this folder's last one, `spark --resume` lets you pick. Ctrl+C or Escape stops what Spark is doing.
+In a conversation:
+
+| | |
+|---|---|
+| `@src/app.ts`, `@src/ui/` | send a file or folder along; Tab completes the name |
+| `!npm test` | run a command yourself; Spark sees what came out |
+| `/btw what's a monad?` | ask something on the side |
+| `/diff`, `/undo`, `/redo`, `/rewind` | what Spark changed, and back to before any message, files included |
+| `/subagents on`, `/worktrees on` | several agents at once, each in its own git worktree; the results are merged into your folder, and nothing is committed |
+| `/review src` | a command of your own: the text in `.spark/commands/review.md`, `.claude/commands/` or `~/.spark/commands/`, with `$ARGUMENTS`, `$1`… filled in |
+| `/resume`, `/mode`, `/model`, `/effort`, `/status`, `/clear`, `/help`, `/exit` | |
+
+With Edge, Chrome or Chromium on the computer, Spark can also use a browser without a window (`SPARK_BROWSER` names another one). Conversations are shared with the app: `spark --continue` carries on with this folder's last one, `spark --resume` lets you pick. Ctrl+C or Escape stops what Spark is doing.
 
 The command only reads and changes files in the folder it's started in. It asks before running a command, unless you pass `--allow-commands`, and before reading files such as `.env`.
 
 ### Releasing the desktop app
 
-1. Push the project to GitHub, write `build/release-notes.md` (the release's text, also shown in the app's update window), then push a tag such as `v6.0.0`. `.github/workflows/release-desktop.yml` builds the Windows, macOS and Linux installers and the `spark` command, and attaches them to a GitHub Release.
+1. Push the project to GitHub, write `build/release-notes.md` (the release's text, also shown in the app's update window), then push a tag such as `v6.1.0`. `.github/workflows/release-desktop.yml` builds the Windows, macOS and Linux installers and the `spark` command, and attaches them to a GitHub Release.
 2. That's it: the website's download buttons always point at the newest release of `warkhora/Spark-Studio`. To use another repository, set `VITE_GITHUB_REPO` to `owner/name` in Vercel and redeploy.
 
 Installed apps find the release through its `latest.yml` (`latest-linux.yml`) and update themselves with electron-updater (`electron/update.cjs`). The macOS app and the portable Windows app can't: without a paid signing certificate, macOS doesn't let an app replace itself. They open the download page instead.
@@ -72,7 +84,7 @@ The installers aren't code-signed, so Windows and macOS show a warning the first
 
 The app opens on a sign-in screen; a sign-in is remembered and works offline. The `spark` command needs no account. Accounts live in the Firebase project `webify-ff374` (`src/core/firebase.ts`). Override any value with `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID` and so on in `.env`.
 
-- **What syncs:** custom themes and appearance, SparkBuddies (not their conversations), skills, and model and search preferences, in `users/{uid}/spark/*`. Conversations, files, tokens and permission rules don't. API keys only if the user turns it on, encrypted on the device with a passphrase.
+- **What syncs:** custom themes and appearance, SparkBuddies (not their conversations), skills, lifetime usage totals, and model and search preferences, in `users/{uid}/spark/*`. Conversations, files, tokens and permission rules don't. API keys only if the user turns it on, encrypted on the device with a passphrase.
 - **The Marketplace** is in `marketplace_items/{id}`, its files in `marketplace_items/{id}/content/*` (Firestore, not Storage, so it works on Firebase's free plan; up to about 4 MB packed per item). Anyone can read; signed-in people can publish; only the author can change or remove.
 - **Rules:** `firestore.rules`. Publishing **replaces every Firestore rule in the project**, so merge first if another app uses it:
 
@@ -87,6 +99,17 @@ The app opens on a sign-in screen; a sign-in is remembered and works offline. Th
 ### Deploying the website
 
 Run `vercel --prod`, or upload `spark-studio-vercel-deploy.zip`. `vercel.json` pins `npm run build` → `dist/`.
+
+## What's new in v6.1
+
+- **AI browser.** A real browser the agent opens, reads, clicks and types in, with the console, the network and screenshots. It's in the **Browser** tab, where you can watch and take over. Off until a task needs it, so it costs no tokens before that. It isn't signed in anywhere, asks before it clicks on a website, and never fills in passwords or cards. Searching needs no search service.
+- **Undo.** Spark remembers what every file was before it changed it. **Changes** (the side panel, or `/diff`) shows it line by line; `/undo`, `/redo` and the arrow under your messages go back to before any message. It covers Spark's own edits, not what a command did.
+- **@file and @folder** in a message, a **queue** for messages you write while Spark works, **/btw** for questions on the side, **macros** (Settings → Skills & macros, or `.spark/commands/*.md`) and **Ctrl+K** to find any conversation, file, setting or command.
+- **Lifetime usage** (Settings → Usage & Budget): everything spent since the start, by model, mode and SparkBuddy, the same on every computer.
+- **A tidier message box:** one line, whatever the window's width and the model's name. Model names are cleaned up (`moonshotai/kimi-k3p1-pro:free` is Kimi K3.1 Pro Free), and the usage bar lost its box.
+- **3D sandbox:** undo and redo for what you move by hand, and the whole scene as a GLB file.
+- **Terminal:** the same undo, mentions and macros, `!commands`, the browser, and a git worktree for every subagent.
+- **Fixed:** edits of several lines in files with Windows line endings.
 
 ## What's new in v6.0
 

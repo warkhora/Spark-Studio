@@ -8,13 +8,15 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { EFFORT_LABEL, effortSupport, type Effort } from "@/core/effort";
 import { formatUsd } from "@/core/pricing";
-import { kindOf, prettyModel } from "@/core/providers";
+import { kindOf, formatModelDisplayName } from "@/core/providers";
 import type { Mode } from "@/core/types";
+import { countChanges, diffLines, diffText } from "@/core/workspace/diff";
+import { suggest } from "@/core/workspace/mentions";
 import { Config, loadHistory, NO_PROVIDER, saveHistory } from "./config";
 import { openFolder, Session } from "./session";
 import { update, updateNotice } from "./update";
 import * as shared from "../../spark-bridge/sessions.js";
-import { askLine, atKeyboard, bold, clean, cyan, dim, interactive, interject, line, readAll, red, yellow } from "./term";
+import { askKey, askLine, atKeyboard, bold, clean, cyan, diff, dim, green, interactive, interject, line, readAll, red, yellow } from "./term";
 
 declare const __VERSION__: string;
 
@@ -41,15 +43,28 @@ const HELP = `${bold("spark")}  Spark Studio in the terminal
   -r, --resume            choose an earlier conversation, also one from the Spark Studio app
   -y, --yes               accept file edits without asking
       --allow-commands    run commands without asking (only where you trust the project)
+      --worktrees         split big tasks between subagents, each in its own copy of the project
       --models            list the models you can use
       --status            show the current setup
   -v, --version
   -h, --help
 
-In a conversation: /resume  /mode  /model  /effort  /subagents  /status  /clear  /help  /exit
+In a conversation:
+  @src/app.ts             send a file or folder along (Tab completes it)
+  !npm test               run a command yourself; Spark sees what came out
+  /btw <question>         ask something on the side
+  /diff                   what Spark changed, file by file; put any of it back
+  /undo  /redo            back to before your last message, files included, and forward again
+  /rewind                 back to before any message
+  /mode  /model  /effort  how Spark works
+  /subagents  /worktrees  several agents at once, each in its own copy of the project
+  /resume  /clear  /status  /help  /exit
+
+Your own commands: what's in .spark/commands/review.md (or ~/.spark/commands) is sent when you type
+/review. $ARGUMENTS in it stands for what you type after the name.
 Ctrl+C stops what Spark is doing.`;
 
-const COMMANDS = ["/resume", "/mode", "/model", "/effort", "/subagents", "/status", "/clear", "/help", "/exit"];
+const COMMANDS = ["/diff", "/undo", "/redo", "/rewind", "/btw", "/resume", "/mode", "/model", "/effort", "/subagents", "/worktrees", "/status", "/clear", "/help", "/exit"];
 
 const short = (p: string) => (p === os.homedir() || p.startsWith(os.homedir() + path.sep) ? `~${p.slice(os.homedir().length)}` : p);
 
@@ -138,11 +153,101 @@ function open(session: Session, meta: shared.SharedMeta): boolean {
   return true;
 }
 
-/** a /command typed in a conversation; "exit" ends it, false = not a command */
-async function command(input: string, config: Config, session: Session): Promise<boolean | "exit"> {
+/* ---------------- changes ---------------- */
+
+const counts = (c: { before: string | null; after: string | null }) => {
+  const n = countChanges(diffLines(c.before, c.after));
+  return [n.added ? green(`+${n.added}`) : "", n.removed ? red(`-${n.removed}`) : "", c.before === null ? dim("new") : c.after === null ? dim("deleted") : ""].filter(Boolean).join(" ");
+};
+
+async function review(session: Session, arg: string): Promise<void> {
+  for (;;) {
+    const all = (await session.changes()).filter((c) => c.path.toLowerCase().includes(arg.toLowerCase()));
+    if (!all.length) return line(dim(arg ? `Spark hasn't changed ${clean(arg)}.` : "Spark hasn't changed any files in this conversation."));
+    const show = (c: (typeof all)[number]) => {
+      line(`\n${bold(clean(c.path))} ${counts(c)}`);
+      diff(diffText(c.before, c.after), 200);
+    };
+    const one = all.length === 1 ? all[0] : null;
+    if (one) show(one);
+    else all.forEach((c, i) => line(`  ${cyan(String(i + 1).padStart(2))} ${clean(c.path)} ${counts(c)}`));
+    for (;;) {
+      const a = (await askLine(dim(one ? "\nu puts it back, Enter leaves: " : "\nA number shows that file, u and a number puts it back, Enter leaves: ")))?.trim().toLowerCase();
+      if (!a) return;
+      const undo = a.startsWith("u");
+      const picked = one ?? all[Number(a.replace(/\D/g, "")) - 1];
+      if (!picked || (one && !undo)) line(dim("There's no such file."));
+      else if (!undo) show(picked);
+      else {
+        line((await session.revert(picked.path)) ? `${green("✓")} ${clean(picked.path)} is back to how it was.` : red(`${clean(picked.path)} couldn't be put back.`));
+        if (one) return;
+        break;
+      }
+    }
+  }
+}
+
+/** back to before a message; what it said is there to be changed */
+async function back(session: Session, id: string, what: "both" | "files" | "chat"): Promise<string> {
+  const r = await session.rewind(id, what);
+  const n = r.done.length;
+  if (n) line(`${green("✓")} ${n} file${n === 1 ? "" : "s"} put back: ${clean(r.done.slice(0, 6).join(", "))}${n > 6 ? "…" : ""}`);
+  else if (what === "files") line(dim("No files to put back."));
+  if (r.skipped.length) line(yellow(`! Left alone, changed since: ${clean(r.skipped.join(", "))}`));
+  if (r.failed.length) line(red(`✗ Couldn't write ${clean(r.failed.join(", "))}`));
+  if (what !== "files" && r.text === null) line(dim("That part of the conversation was compacted, so it stays."));
+  line(dim("/redo takes this back."));
+  return r.text ?? "";
+}
+
+async function rewind(session: Session): Promise<string> {
+  const points = session.points().slice(0, 15);
+  if (!points.length) return line(dim("There's nothing to go back to.")), "";
+  points.forEach((p, i) => line(`  ${cyan(String(i + 1).padStart(2))} ${clean(p.text).replace(/\s+/g, " ").slice(0, 70)}${p.files ? dim(`  ${p.files} file${p.files === 1 ? "" : "s"}`) : ""}`));
+  const a = (await askLine(dim("\nBack to before which one? (Enter for none): ")))?.trim();
+  const p = a ? points[Number(a) - 1] : undefined;
+  if (!p) return "";
+  if (!p.files) return back(session, p.id, "chat");
+  const k = await askKey(dim("  b both   c only the conversation   f only the files  "), "bcf");
+  return k ? back(session, p.id, k === "b" ? "both" : k === "c" ? "chat" : "files") : "";
+}
+
+/** a /command typed in a conversation; "exit" ends it, false = not a command, an object = what
+    the next prompt starts with */
+async function command(input: string, config: Config, session: Session): Promise<boolean | "exit" | { type: string }> {
+  if (/^!\s*\S/.test(input)) {
+    await session.shell(input.trim().slice(1).trim());
+    return true;
+  }
   const [name, ...rest] = input.trim().split(/\s+/);
   const arg = rest.join(" ");
   switch (name) {
+    case "/diff":
+      await review(session, arg);
+      return true;
+    case "/undo": {
+      const last = session.points()[0];
+      if (!last) return line(dim("There's nothing to undo.")), true;
+      return { type: await back(session, last.id, "both") };
+    }
+    case "/rewind":
+      return { type: await rewind(session) };
+    case "/redo": {
+      const left = await session.redo();
+      line(!left ? dim("There's nothing to redo.") : left.length ? yellow(`! Not redone, changed since: ${clean(left.join(", "))}`) : `${green("✓")} Redone.`);
+      return true;
+    }
+    case "/btw":
+      if (arg) await session.aside(arg);
+      else line(dim("Ask something after it: /btw what does this function do?"));
+      return true;
+    case "/worktrees": {
+      if (arg && arg !== "on" && arg !== "off") return line(red("Use /worktrees on or /worktrees off.")), true;
+      session.worktrees = arg ? arg === "on" : !session.worktrees;
+      config.choose({ worktrees: session.worktrees });
+      line(session.worktrees ? `Worktrees on: every subagent works in its own copy of the project, merged when it's done.${session.subagents ? "" : dim(" Subagents are off: /subagents on")}` : "Worktrees off: subagents share your folder.");
+      return true;
+    }
     case "/exit":
     case "/quit":
       return "exit";
@@ -218,12 +323,15 @@ async function talk(config: Config, session: Session): Promise<void> {
   const fresh = !session.messages.length;
   if (fresh) line(`${bold("Spark")} ${dim(__VERSION__)}`);
   else line();
-  line(dim(`${config.provider ? `${clean(config.label)}, ${prettyModel(config.model)}` : "No provider"}  ${session.mode} mode  ${short(session.folder.root)}`));
+  line(dim(`${config.provider ? `${clean(config.label)}, ${formatModelDisplayName(config.model)}` : "No provider"}  ${session.mode} mode  ${short(session.folder.root)}`));
   if (!config.provider) line(`\n${yellow(NO_PROVIDER)}`);
   if (fresh) line(dim("Type what you want, or /help."));
   void updateNotice(__VERSION__).then((n) => n && interject(n));
   const skills = (await session.skills()).map((s) => `/${s.name}`);
   const complete = (l: string) => (l.startsWith("/") ? (l.startsWith("/mode ") ? Object.keys(MODES).map((m) => `/mode ${m}`) : [...COMMANDS, ...skills]).filter((c) => c.startsWith(l)) : []);
+  let paths: string[] = [];
+  const files = (q: string) => suggest(q, paths, 8);
+  let initial = "";
   let history = loadHistory();
   let leaving = false;
   // the same conversation, continued in the app
@@ -235,7 +343,9 @@ async function talk(config: Config, session: Session): Promise<void> {
   process.on("exit", unwatch);
   for (;;) {
     line();
-    const typed = await askLine(`${cyan("›")} `, { history, complete });
+    void session.folder.files(true).then((f) => (paths = Object.keys(f)));
+    const typed = await askLine(`${cyan("›")} `, { history, complete, files, initial });
+    initial = "";
     if (typed === null) {
       if (leaving) break;
       leaving = true;
@@ -252,7 +362,8 @@ async function talk(config: Config, session: Session): Promise<void> {
     saveHistory(history);
     const done = await command(input, config, session);
     if (done === "exit") break;
-    if (!done) await session.send(input);
+    if (typeof done === "object") initial = done.type;
+    else if (!done) await session.send(input);
   }
 }
 
@@ -275,6 +386,7 @@ async function main(): Promise<number> {
         cwd: { type: "string", short: "C" },
         continue: { type: "boolean", short: "c" },
         resume: { type: "boolean", short: "r" },
+        worktrees: { type: "boolean" },
         yes: { type: "boolean", short: "y" },
         "allow-commands": { type: "boolean" },
         models: { type: "boolean" },
@@ -304,6 +416,7 @@ async function main(): Promise<number> {
     if (!isEffort(o.effort)) return console.error(`Effort: ${Object.keys(EFFORT_LABEL).join(", ")}`), 2;
     session.effort = o.effort;
   }
+  if (o.worktrees) session.worktrees = session.subagents = true;
   if (o.status) return await showStatus(config, session), 0;
 
   process.on("exit", () => session.close());

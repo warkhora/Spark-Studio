@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { budgetStatus, type BudgetStatus } from "@/core/budget";
 import { money } from "@/core/pricing";
 import { unrecorded, useStore } from "@/state/store";
-import { cx } from "./primitives";
 
 /** what's left right now, the request in flight included */
 export function useBudget(): BudgetStatus {
@@ -39,15 +38,15 @@ export function UsagePill() {
       <button
         onClick={() => setModal("settings", "alerts")}
         data-level={level}
-        className="usage-pill inline-flex h-6 items-center gap-2 rounded-full px-2.5 text-[11.5px] tabular-nums transition-colors"
+        className="usage-pill inline-flex h-6 items-center gap-2.5 text-[11.5px] tabular-nums transition-colors"
         title={limits.map((l) => `${l.label}: ${money(l.used)} of ${money(l.limit)}${l.eases && l.full ? `, frees up from ${when(l.eases)}` : ""}`).join("\n")}
         aria-label={`${percent}% of your ${tight.id === "budget" ? "budget" : `${tight.label} limit`} used, ${money(tight.left)} left`}
       >
-        <span className="usage-track relative h-1 w-12 overflow-hidden rounded-full">
+        <span className="usage-track relative h-1.5 w-24 overflow-hidden rounded-full">
           <span className="usage-fill absolute inset-y-0 left-0 rounded-full" style={{ width: `${percent}%` }} />
         </span>
-        <span>{percent}% used</span>
-        <span className={cx("usage-left")}>
+        <b>{percent}% used</b>
+        <span>
           {money(tight.left)} left{tight.id !== "budget" && ` this ${tight.id === "week" ? "week" : "window"}`}
         </span>
       </button>

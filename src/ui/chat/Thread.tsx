@@ -1,12 +1,15 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { formatUsd } from "@/core/pricing";
-import { prettyModel } from "@/core/providers";
+import { formatModelDisplayName } from "@/core/providers";
 import type { CompareSide, Mode, UiMessage } from "@/core/types";
 import { useActiveSession, useStore } from "@/state/store";
 import { BrandLogo } from "../BrandLogo";
-import { IconChat, IconChevron, IconCode, IconFile, IconGlobe, IconUsers } from "../icons";
+import { IconChat, IconCheck, IconChevron, IconCode, IconCopy, IconFile, IconUndo, IconGlobe, IconUsers } from "../icons";
 import { previewEntry } from "../previewBuild";
-import { Button, cx, formatDuration, formatTokens } from "../primitives";
+import { loadCheckpoints, useCheckpoints } from "@/state/checkpoints";
+import { changesSinceAny } from "@/core/workspace/checkpoints";
+import { ChangesLine } from "../ChangesPanel";
+import { Button, cx, formatDuration, formatTokens, PopoverPanel, useDismiss } from "../primitives";
 import { AgentsCard } from "./AgentsCard";
 import { ApprovalCard, ArtifactChip, AskCard, Citations, FileRow, NoticeRow, PermissionCard, PlanChecklist, QuestionCard, ReasoningRow, ToolRow } from "./blocks";
 import { Markdown } from "./Markdown";
@@ -16,17 +19,23 @@ export function Thread() {
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
+  const top = useRef(0);
+  const count = useRef(session.messages.length);
 
   // auto-follow the stream unless the user scrolled up
   const last = session.messages[session.messages.length - 1];
   const tick = last?.blocks?.reduce((n, b) => n + ("text" in b ? (b.text as string).length : 1), 0) ?? 0;
   useEffect(() => {
     const el = scroller.current;
+    // what the user just said is always in view
+    if (session.messages.length > count.current) pinned.current = true;
+    count.current = session.messages.length;
     if (el && pinned.current) el.scrollTop = el.scrollHeight;
   }, [session.messages.length, tick, last?.plan, last?.status]);
 
   useEffect(() => {
     pinned.current = true;
+    void loadCheckpoints(session.id);
   }, [session.id]);
 
   // the prompt box floats over the end of the conversation: stay there when it grows
@@ -46,7 +55,10 @@ export function Thread() {
       className="chat-scroll flex-1 overflow-x-hidden overflow-y-auto"
       onScroll={(e) => {
         const el = e.currentTarget;
-        pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+        // only scrolling up lets go: a lot of text arriving at once isn't the user leaving
+        if (el.scrollHeight - el.scrollTop - el.clientHeight < 80) pinned.current = true;
+        else if (el.scrollTop < top.current - 1) pinned.current = false;
+        top.current = el.scrollTop;
       }}
     >
       <div ref={content} data-flip className="mx-auto w-full max-w-[760px] px-5 pt-8">
@@ -54,7 +66,7 @@ export function Thread() {
           <EmptyState mode={session.mode} />
         ) : (
           session.messages.map((m, i) =>
-            m.role === "user" ? <UserMessage key={m.id} m={m} /> : <AssistantMessage key={m.id} m={m} isLast={i === session.messages.length - 1} />
+            m.role === "user" ? <UserMessage key={m.id} m={m} /> : <AssistantMessage key={m.id} m={m} isLast={i === session.messages.length - 1} prompt={i === session.messages.length - 1 && session.messages[i - 1]?.role === "user" ? session.messages.filter((x) => x.role === "user" && !x.told).at(-1)?.id : undefined} sid={session.id} />
           )
         )}
       </div>
@@ -90,8 +102,8 @@ function Appear({ animate, children }: { animate: boolean; children: ReactNode }
 
 const UserMessage = memo(function UserMessage({ m }: { m: UiMessage }) {
   return (
-    <div className="fade-in flex justify-end mb-6">
-      <div className="max-w-[85%]">
+    <div className="fade-in group/msg flex justify-end mb-6">
+      <div className="relative max-w-[85%]">
         {!!m.attachments?.length && (
           <div className="flex flex-wrap justify-end gap-1.5 mb-1.5">
             {m.attachments.map((a) =>
@@ -111,14 +123,81 @@ const UserMessage = memo(function UserMessage({ m }: { m: UiMessage }) {
             {m.text}
           </div>
         )}
+        <MessageTools m={m} />
       </div>
     </div>
   );
 });
 
+/** copy a message, or go back to before it */
+function MessageTools({ m }: { m: UiMessage }) {
+  const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const busy = useStore((s) => !!s.running);
+  useDismiss(open, ref, () => setOpen(false));
+  const tool = "grid size-6 place-items-center rounded-md text-faint hover:bg-hover hover:text-fg";
+  return (
+    <div ref={ref} className={cx("absolute right-0 top-full z-10 flex gap-0.5 pt-0.5 transition-opacity focus-within:opacity-100 group-hover/msg:opacity-100", !open && "opacity-0")}>
+      {m.text && (
+        <button
+          className={tool}
+          title="Copy"
+          aria-label="Copy"
+          onClick={() => {
+            void navigator.clipboard.writeText(m.text ?? "");
+            setCopied(true);
+            window.setTimeout(() => setCopied(false), 1200);
+          }}
+        >
+          {copied ? <IconCheck size={12} /> : <IconCopy size={12} />}
+        </button>
+      )}
+      {!busy && !m.told && (
+        <button className={tool} title="Go back to before this message" aria-label="Go back to before this message" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+          <IconUndo size={12} />
+        </button>
+      )}
+      <PopoverPanel open={open && !busy} role="menu" origin="top right" className="right-0 top-8 w-64 p-1.5">
+        <RewindMenu m={m} close={() => setOpen(false)} />
+      </PopoverPanel>
+    </div>
+  );
+}
+
+function RewindMenu({ m, close }: { m: UiMessage; close: () => void }) {
+  const session = useActiveSession();
+  const list = useCheckpoints((s) => s.lists[session.id]);
+  const rewind = useStore((s) => s.rewind);
+  const at = session.messages.findIndex((x) => x.id === m.id);
+  const n = list ? Object.keys(changesSinceAny(list, new Set(session.messages.slice(Math.max(0, at)).map((x) => x.id)))).length : 0;
+  const item = (what: "both" | "files" | "chat", label: string, hint: string) => (
+    <button
+      role="menuitem"
+      className="block w-full rounded-lg px-2.5 py-1.5 text-left hover:bg-hover focus-visible:bg-hover"
+      onClick={() => {
+        close();
+        void rewind(m.id, what);
+      }}
+    >
+      <span className="block text-[13px]">{label}</span>
+      <span className="block text-[11.5px] text-faint">{hint}</span>
+    </button>
+  );
+  const files = `${n} file${n === 1 ? "" : "s"}`;
+  if (!n) return item("chat", "Go back to before this", "The message returns to the prompt box");
+  return (
+    <>
+      {item("both", "Go back, files too", `Puts ${files} back`)}
+      {item("chat", "Only the conversation", "Files stay as they are")}
+      {item("files", "Only the files", `Puts ${files} back`)}
+    </>
+  );
+}
+
 const WEB_FILE = /\.(html?|css|m?jsx?|tsx|svg)$/i;
 
-const AssistantMessage = memo(function AssistantMessage({ m, isLast }: { m: UiMessage; isLast: boolean }) {
+const AssistantMessage = memo(function AssistantMessage({ m, isLast, prompt, sid }: { m: UiMessage; isLast: boolean; prompt?: string; sid: string }) {
   const commit = useStore((s) => s.commitPlan);
   const resume = useStore((s) => s.resume);
   const running = useStore((s) => !!s.running);
@@ -192,6 +271,8 @@ const AssistantMessage = memo(function AssistantMessage({ m, isLast }: { m: UiMe
 
       {!!m.sources?.length && <Citations sources={m.sources} />}
 
+      {!live && m.status !== "awaiting" && prompt && <ChangesLine sid={sid} prompt={prompt} />}
+
       {!live && m.status !== "awaiting" && !m.compare && <OpenPreviewCard m={m} isLast={isLast} />}
 
       {m.status === "paused" && (
@@ -242,7 +323,7 @@ function CompareCards({ m }: { m: UiMessage }) {
             <div className="flex items-center gap-2 border-b border-line px-3.5 py-2">
               <span className="grid size-5 flex-none place-items-center rounded-md border border-line bg-bg text-[10.5px] font-semibold">{i ? "B" : "A"}</span>
               <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium" title={`${side.providerLabel} · ${side.model}`}>
-                {prettyModel(side.model)}
+                {formatModelDisplayName(side.model)}
                 <span className="font-normal text-faint"> · {side.providerLabel}</span>
               </span>
               {side.status === "streaming" && <span className="step-dot flex-none" data-s="in_progress" />}
@@ -327,7 +408,7 @@ function MetaLine({ m }: { m: UiMessage }) {
   return (
     <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-dim tabular-nums">
       {status && <span className={m.status === "error" ? "text-bad/80" : "text-warn/80"}>{status}</span>}
-      {m.model && <span>{prettyModel(m.model)}</span>}
+      {m.model && <span>{formatModelDisplayName(m.model)}</span>}
       {u && (
         <span>
           {formatTokens(u.input + u.cacheRead + u.cacheWrite)} in · {formatTokens(u.output)} out

@@ -34,7 +34,13 @@ export interface ToolCall {
 }
 
 export type ChatMsg =
-  | { role: "user"; content: string; attachments?: Attachment[] }
+  | {
+      role: "user";
+      content: string;
+      attachments?: Attachment[];
+      /** the message it is on screen */
+      mid?: string;
+    }
   | {
       role: "assistant";
       content: string;
@@ -70,7 +76,7 @@ export interface Source {
 export type StepStatus = "pending" | "in_progress" | "completed" | "failed";
 
 /** permission capabilities (Settings → Permissions) */
-export type CapabilityId = "delete" | "overwrite" | "run_code" | "web" | "clipboard" | "github_write" | "database_write" | "mcp" | "local_system" | "email_send" | "drive_write";
+export type CapabilityId = "delete" | "overwrite" | "run_code" | "web" | "clipboard" | "github_write" | "database_write" | "mcp" | "local_system" | "email_send" | "drive_write" | "browser";
 
 /* ---------------- ask_user_question ---------------- */
 
@@ -217,6 +223,8 @@ export interface UiMessage {
   createdAt: number;
   /** user only */
   text?: string;
+  /** sent while Spark was working on the message before it, which it belongs to */
+  told?: boolean;
   attachments?: Attachment[];
   /** assistant only */
   blocks?: Block[];

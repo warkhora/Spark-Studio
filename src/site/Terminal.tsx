@@ -32,26 +32,28 @@ const DEMOS: Record<Demo, Line[]> = {
     { prompt: "~/harbor-coffee $", type: "spark", wait: 700 },
     { out: <span className="t-dim">Anthropic, Claude Sonnet 5.5  code mode  ~/harbor-coffee</span>, wait: 500 },
     { out: " ", wait: 100 },
-    { prompt: "›", type: "make the menu button yellow", wait: 1000 },
+    { prompt: "›", type: "make the menu button yellow @style.css", wait: 1000 },
     { out: " ", wait: 100 },
     { out: ok("Edited style.css"), wait: 150 },
     { out: <span className="t-del">    - background: #12303b;</span>, wait: 80 },
     { out: <span className="t-add">    + background: #f2c230;</span>, wait: 700 },
     { out: "Done. It has dark text now too, so it stays readable.", wait: 800 },
     { out: " ", wait: 100 },
-    { prompt: "›", type: "/model haiku", wait: 400 },
-    { out: "Model: claude-haiku-5-5", wait: 500 },
+    { prompt: "›", type: "/undo", wait: 500 },
+    { out: ok("1 file put back: style.css"), wait: 500 },
     { out: " ", wait: 100 },
     { prompt: "›", out: <i className="t-caret" />, wait: 0 },
   ],
 };
 
 const COMMANDS: [string, string][] = [
+  ["@app.ts", "Send a file or folder along. Tab completes the name"],
+  ["/undo", "Go back to before your last message, files included"],
+  ["/diff", "See what Spark changed, and put any of it back"],
+  ["!npm test", "Run a command yourself. Spark sees what came out"],
+  ["/btw", "Ask something on the side"],
   ["/resume", "Carry on with an earlier conversation, also one from the app"],
-  ["/mode", "Switch between code, chat and cowork"],
   ["/model", "Pick another model, from any provider you've added"],
-  ["/status", "See the folder, model, cost and running servers"],
-  ["/exit", "Leave"],
 ];
 
 export function Terminal() {
@@ -75,7 +77,7 @@ export function Terminal() {
           <dl className="mt-8 max-w-[480px]">
             {COMMANDS.map(([c, d]) => (
               <div key={c} className="flex gap-5 border-t border-line py-2.5 last:border-b">
-                <dt className="w-[76px] flex-none font-mono text-[14px]">{c}</dt>
+                <dt className="w-[92px] flex-none font-mono text-[14px]">{c}</dt>
                 <dd className="text-[15px] text-muted">{d}</dd>
               </div>
             ))}
@@ -90,7 +92,7 @@ export function Terminal() {
               { value: "talk", label: "Have a conversation" },
             ]}
           />
-          <div ref={ref} className="term mt-4" role="img" aria-label={demo === "once" ? 'Example: spark "build a landing page for a coffee shop" creates two files and reports the cost.' : "Example: a conversation that changes a button's color, shows the diff, then switches model."}>
+          <div ref={ref} className="term mt-4" role="img" aria-label={demo === "once" ? 'Example: spark "build a landing page for a coffee shop" creates two files and reports the cost.' : "Example: a conversation that changes a button's color, shows the diff, then undoes it."}>
             <Replay key={demo} lines={DEMOS[demo]} live={live} />
           </div>
         </div>

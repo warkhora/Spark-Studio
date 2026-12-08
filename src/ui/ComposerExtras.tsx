@@ -8,13 +8,13 @@
 import { Fragment, useMemo, useRef, useState } from "react";
 import { modelNotes } from "@/core/modelRank";
 import { approxTokens, formatPrice, priceFor } from "@/core/pricing";
-import { BUILTIN_ORDER, kindOf, modelListFor, prettyModel, shortOf, type ProviderKey } from "@/core/providers";
+import { BUILTIN_ORDER, kindOf, modelListFor, formatModelDisplayName, shortOf, type ProviderKey } from "@/core/providers";
 import { discoverProject } from "@/core/skills/skills";
 import type { ChatMsg } from "@/core/types";
 import { shapeHistory } from "@/core/agent/context";
 import { selectModel, useActiveSession, useStore, type CompareSlot } from "@/state/store";
 import { caretCls, ModelBadges, ModelHeading, pillCls } from "./ComposerControls";
-import { IconCheck, IconChevronDown, IconSearch } from "./icons";
+import { IconCheck, IconChevronDown, IconColumns, IconSearch } from "./icons";
 import { cx, PopoverPanel, useDismiss } from "./primitives";
 
 /* ---------------- slash menu ---------------- */
@@ -22,12 +22,16 @@ import { cx, PopoverPanel, useDismiss } from "./primitives";
 export interface SlashItem {
   name: string;
   hint: string;
-  kind: "command" | "skill";
+  kind: "command" | "skill" | "macro";
   /** commands that run immediately when picked */
   instant?: boolean;
 }
 
 const COMMANDS: SlashItem[] = [
+  { name: "diff", hint: "Review what Spark changed in your files", kind: "command", instant: true },
+  { name: "undo", hint: "Go back to before your last message, files included", kind: "command", instant: true },
+  { name: "redo", hint: "Take the last undo back", kind: "command", instant: true },
+  { name: "btw", hint: "Ask something on the side, also while Spark works", kind: "command" },
   { name: "compact", hint: "Summarize the conversation into a checkpoint to free context", kind: "command", instant: true },
   { name: "clear", hint: "Clear this conversation's messages (asks first)", kind: "command", instant: true },
   { name: "compare", hint: "Toggle side-by-side model comparison", kind: "command", instant: true },
@@ -52,13 +56,13 @@ export function useSlashItems(text: string): SlashItem[] | null {
     for (const s of [...project, ...skills.filter((x) => x.enabled)]) {
       if (seen.has(s.name)) continue;
       seen.add(s.name);
-      sk.push({ name: s.name, hint: `${s.source === "project" ? "Project skill · " : "Skill · "}${s.description || "no description"}`, kind: "skill" });
+      sk.push({ name: s.name, hint: s.description || "No description", kind: s.macro ? "macro" : "skill" });
     }
     return [...COMMANDS, ...sk];
   }, [files, skills, session.mode]);
   if (query == null) return null;
   const hits = all.filter((i) => i.name.startsWith(query) || (query.length > 1 && i.name.includes(query)));
-  return hits.length ? hits.slice(0, 12) : null;
+  return hits.length ? hits.slice(0, 60) : null;
 }
 
 export function SlashMenu({ items, index, onPick, onHover }: { items: SlashItem[]; index: number; onPick: (i: SlashItem) => void; onHover: (i: number) => void }) {
@@ -71,6 +75,9 @@ export function SlashMenu({ items, index, onPick, onHover }: { items: SlashItem[
             key={`${it.kind}:${it.name}`}
             role="option"
             aria-selected={i === index}
+            ref={(el) => {
+              if (i === index) el?.scrollIntoView({ block: "nearest" });
+            }}
             onMouseDown={(e) => {
               e.preventDefault(); // keep focus in the textarea
               onPick(it);
@@ -80,7 +87,7 @@ export function SlashMenu({ items, index, onPick, onHover }: { items: SlashItem[
           >
             <span className="max-w-[170px] flex-none truncate font-mono text-[12.5px] text-fg">/{it.name}</span>
             <span className="min-w-0 flex-1 truncate text-[11.5px] text-faint">{it.hint}</span>
-            {it.kind === "skill" && <span className="flex-none rounded border border-line px-1 text-[10px] text-faint">skill</span>}
+            {it.kind !== "command" && <span className="flex-none rounded border border-line px-1 text-[10px] text-faint">{it.kind}</span>}
           </button>
         ))}
       </div>
@@ -104,17 +111,19 @@ export function ComparePill() {
       <button
         disabled={running}
         onClick={() => setOn(!on)}
-        className={pillCls(on)}
+        className={cx(pillCls(on), "ctl-extra flex-none")}
+        aria-label="Compare"
         aria-pressed={on}
         title="Compare two models side by side (/compare)"
       >
-        <span>Compare</span>
+        <IconColumns size={15} className="ctl-icon" />
+        <span className="ctl-label">Compare</span>
         {on && <span className="size-1.5 rounded-full bg-fg" aria-hidden="true" />}
       </button>
       {on && (
         <>
           <CompareSlotPill slot="a" />
-          <span className="text-[11px] text-dim">vs</span>
+          <span className="flex-none text-[11px] text-dim">vs</span>
           <CompareSlotPill slot="b" />
         </>
       )}
@@ -158,11 +167,11 @@ function CompareSlotPill({ slot }: { slot: "a" | "b" }) {
           setProv(value.provider);
           setOpen((o) => !o);
         }}
-        className={cx(pillCls(open), "max-w-[190px]")}
+        className={cx(pillCls(open), "max-w-[165px]")}
         title={`Model ${slot.toUpperCase()}: ${value.model || "not set"}`}
       >
         <span className="font-semibold text-faint">{slot.toUpperCase()}</span>
-        <span className="min-w-0 truncate text-fg">{value.model ? prettyModel(value.model) : "Choose…"}</span>
+        <span className="min-w-0 truncate text-fg">{value.model ? formatModelDisplayName(value.model) : "Choose…"}</span>
         <IconChevronDown size={11} className={caretCls(open)} />
       </button>
       <PopoverPanel open={open} role="listbox" className="bottom-9 left-0 w-[340px] max-w-[calc(100vw-2rem)]">
@@ -275,7 +284,7 @@ export function ContextMeter() {
   const tone = pct >= 85 ? "high" : pct >= 60 ? "warn" : "ok";
   const empty = !session.history.length;
   return (
-    <div className="relative" ref={ref}>
+    <div className="ctl-extra relative flex-none" ref={ref}>
       <button
         onClick={() => setOpen((o) => !o)}
         className={cx(pillCls(open), "gap-2 text-[11.5px] tabular-nums")}
@@ -285,12 +294,11 @@ export function ContextMeter() {
       >
         <span className={cx(tone === "high" ? "text-bad" : tone === "warn" && "text-warn")}>
           {fmtK(used)}
-          <span className="composer-wide"> / {fmtK(max)}</span>
         </span>
       </button>
       <PopoverPanel open={open} role="menu" origin="bottom right" className="bottom-9 right-0 w-72 p-1.5">
         <div className="px-2.5 pb-2 pt-1.5">
-          <div className="text-[12px] text-muted">Context · {prettyModel(model) || "no model"}</div>
+          <div className="text-[12px] text-muted">Context · {formatModelDisplayName(model) || "no model"}</div>
           <div className="mt-1 font-mono text-[11.5px] tabular-nums text-faint">
             ≈{used.toLocaleString()} of {max.toLocaleString()} tokens ({pct.toFixed(pct < 10 ? 1 : 0)}%)
           </div>

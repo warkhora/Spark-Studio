@@ -260,6 +260,7 @@ function GenericToolRow({ block }: { block: Extract<Block, { type: "tool" }> }) 
   const [open, setOpen] = useState(false);
   const [zoom, setZoom] = useState(false);
   const running = block.status === "running";
+  const Icon = block.name.startsWith("browser_") ? IconGlobe : IconWrench;
   return (
     <div className="py-0.5">
       <button
@@ -272,7 +273,7 @@ function GenericToolRow({ block }: { block: Extract<Block, { type: "tool" }> }) 
         ) : block.status === "failed" ? (
           <StepDot status="failed" />
         ) : (
-          <IconWrench size={14} className="text-faint" />
+          <Icon size={14} className="text-faint" />
         )}
         <span className={cx("truncate", block.name === "run_command" && "font-mono text-[12.5px]", running && "shimmer")}>{block.summary}</span>
         {block.output && <IconChevron size={12} className={cx("text-dim transition-transform", open && "rotate-90")} />}
@@ -282,9 +283,9 @@ function GenericToolRow({ block }: { block: Extract<Block, { type: "tool" }> }) 
           onClick={() => setZoom((z) => !z)}
           className={cx("mt-1.5 ml-6 block overflow-hidden rounded-lg border border-line bg-bg transition-[max-width] duration-300", zoom ? "max-w-full" : "max-w-[260px]")}
           title={zoom ? "Shrink" : "Enlarge"}
-          aria-label="Preview screenshot"
+          aria-label="Screenshot"
         >
-          <img src={block.image} alt="Screenshot of the preview" className="block h-auto w-full" />
+          <img src={block.image} alt="Screenshot of the page" className="block h-auto w-full" />
         </button>
       )}
       {open && block.output && (
@@ -384,6 +385,7 @@ const CAP_TITLE: Record<Extract<Block, { type: "permission" }>["capability"], st
   local_system: "Act on your computer through the Local Bridge",
   email_send: "Send an email from your Gmail account",
   drive_write: "Create a file in your Google Drive",
+  browser: "Use a website in the AI browser",
 };
 
 export function PermissionCard({ block }: { block: Extract<Block, { type: "permission" }> }) {

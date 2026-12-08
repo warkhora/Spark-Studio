@@ -8,9 +8,9 @@ import { applyQuality, closeFrame, moveTo, parkFrame, readScene, sceneFrame, sce
 import { isSceneFile } from "@/state/sandboxTools";
 import { useStore } from "@/state/store";
 import { askSpark } from "../builder/ask";
-import { IconAlert, IconExpand, IconFrame, IconMove, IconPause, IconPlay, IconRestart, IconRotate, IconScale, IconX } from "../icons";
+import { IconAlert, IconDownload, IconExpand, IconFrame, IconMove, IconPause, IconPlay, IconRedo, IconRestart, IconRotate, IconScale, IconUndo, IconX } from "../icons";
 import { Button, cx, IconButton, inputCls, PopoverPanel, Segmented, useDismiss } from "../primitives";
-import { editScene, tellFrame } from "./edit";
+import { editScene, saveGlb, stepScene, tellFrame, useSceneSteps } from "./edit";
 import { PlayersDock } from "./PlayersDock";
 import { SceneDock } from "./SceneDock";
 import { StudioDock } from "./StudioDock";
@@ -41,6 +41,7 @@ function Scene({ sid }: { sid: string }) {
   useEffect(() => {
     const f = sceneFrame(sid);
     f.onEvent = (event, data) => {
+      if (event === "undo" || event === "redo") return stepScene(event);
       if (event !== "moved") return;
       editScene((s) => {
         const o = s.objects.find((x) => x.id === data.id);
@@ -53,6 +54,19 @@ function Scene({ sid }: { sid: string }) {
       f.onEvent = null;
     };
   }, [sid, epoch]);
+
+  // Ctrl+Z, also when the scene itself has the keyboard (see onEvent)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const k = e.key.toLowerCase();
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || (k !== "z" && k !== "y")) return;
+      if ((e.target as HTMLElement).closest?.("input:not([type=range]):not([type=color]), textarea, [contenteditable]")) return;
+      e.preventDefault();
+      stepScene(k === "y" || e.shiftKey ? "redo" : "undo");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   // the studio has a stage of its own
   const spec = ui.tab === "studio" && ui.asset ? scene.assets[ui.asset] : null;
@@ -89,6 +103,10 @@ function Scene({ sid }: { sid: string }) {
             ]}
           />
         </div>
+        <UndoButtons sid={sid} />
+        <IconButton onClick={() => void saveGlb(sid, "scene")} aria-label="Download the scene" title="Download the scene (GLB, for Blender, Unity, Unreal…)">
+          <IconDownload size={15} />
+        </IconButton>
         <QualityMenu sid={sid} />
         <IconButton active={full} aria-pressed={full} onClick={() => setBuilder({ full: !full })} aria-label="Fill the window" title={full ? "Back to the conversation" : "Fill the window"}>
           <IconExpand size={15} />
@@ -118,6 +136,24 @@ function Scene({ sid }: { sid: string }) {
         <Errors sid={sid} />
       </Split>
     </div>
+  );
+}
+
+function UndoButtons({ sid }: { sid: string }) {
+  const steps = useSceneSteps((s) => s.steps[sid]);
+  const now = useStore((s) => s.files[SCENE_FILE]?.content);
+  const busy = useStore((s) => s.running === sid);
+  const fits = !!steps && steps.last === now && !busy;
+  if (!fits || (!steps.past.length && !steps.future.length)) return null;
+  return (
+    <>
+      <IconButton disabled={!steps.past.length} onClick={() => stepScene("undo")} aria-label="Undo" title="Undo (Ctrl+Z)">
+        <IconUndo size={15} />
+      </IconButton>
+      <IconButton disabled={!steps.future.length} onClick={() => stepScene("redo")} aria-label="Redo" title="Redo (Ctrl+Y)">
+        <IconRedo size={15} />
+      </IconButton>
+    </>
   );
 }
 

@@ -6,25 +6,32 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { CAPABILITY_LABEL, type AgentHost, type Capability, type PageResult } from "@/core/agent/executor";
+import { ASIDE_SYSTEM, asidePrompt } from "@/core/agent/aside";
 import { runAgent, toolAccess } from "@/core/agent/engine";
 import { SUBAGENT_SYSTEM } from "@/core/agent/prompts";
-import { ORCHESTRATOR_PROMPT, runWorkers, subagentTool } from "@/core/agent/workers";
+import { ORCHESTRATOR_PROMPT, runWorkers, subagentTool, type WorkerSpec } from "@/core/agent/workers";
+import { browserTools } from "@/core/browser/tools";
 import type { ConnectorTool } from "@/core/connectors/registry";
 import { effortSupport, resolveEffort, type Effort } from "@/core/effort";
-import { completeOnce } from "@/core/llm/client";
+import { completeOnce, streamTurn } from "@/core/llm/client";
 import { prefersTextTools, supportsVision } from "@/core/models";
 import { costOf, formatUsd, priceFor } from "@/core/pricing";
-import { kindOf, prettyModel } from "@/core/providers";
+import { kindOf, formatModelDisplayName } from "@/core/providers";
 import { meter } from "@/core/runtime/meter";
-import { discoverProject, matchSkills, skillsPrompt, skillSlug, slashSkill, type Skill } from "@/core/skills/skills";
+import { discoverProject, expandMacro, matchSkills, skillsPrompt, skillSlug, slashSkill, type Skill } from "@/core/skills/skills";
 import { asMode, emptyUsage, type Block, type ChatMsg, type Mode, type PlanStep, type TurnStatus, type UiMessage } from "@/core/types";
+import { changesSince, changesSinceAny, recordChange, restore, without, type Checkpoint, type FileAccess, type FileChange } from "@/core/workspace/checkpoints";
+import { diffText } from "@/core/workspace/diff";
+import { withMentions } from "@/core/workspace/mentions";
 import { treeString } from "@/core/workspace/vfs";
 import pageReader from "../../../api/fetch-page";
 import { configure, handle, stop as stopProcesses } from "../../spark-bridge/core.js";
 import * as shared from "../../spark-bridge/sessions.js";
-import { NO_PROVIDER, type Config } from "./config";
+import { browserProgram, TerminalBrowser } from "./browser";
+import { loadCheckpoints, NO_PROVIDER, ownMacros, saveCheckpoints, type Config } from "./config";
 import { Folder, isSecret } from "./folder";
 import { askKey, askLine, bold, clean, cyan, diff, dim, green, interactive, line, Markdown, red, startStatus, watchKeys, yellow } from "./term";
+import { merge, snapshot, Worktree } from "./worktrees";
 
 const WEB = "https://sparkstudioai.vercel.app";
 
@@ -50,6 +57,13 @@ interface Proc {
 const str = (description: string) => ({ type: "string", description });
 const text = (v: unknown) => (typeof v === "string" ? v : "");
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+
+async function webSearch(q: string, max: number, freshness: string, signal?: AbortSignal) {
+  const res = await fetch(`${WEB}/api/search?q=${encodeURIComponent(q)}&n=${max}&freshness=${encodeURIComponent(freshness)}`, { signal });
+  const data = (await res.json().catch(() => ({}))) as { engine?: string; results?: { title: string; url: string; snippet: string }[]; error?: string };
+  if (!res.ok && !data.results?.length) throw new Error(data.error ?? `Search failed (${res.status})`);
+  return { results: data.results ?? [], engine: data.engine ?? "web" };
+}
 
 function killTree(child: ChildProcess): void {
   if (!child.pid) return;
@@ -77,6 +91,15 @@ export class Session {
   effort: Effort;
   /** big tasks may be split between several agents */
   subagents: boolean;
+  /** several agents at once each get a copy of the project */
+  worktrees: boolean;
+  /** what files were before Spark changed them, message by message */
+  private checkpoints: Checkpoint[] = [];
+  /** the last undo, to take it back */
+  private undone: { files: Record<string, FileChange>; checkpoints: Checkpoint[]; chat?: { messages: UiMessage[]; history: ChatMsg[] } } | null = null;
+  private browser = new TerminalBrowser();
+  /** websites Spark may click and type on */
+  private allowedSites = new Set<string>();
   /** the tools the model has loaded in this conversation */
   private access = toolAccess();
   private abort: AbortController | null = null;
@@ -95,6 +118,7 @@ export class Session {
     this.mode = asMode(config.choices.mode);
     this.effort = config.choices.effort ?? config.shared.effort;
     this.subagents = config.choices.subagents === true;
+    this.worktrees = config.choices.worktrees === true;
     configure({ root: folder.root, stateDir: path.join(os.homedir(), ".spark", "bridge") });
   }
 
@@ -107,6 +131,8 @@ export class Session {
   clear(): void {
     this.history = [];
     this.messages = [];
+    this.checkpoints = [];
+    this.undone = null;
     this.access = toolAccess();
     this.id = uid();
     this.title = "";
@@ -133,6 +159,10 @@ export class Session {
 
   /** carry on with a conversation from Spark Studio or an earlier terminal */
   adopt(s: shared.SharedSession): void {
+    if (this.id !== s.id) {
+      this.checkpoints = loadCheckpoints(s.id);
+      this.undone = null;
+    }
     this.id = s.id;
     this.title = s.title;
     this.mode = asMode(s.mode);
@@ -171,7 +201,146 @@ export class Session {
     return ((await handle("GET /proc/list")) as { processes: Proc[] }).processes;
   }
   close(): void {
+    this.browser.close();
     stopProcesses();
+  }
+
+  /* ---------------- undo ---------------- */
+
+  private io(): FileAccess {
+    const { folder } = this;
+    const attempt = (p: Promise<void>) => p.then(() => ({ ok: true })).catch((e: Error) => ({ ok: false, error: e.message }));
+    return {
+      read: async (p) => {
+        const r = await folder.read(p).catch(() => "none" as const);
+        return typeof r === "string" ? null : r.text;
+      },
+      write: (p, c) => attempt(folder.write(p, c)),
+      remove: (p) => attempt(folder.remove(p)),
+    };
+  }
+
+  private record(message: UiMessage, rel: string, before: string | null, after: string | null): void {
+    // passwords aren't copied anywhere
+    if (isSecret(rel)) return;
+    this.checkpoints = recordChange(this.checkpoints, message.id, message.text ?? "", rel, before, after);
+    this.undone = null;
+  }
+
+  /** what Spark changed in this conversation, as the files are now */
+  async changes(): Promise<(FileChange & { path: string })[]> {
+    const { read } = this.io();
+    const out: (FileChange & { path: string })[] = [];
+    for (const [p, c] of Object.entries(changesSince(this.checkpoints))) {
+      const now = await read(p);
+      if (now !== c.before) out.push({ path: p, before: c.before, after: now });
+    }
+    return out.sort((a, b) => a.path.localeCompare(b.path));
+  }
+
+  /** the user's messages, newest first, with how many files each one (and what came after) changed */
+  points(): { id: string; text: string; files: number }[] {
+    const own = this.messages.filter((m) => m.role === "user");
+    return own.map((m, i) => ({ id: m.id, text: m.text ?? "", files: Object.keys(changesSinceAny(this.checkpoints, new Set(own.slice(i).map((x) => x.id)))).length })).reverse();
+  }
+
+  /** back to before a message; its text, when it's gone from the conversation */
+  async rewind(id: string, what: "both" | "files" | "chat"): Promise<{ text: string | null; done: string[]; skipped: string[]; failed: string[] }> {
+    const at = this.messages.findIndex((m) => m.id === id);
+    const ids = new Set(this.messages.slice(at).filter((m) => m.role === "user").map((m) => m.id));
+    const before = this.checkpoints;
+    const r = await restore(what === "chat" ? {} : changesSinceAny(before, ids), this.io());
+    if (what !== "chat") {
+      this.checkpoints = without(before, ids);
+      saveCheckpoints(this.id, this.checkpoints);
+    }
+    const h = this.history.findIndex((m) => m.role === "user" && m.mid === id);
+    // what has been compacted stays
+    const chat = what !== "files" && (h >= 0 || at === 0);
+    this.undone = { files: r.done, checkpoints: before, chat: chat ? { messages: this.messages, history: this.history } : undefined };
+    const done = Object.keys(r.done);
+    let text: string | null = null;
+    if (chat) {
+      text = this.messages[at].text ?? "";
+      this.messages = this.messages.slice(0, at);
+      this.history = h >= 0 ? this.history.slice(0, h) : [];
+    } else if (done.length) this.tell(`[The user undid your changes to: ${done.slice(0, 40).join(", ")}. Read a file again before you edit it.]`);
+    this.save();
+    return { text, done, skipped: r.skipped, failed: r.failed };
+  }
+
+  /** what couldn't be redone; null: there's nothing to redo */
+  async redo(): Promise<string[] | null> {
+    const u = this.undone;
+    if (!u) return null;
+    const r = await restore(u.files, this.io());
+    this.checkpoints = u.checkpoints;
+    saveCheckpoints(this.id, this.checkpoints);
+    this.undone = null;
+    if (u.chat) ({ messages: this.messages, history: this.history } = u.chat);
+    this.save();
+    return [...r.skipped, ...r.failed];
+  }
+
+  /** one file back to how it was before the conversation */
+  async revert(rel: string): Promise<boolean> {
+    const c = changesSince(this.checkpoints)[rel];
+    if (!c) return false;
+    const { done } = await restore({ [rel]: c }, this.io(), true);
+    if (!done[rel]) return false;
+    const last = this.messages.filter((m) => m.role === "user").at(-1);
+    if (last) this.record(last, rel, done[rel].before, done[rel].after);
+    saveCheckpoints(this.id, this.checkpoints);
+    this.tell(`[The user undid your changes to: ${rel}. Read it again before you edit it.]`);
+    this.save();
+    return true;
+  }
+
+  /** something the model should know with the next message */
+  private tell(content: string): void {
+    if (this.history.length) this.history = [...this.history, { role: "user", content }];
+  }
+
+  /* ---------------- on the side ---------------- */
+
+  /** !command: the user's own. Spark gets to see what came out. */
+  async shell(command: string): Promise<void> {
+    this.abort = new AbortController();
+    const stopWatching = watchKeys(() => process.emit("SIGINT"));
+    const r = await this.exec(command, 30 * 60_000, this.abort.signal, { own: true });
+    stopWatching();
+    this.abort = null;
+    const said = r.content.length > 8000 ? `${r.content.slice(0, 2000)}\n…\n${r.content.slice(-6000)}` : r.content;
+    this.history = [...this.history, { role: "user", content: `[The user ran a command: ${command}]\n${said}` }];
+  }
+
+  /** /btw: an answer that isn't part of the conversation */
+  async aside(question: string): Promise<void> {
+    const { provider, model, cfg } = this.config;
+    if (!provider || !model) return line(yellow(NO_PROVIDER));
+    const abort = new AbortController();
+    this.abort = abort;
+    const md = new Markdown();
+    const stopWatching = watchKeys(() => process.emit("SIGINT"));
+    const stopStatus = startStatus(() => "Thinking…");
+    try {
+      line();
+      const r = await streamTurn(
+        { provider: kindOf(provider), providerName: this.config.label, config: cfg, model, system: ASIDE_SYSTEM, history: [{ role: "user", content: asidePrompt(this.history, question) }], tools: [], webSearch: false, effort: "auto", vision: false, signal: abort.signal },
+        { onText: (d) => md.feed(d) }
+      );
+      const cost = costOf(priceFor(model, cfg.livePrices), r.usage);
+      this.spent = { input: this.spent.input + r.usage.input, output: this.spent.output + r.usage.output, cost: this.spent.cost === null || cost === null ? null : this.spent.cost + cost };
+      md.end();
+      line();
+    } catch (e) {
+      md.end();
+      line(abort.signal.aborted ? yellow("Stopped.") : red(clean((e as Error).message)));
+    } finally {
+      stopStatus();
+      stopWatching();
+      this.abort = null;
+    }
   }
 
   /* ---------------- permission ---------------- */
@@ -212,20 +381,20 @@ export class Session {
 
   /* ---------------- tools only the terminal has ---------------- */
 
-  private exec(command: string, timeoutMs: number, signal: AbortSignal): Promise<{ content: string; isError: boolean }> {
-    line(`${cyan("$")} ${clean(command)}`);
+  private exec(command: string, timeoutMs: number, signal: AbortSignal, o: { cwd?: string; own?: boolean } = {}): Promise<{ content: string; isError: boolean }> {
+    if (!o.own) line(`${cyan("$")} ${clean(command)}`);
     const started = Date.now();
     return new Promise((resolve) => {
-      const child = spawn(command, { cwd: this.folder.root, shell: true, env: process.env, detached: process.platform !== "win32", windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+      const child = spawn(command, { cwd: o.cwd ?? this.folder.root, shell: true, env: process.env, detached: process.platform !== "win32", windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
       let output = "";
       let buf = "";
       let shown = 0;
       let hidden = 0;
       let why = "";
       const show = (l: string) => {
-        if (shown < 30) {
+        if (shown < (o.own ? 2000 : 30)) {
           shown++;
-          line(dim(`  ${clean(l).slice(0, 400)}`));
+          line(o.own ? clean(l) : dim(`  ${clean(l).slice(0, 400)}`));
         } else hidden++;
       };
       const onData = (c: Buffer) => {
@@ -243,7 +412,7 @@ export class Session {
         why ||= reason;
         killTree(child);
       };
-      const timer = setTimeout(() => end("timed out"), Math.min(140_000, timeoutMs));
+      const timer = setTimeout(() => end("timed out"), o.own ? timeoutMs : Math.min(140_000, timeoutMs));
       const onAbort = () => end("interrupted");
       signal.addEventListener("abort", onAbort);
       this.abort?.signal.addEventListener("abort", onAbort);
@@ -261,23 +430,26 @@ export class Session {
     });
   }
 
-  private tools(): Map<string, ConnectorTool> {
-    const object = (properties: Record<string, unknown>, required: string[] = []) => ({ type: "object", properties, required, additionalProperties: false });
-    const run: ConnectorTool = {
+  private runCommand(cwd?: string): ConnectorTool {
+    return {
       source: "bridge",
       capability: "local_system",
       perCall: true,
       spec: {
         name: "run_command",
         description: `Run a shell command in the project folder (${process.platform === "win32" ? "Windows cmd.exe" : "sh"}): builds, tests, git, package managers. It must finish by itself within two minutes; use start_dev_server for servers and watchers. The user is asked first.`,
-        parameters: object({ command: str("The command line."), timeout_ms: { type: "integer", description: "1000-140000, default 120000." } }, ["command"]),
+        parameters: { type: "object", properties: { command: str("The command line."), timeout_ms: { type: "integer", description: "1000-140000, default 120000." } }, required: ["command"], additionalProperties: false },
         writes: true,
       },
       summary: (a) => `$ ${text(a.command)}`,
-      run: (a, signal) => this.exec(text(a.command), Math.max(1000, Number(a.timeout_ms) || 120_000), signal),
+      run: (a, signal) => this.exec(text(a.command), Math.max(1000, Number(a.timeout_ms) || 120_000), signal, { cwd }),
     };
+  }
+
+  private tools(): Map<string, ConnectorTool> {
+    const object = (properties: Record<string, unknown>, required: string[] = []) => ({ type: "object", properties, required, additionalProperties: false });
     const list: ConnectorTool[] = [
-      run,
+      this.runCommand(),
       {
         source: "bridge",
         capability: "local_system",
@@ -324,6 +496,23 @@ export class Session {
         },
       },
     ];
+    if (this.config.shared.web && browserProgram())
+      list.push(
+        ...browserTools({
+          get: () => this.browser.get(),
+          search: async (q) => {
+            const r = await webSearch(q, 8, "noLimit", this.abort?.signal);
+            return { engine: r.engine, hits: r.results };
+          },
+          allow: async (what, site, detail) => {
+            if (this.allowedSites.has(site)) return true;
+            if (!interactive) return line(yellow(`! Not allowed without asking: ${clean(`${what} (${site})`)}`)), false;
+            const ok = (await this.confirm(`${clean(what)}: ${bold(clean(site))} ${dim(clean(detail).slice(0, 100))}`, null)) === "yes";
+            if (ok) this.allowedSites.add(site);
+            return ok;
+          },
+        })
+      );
     return new Map(list.map((t) => [t.spec.name, t]));
   }
 
@@ -354,9 +543,9 @@ export class Session {
   /* ---------------- running ---------------- */
 
   async skills(): Promise<Skill[]> {
-    const project = discoverProject(await this.folder.files());
-    const names = new Set(project.skills.map((s) => s.name));
-    return [...project.skills, ...this.config.shared.skills.filter((s) => s.enabled && !names.has(s.name))];
+    const out: Skill[] = [];
+    for (const s of [...discoverProject(await this.folder.files()).skills, ...ownMacros(), ...this.config.shared.skills.filter((x) => x.enabled)]) if (!out.some((x) => x.name === s.name)) out.push(s);
+    return out;
   }
 
   /** send a message; true when the agent finished */
@@ -377,8 +566,12 @@ export class Session {
     const files = await this.folder.files(true);
     const skills = await this.skills();
     const slash = slashSkill(skills, prompt);
-    const active = slash ? [slash.skill] : matchSkills(skills, prompt);
-    this.history = [...this.history, { role: "user", content: slash ? slash.rest || `Run the ${slash.skill.name} skill.` : prompt }];
+    const macro = slash?.skill.macro ? expandMacro(slash.skill, slash.rest) : null;
+    const active = slash && macro === null ? [slash.skill] : matchSkills(skills, macro ?? prompt);
+    const asking: UiMessage = { id: uid(), role: "user", mode: this.mode, createdAt: Date.now(), text: prompt };
+    const said = macro ?? (slash ? slash.rest || `Run the ${slash.skill.name} skill.` : prompt);
+    this.history = [...this.history, { role: "user", mid: asking.id, content: await withMentions(said, Object.keys(files), this.io().read, this.mode !== "chat") }];
+    this.undone = null;
 
     const { provider, model, cfg, shared } = this.config;
     const kind = kindOf(provider);
@@ -388,7 +581,7 @@ export class Session {
     this.title ||= prompt.replace(/\s+/g, " ").trim().slice(0, 60);
     const turn: UiMessage = { id: uid(), role: "assistant", mode: this.mode, createdAt: Date.now(), blocks: [], status: "streaming", model, provider };
     this.turn = turn;
-    this.messages.push({ id: uid(), role: "user", mode: this.mode, createdAt: Date.now(), text: prompt }, turn);
+    this.messages = [...this.messages, asking, turn];
     this.save();
     const changed = new Set<string>();
     const md = new Markdown();
@@ -402,7 +595,7 @@ export class Session {
     let asked: Extract<Block, { type: "ask" | "question" }> | null = null;
     const rules = discoverProject(files).rules;
     const tools = this.tools();
-    const host = this.host({ skills, changed, tools, closeText, onQuestion: (b) => (asked = b), signal });
+    const host = this.host({ asking, skills, changed, tools, closeText, onQuestion: (b) => (asked = b), signal });
 
     meter.startRun(price);
     const started = Date.now();
@@ -431,7 +624,7 @@ export class Session {
           diskName: path.basename(this.folder.root) || this.folder.root,
           connectorPrompt: "",
           skillsPrompt: [shared.memory.length ? `User profile (preferences):\n${shared.memory.map((m) => `- ${m}`).join("\n")}` : "", skillsPrompt(skills, rules, active)].filter(Boolean).join("\n\n"),
-          skillsAvailable: skills.length > 0,
+          skillsAvailable: skills.some((x) => !x.macro),
           saveSkill: false,
           historyLevel: shared.historyLevel,
           excludeTools: split ? [...NOT_HERE, "delegate_task"] : NOT_HERE,
@@ -444,8 +637,10 @@ export class Session {
             .join(" "),
         };
         if (split) {
-          const t = subagentTool((specs, title) => {
+          const t = subagentTool(async (specs, title) => {
             meter.label = `${specs.length} subagents working…`;
+            closeText();
+            if (this.worktrees) await this.isolate(specs, host);
             return runWorkers(specs, {
               host,
               base,
@@ -520,11 +715,12 @@ export class Session {
     if (outcome.error && outcome.status !== "stopped") turn.blocks!.push({ id: uid(), type: "notice", tone: "error", text: outcome.error });
     this.turn = null;
     this.save();
+    if (this.checkpoints.some((x) => x.id === asking.id)) saveCheckpoints(this.id, this.checkpoints);
 
     if (outcome.status === "stopped") line(yellow("Stopped."));
     else if (outcome.error) line(red(`${outcome.status === "paused" ? "Connection lost. Send a message to carry on. " : ""}${clean(outcome.error)}`));
     const k = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
-    line(dim(`${prettyModel(model)}  ${k(snap.input)} in  ${k(snap.output)} out${snap.cost ? `  ${formatUsd(snap.cost)}` : ""}  ${((Date.now() - started) / 1000).toFixed(1)}s`));
+    line(dim(`${formatModelDisplayName(model)}  ${k(snap.input)} in  ${k(snap.output)} out${snap.cost ? `  ${formatUsd(snap.cost)}` : ""}  ${((Date.now() - started) / 1000).toFixed(1)}s`));
     return outcome.status === "done";
   }
 
@@ -555,9 +751,119 @@ export class Session {
     return out.join("\n\n");
   }
 
+  /* ---------------- subagents in copies of the project ---------------- */
+
+  private async isolate(specs: WorkerSpec[], host: AgentHost): Promise<void> {
+    let snap;
+    try {
+      snap = await snapshot(this.folder.root);
+    } catch (e) {
+      return line(yellow(`! The subagents share your folder: ${clean((e as Error).message)}.`));
+    }
+    for (const spec of specs) {
+      let tree: Worktree;
+      try {
+        tree = await Worktree.create(snap, spec.name);
+      } catch (e) {
+        line(yellow(`! ${clean(spec.name)} works in your folder itself: ${clean((e as Error).message)}`));
+        continue;
+      }
+      const copy = new Folder(tree.root);
+      await copy.files();
+      spec.role = [spec.role, `You work in your own copy of the project, a git worktree at ${tree.root}. It's merged into the project when you finish, so don't commit. What git ignores (node_modules, build output) isn't in it: leave installing, building and testing to the agent that sent you.`].filter(Boolean).join("\n\n");
+      spec.host = {
+        ...this.fileAccess(copy, async (rel) => !isSecret(rel)),
+        onFileChange: () => {},
+        // the copy is its own to change; the user is asked when it's merged
+        autoApproveEdits: true,
+      };
+      spec.ownFiles = true;
+      spec.tools = [this.runCommand(tree.root)];
+      spec.finish = (status) => this.bringBack(spec.name, tree, host, status === "stopped");
+    }
+  }
+
+  /** what a subagent did in its copy becomes part of the project */
+  private async bringBack(name: string, tree: Worktree, host: AgentHost, drop: boolean): Promise<string> {
+    const changes = drop ? [] : await tree.changes();
+    const merged: { path: string; text: string | null; current: string | null }[] = [];
+    const left: string[] = [];
+    for (const c of changes) {
+      const r = c.binary ? ("other" as const) : await this.folder.read(c.path).catch(() => "other" as const);
+      const current = typeof r === "string" ? null : r.text;
+      const m = r === "other" ? null : await merge(current, c.before, c.after);
+      if (!m) left.push(c.path);
+      else if (m.text !== current) merged.push({ path: c.path, text: m.text, current });
+    }
+    const gone = merged.filter((m) => m.text === null);
+    const kept = merged.filter((m) => m.text !== null);
+    const refuse = (list: typeof merged) => left.push(...list.splice(0).map((m) => m.path));
+    if (gone.length && !(await host.permit("delete", `${name} wants to delete`, gone.map((m) => m.path).join(", ")))) refuse(gone);
+    if (kept.length) {
+      const what = `${kept.map((m) => m.path).join(", ")}\n${kept.map((m) => `${m.path}\n${diffText(m.current, m.text)}`).join("\n")}`;
+      const ok = kept.some((m) => m.current !== null) ? await host.permit("overwrite", `Merge from ${name}`, what) : host.autoApproveEdits || (await host.requestApproval("Create file", what));
+      if (!ok) refuse(kept);
+    }
+    for (const m of [...kept, ...gone]) {
+      const r = m.text === null ? await host.deleteFile(m.path) : await host.writeFile(m.path, m.text);
+      if (r.ok) host.onFileChange?.(m.path);
+      else left.push(m.path);
+    }
+    if (!left.length) {
+      await tree.remove().catch(() => undefined);
+      return "";
+    }
+    line(yellow(`! Not merged from ${clean(name)}: ${clean(left.join(", "))}. Its version is in ${tree.root}`));
+    return `Not merged into the project, because it was changed there too, the user said no, or it isn't text: ${left.join(", ")}. ${name}'s version is in ${tree.root}.`;
+  }
+
   /* ---------------- what the engine can do here ---------------- */
 
+  private fileAccess(folder: Folder, maySee: (rel: string) => Promise<boolean>, changed?: (rel: string, before: string | null, after: string | null) => void): Pick<AgentHost, "getFiles" | "setFiles" | "diskConnected" | "refreshFromDisk" | "readFile" | "writeFile" | "deleteFile" | "makeDir"> {
+    const attempt = async (fn: () => Promise<void>): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        await fn();
+        return { ok: true };
+      } catch (e) {
+        return { ok: false, error: (e as Error).message };
+      }
+    };
+    return {
+      getFiles: () => folder.known(),
+      setFiles: () => {},
+      diskConnected: () => true,
+      refreshFromDisk: async () => void (await folder.files(true)),
+      readFile: async (rel) => {
+        try {
+          const r = await folder.read(rel);
+          return typeof r === "string" || !(await maySee(rel)) ? null : r.text;
+        } catch {
+          return null;
+        }
+      },
+      writeFile: async (rel, content) => {
+        const r = await attempt(async () => {
+          const now = await folder.read(rel);
+          // something is there that the model was never shown, so it can't have meant to replace it
+          if (now === "other") throw new Error(`${rel} already exists and isn't a text file.`);
+          if (now !== "none" && isSecret(rel) && !this.allowedSecrets.has(rel)) throw new Error(`The user didn't allow access to ${rel}.`);
+          await folder.write(rel, content);
+          changed?.(rel, now === "none" ? null : now.text, content);
+        });
+        return r.ok ? { ok: true, bytes: Buffer.byteLength(content) } : r;
+      },
+      deleteFile: (rel) =>
+        attempt(async () => {
+          const now = await folder.read(rel);
+          await folder.remove(rel);
+          if (typeof now !== "string") changed?.(rel, now.text, null);
+        }),
+      makeDir: (rel) => attempt(() => folder.mkdir(rel)),
+    };
+  }
+
   private host(c: {
+    asking: UiMessage;
     skills: Skill[];
     changed: Set<string>;
     tools: Map<string, ConnectorTool>;
@@ -618,41 +924,10 @@ export class Session {
       if (ok) this.allowedSecrets.add(rel);
       return ok;
     };
-    const attempt = async (fn: () => Promise<void>): Promise<{ ok: boolean; error?: string }> => {
-      try {
-        await fn();
-        return { ok: true };
-      } catch (e) {
-        return { ok: false, error: (e as Error).message };
-      }
-    };
 
     return {
-      getFiles: () => folder.known(),
-      setFiles: () => {},
+      ...this.fileAccess(folder, maySee, (rel, before, after) => this.record(c.asking, rel, before, after)),
       onFileChange: (p) => c.changed.add(p),
-      diskConnected: () => true,
-      refreshFromDisk: async () => void (await folder.files(true)),
-      readFile: async (rel) => {
-        try {
-          const r = await folder.read(rel);
-          return typeof r === "string" || !(await maySee(rel)) ? null : r.text;
-        } catch {
-          return null;
-        }
-      },
-      writeFile: async (rel, content) => {
-        const r = await attempt(async () => {
-          const now = await folder.read(rel);
-          // something is there that the model was never shown, so it can't have meant to replace it
-          if (now === "other") throw new Error(`${rel} already exists and isn't a text file.`);
-          if (now !== "none" && isSecret(rel) && !this.allowedSecrets.has(rel)) throw new Error(`The user didn't allow access to ${rel}.`);
-          await folder.write(rel, content);
-        });
-        return r.ok ? { ok: true, bytes: Buffer.byteLength(content) } : r;
-      },
-      deleteFile: (rel) => attempt(() => folder.remove(rel)),
-      makeDir: (rel) => attempt(() => folder.mkdir(rel)),
       addBlock: (b) => {
         blocks.set(b.id, b);
         // questions and permissions are answered here, in the terminal
@@ -722,12 +997,7 @@ export class Session {
         meter.extra(r.usage, costOf(priceFor(model, config.cfg.livePrices), r.usage));
         return r;
       },
-      webSearch: async (q, max, freshness) => {
-        const res = await fetch(`${WEB}/api/search?q=${encodeURIComponent(q)}&n=${max}&freshness=${encodeURIComponent(freshness)}`, { signal: c.signal });
-        const data = (await res.json().catch(() => ({}))) as { engine?: string; results?: { title: string; url: string; snippet: string }[]; error?: string };
-        if (!res.ok && !data.results?.length) throw new Error(data.error ?? `Search failed (${res.status})`);
-        return { results: data.results ?? [], engine: data.engine ?? "web" };
-      },
+      webSearch: (q, max, freshness) => webSearch(q, max, freshness, c.signal),
       fetchPage: (url) => page<PageResult>(`url=${encodeURIComponent(url)}`),
       inspectDesign: (url) => page<Record<string, unknown>>(`mode=design&url=${encodeURIComponent(url)}`),
       fetchImage: unavailable,
@@ -737,7 +1007,7 @@ export class Session {
       signal: c.signal,
       vision: supportsVision(config.model, config.cfg),
       price: priceFor(config.model, config.cfg.livePrices),
-      modelLabel: prettyModel(config.model),
+      modelLabel: formatModelDisplayName(config.model),
     };
   }
 }

@@ -3,7 +3,7 @@ import { CORE_TOOLS, type ToolGroup } from "@/core/agent/toolGroups";
 import { useActiveSession, useStore } from "@/state/store";
 import { groupsOf } from "@/state/tools";
 import { caretCls, pillCls } from "./ComposerControls";
-import { IconChevron, IconChevronDown, IconKey } from "./icons";
+import { IconChevron, IconChevronDown, IconKey, IconWrench } from "./icons";
 import { cx, PopoverPanel, Toggle, useDismiss } from "./primitives";
 
 const title = (name: string) => {
@@ -36,10 +36,11 @@ export function ToolsMenu() {
 
   return (
     <div className="relative" ref={ref}>
-      <button onClick={() => setOpen((o) => !o)} className={pillCls(open || on.size > 0)} aria-haspopup="dialog" aria-expanded={open} title="Which tools the model gets with every message">
-        <span>Tools</span>
+      <button onClick={() => setOpen((o) => !o)} className={pillCls(open || on.size > 0)} aria-haspopup="dialog" aria-expanded={open} aria-label="Tools" title="Which tools the model gets with every message">
+        <IconWrench size={15} className="ctl-icon" />
+        <span className="ctl-label">Tools</span>
         {on.size > 0 && <span className="tabular-nums text-faint">+{on.size}</span>}
-        <IconChevronDown size={11} className={caretCls(open)} />
+        <IconChevronDown size={11} className={cx("ctl-label", caretCls(open))} />
       </button>
       <PopoverPanel open={open} role="dialog" className="tools-menu bottom-9 left-0 w-[340px] max-w-[calc(100vw-2rem)]">
         <div className="border-b border-line px-3.5 py-2.5">

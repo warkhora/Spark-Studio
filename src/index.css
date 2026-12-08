@@ -766,13 +766,32 @@ body.is-resizing .side-panel {
   }
 }
 
-/* composer: narrow (side panel open) drops the secondary words before it wraps */
+/* composer: the toolbar is one line. Narrow (side panel open) words become icons, then the rarer controls move into the + menu */
 .composer {
   container: composer / inline-size;
 }
-@container composer (max-width: 640px) {
-  .composer-wide {
+.ctl-icon,
+.ctl-moved,
+.composer-bar[data-compare="true"] .ctl-label {
+  display: none;
+}
+.composer-bar[data-compare="true"] .ctl-icon {
+  display: block;
+}
+@container composer (max-width: 680px) {
+  .composer-bar .ctl-label {
     display: none;
+  }
+  .composer-bar .ctl-icon {
+    display: block;
+  }
+}
+@container composer (max-width: 470px) {
+  .composer-bar .ctl-extra {
+    display: none;
+  }
+  .composer-bar .ctl-moved {
+    display: block;
   }
 }
 /* web search and subagents: turquoise when on, quiet when off */
@@ -1184,15 +1203,19 @@ body.is-resizing iframe {
 :root[data-mode="light"] .usage-meter {
   --usage-text: color-mix(in oklab, var(--usage) 55%, black);
 }
+/* no box of its own: the bar and two figures */
 .usage-pill {
-  color: var(--usage-text, color-mix(in oklab, var(--usage) 72%, white));
-  background: color-mix(in oklab, var(--usage) 13%, transparent);
+  color: var(--color-faint);
 }
 .usage-pill:hover {
-  background: color-mix(in oklab, var(--usage) 20%, transparent);
+  color: var(--color-muted);
 }
-.usage-left {
-  opacity: 0.8;
+.usage-pill > b {
+  font-weight: 500;
+  color: var(--usage-text, color-mix(in oklab, var(--usage) 72%, white));
+}
+.usage-pill .usage-track {
+  background: color-mix(in oklab, var(--usage) 20%, var(--color-line));
 }
 .usage-track {
   background: color-mix(in oklab, var(--usage) 24%, transparent);
@@ -1200,6 +1223,25 @@ body.is-resizing iframe {
 .usage-fill {
   background: var(--usage);
   transition: width 0.5s var(--ease-out, ease-out);
+}
+
+.browser-loading {
+  background: linear-gradient(90deg, transparent, #4f9dff, transparent);
+  background-size: 40% 100%;
+  background-repeat: no-repeat;
+  animation: browser-loading 1.1s ease-in-out infinite;
+}
+@keyframes browser-loading {
+  from {
+    background-position: -60% 0;
+  }
+  to {
+    background-position: 160% 0;
+  }
+}
+
+.lifetime-bar {
+  background: #4f9dff;
 }
 
 .meter-bar {
@@ -1402,3 +1444,17 @@ body.is-resizing iframe {
 .ansi-13 { color: color-mix(in oklab, #d946ef 62%, var(--color-fg)); }
 .ansi-6 { color: color-mix(in oklab, #06b6d4 78%, var(--color-fg)); }
 .ansi-14 { color: color-mix(in oklab, #06b6d4 62%, var(--color-fg)); }
+
+/* ---------------- changes ---------------- */
+.diff-line[data-kind="+"] {
+  background: color-mix(in srgb, var(--color-ok) 13%, transparent);
+}
+.diff-line[data-kind="-"] {
+  background: color-mix(in srgb, var(--color-bad) 13%, transparent);
+}
+.diff-line[data-kind="+"] > :nth-child(2) {
+  color: var(--color-ok);
+}
+.diff-line[data-kind="-"] > :nth-child(2) {
+  color: var(--color-bad);
+}

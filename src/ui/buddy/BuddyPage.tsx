@@ -4,7 +4,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { formatUsd } from "@/core/pricing";
-import { labelOf, prettyModel } from "@/core/providers";
+import { labelOf, formatModelDisplayName } from "@/core/providers";
 import { buddyStatus, useActiveSession, useStore } from "@/state/store";
 import { BrandLogo, BuddyAvatar } from "../BrandLogo";
 import { ChatArea } from "../chat/ChatArea";
@@ -142,7 +142,7 @@ function BuddyHeader({ configOpen, onConfig }: { configOpen: boolean; onConfig: 
           <StatusBadge status={status} />
         </div>
         <div className="truncate text-[11px] text-faint">
-          {labelOf(prov, providers[prov])} · {prettyModel(model) || "default model"} · {SCHEDULE_LABEL[b.schedule]}
+          {labelOf(prov, providers[prov])} · {formatModelDisplayName(model) || "default model"} · {SCHEDULE_LABEL[b.schedule]}
           {b.schedule !== "manual" && !b.paused ? ` · next ${when(b.nextRunAt)}` : ""}
           {b.lastRunAt ? ` · last run ${when(b.lastRunAt)}` : ""}
         </div>

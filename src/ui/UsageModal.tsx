@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { formatUsd } from "@/core/pricing";
-import { labelOf, prettyModel } from "@/core/providers";
+import { labelOf, formatModelDisplayName } from "@/core/providers";
 import type { LedgerEntry, Mode } from "@/core/types";
 import { useStore } from "@/state/store";
 import { IconDownload } from "./icons";
@@ -74,7 +74,7 @@ export function UsageModal() {
 
         <div className="mt-6 grid gap-6 md:grid-cols-2">
           <Breakdown title="By mode" rows={byMode} label={(k) => modeLabel(k as Mode)} />
-          <Breakdown title="By model" rows={byModel} label={(k) => prettyModel(k)} />
+          <Breakdown title="By model" rows={byModel} label={(k) => formatModelDisplayName(k)} />
         </div>
 
         <h3 className="mb-2 mt-7 text-[12px] font-medium uppercase tracking-wider text-dim">Task ledger</h3>
@@ -103,7 +103,7 @@ export function UsageModal() {
                     <td className="max-w-[220px] truncate py-2 pr-3 text-fg">{r.title}</td>
                     <td className="py-2 pr-3">{modeLabel(r.mode)}</td>
                     <td className="py-2 pr-3 whitespace-nowrap" title={`${labelOf(r.provider, providers[r.provider])} · ${r.model}`}>
-                      {prettyModel(r.model)}
+                      {formatModelDisplayName(r.model)}
                     </td>
                     <td className="py-2 pr-3 text-right">{formatTokens(r.usage.input + r.usage.cacheRead + r.usage.cacheWrite)}</td>
                     <td className="py-2 pr-3 text-right">{formatTokens(r.usage.output)}</td>

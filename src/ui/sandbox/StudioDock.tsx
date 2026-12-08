@@ -3,13 +3,13 @@
 import { useState, type ReactNode } from "react";
 import { RECIPES } from "@/sandbox3d/recipes";
 import { assetFile, assetSlug, type AssetSpec, type StudioView } from "@/sandbox3d/types";
-import { sceneFrame, sceneText, useSandbox, useSceneUi } from "@/state/sandbox";
+import { sceneText, useSandbox, useSceneUi } from "@/state/sandbox";
 import { useStore } from "@/state/store";
 import { askSpark } from "../builder/ask";
 import { IconCube, IconDownload, IconPause, IconPlay } from "../icons";
 import { Select } from "../pickers";
 import { Button, cx, inputCls, Segmented } from "../primitives";
-import { tellFrame } from "./edit";
+import { saveGlb, tellFrame } from "./edit";
 import { placeAsset } from "./SceneDock";
 
 const n = (x: number) => Math.round(x).toLocaleString("en-US");
@@ -44,18 +44,7 @@ export function StudioDock({ sid, assets }: { sid: string; assets: Record<string
     askSpark(open ? `In the Asset Studio, change the 3D asset “${open}” (${assetFile(open)}): ${text.trim()}` : `Make this 3D asset in the Asset Studio, with as much detail as you can: ${text.trim()}`);
     setText("");
   };
-  const exportGlb = async () => {
-    try {
-      const r = await sceneFrame(sid).call<{ data: ArrayBuffer }>("glb", { spec: assets[open!] });
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(new Blob([r.data], { type: "model/gltf-binary" }));
-      a.download = `${assetSlug(open!)}.glb`;
-      a.click();
-      window.setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-    } catch (e) {
-      useStore.getState().toast((e as Error).message, "error");
-    }
-  };
+  const exportGlb = () => saveGlb(sid, assetSlug(open!), assets[open!]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">

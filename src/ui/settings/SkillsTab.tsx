@@ -58,6 +58,9 @@ export const SkillsTab = memo(function SkillsTab() {
         <Button size="sm" variant="primary" onClick={() => setEditing({ id: uid(), name: "", description: "", triggers: [], body: "", enabled: true, source: "global" })}>
           <IconPlus size={13} /> New skill
         </Button>
+        <Button size="sm" onClick={() => setEditing({ id: uid(), name: "", description: "", triggers: [], body: "", enabled: true, source: "global", macro: true })}>
+          <IconPlus size={13} /> New macro
+        </Button>
         <Button size="sm" onClick={() => fileInput.current?.click()}>
           Import SKILL.md
         </Button>
@@ -105,7 +108,10 @@ export const SkillsTab = memo(function SkillsTab() {
           {skills.map((s) => (
             <li key={s.id} className="flex items-center gap-3 px-4 py-3">
               <button className="min-w-0 flex-1 text-left" onClick={() => setEditing(s)}>
-                <div className="font-mono text-[13px] text-fg">/{s.name}</div>
+                <div className="font-mono text-[13px] text-fg">
+                  /{s.name}
+                  {s.macro && <span className="ml-2 rounded border border-line px-1 font-sans text-[10.5px] text-faint">macro</span>}
+                </div>
                 <div className="truncate text-[12px] text-faint">{s.description || "(no description)"}</div>
                 {s.triggers.length > 0 && <div className="truncate text-[11px] text-dim">triggers: {s.triggers.join(", ")}</div>}
               </button>
@@ -135,7 +141,7 @@ export const SkillsTab = memo(function SkillsTab() {
       <div className="mt-6">
         <div className="text-[13.5px] font-medium">In this workspace</div>
         <p className="mb-3 mt-0.5 text-[12px] text-faint">
-          Discovered automatically in Code and Cowork from <span className="font-mono">.claude/skills/**/SKILL.md</span>, <span className="font-mono">.spark/skills/**/SKILL.md</span>,{" "}
+          Discovered automatically in Code and Cowork from <span className="font-mono">.claude/skills/**/SKILL.md</span>, <span className="font-mono">.spark/skills/**/SKILL.md</span>, <span className="font-mono">.spark/commands/*.md</span> (macros),{" "}
           <span className="font-mono">CLAUDE.md</span> and <span className="font-mono">SPARK.md</span>. Edit them in the files themselves.
         </p>
         {project.skills.length + project.rules.length === 0 ? (
@@ -151,7 +157,7 @@ export const SkillsTab = memo(function SkillsTab() {
             ))}
             {project.skills.map((s) => (
               <li key={s.id} className="flex items-center gap-2 text-[12.5px]">
-                <span className="rounded border border-line px-1.5 text-[10.5px] text-faint">skill</span>
+                <span className="rounded border border-line px-1.5 text-[10.5px] text-faint">{s.macro ? "macro" : "skill"}</span>
                 <span className="font-mono text-fg">/{s.name}</span>
                 <span className="truncate text-faint">{s.description}</span>
               </li>
@@ -173,14 +179,15 @@ function SkillEditor({ skill, onDone }: { skill: Skill; onDone: () => void }) {
   const [description, setDescription] = useState(skill.description);
   const [triggers, setTriggers] = useState(skill.triggers.join(", "));
   const [body, setBody] = useState(skill.body);
+  const [macro, setMacro] = useState(!!skill.macro);
   const slug = skillSlug(name || "skill");
   const clash = others.includes(slug);
-  const reserved = ["compact", "clear", "compare", "preview", "help", "new", "memory", "usage", "skills"].includes(slug);
+  const reserved = ["diff", "undo", "redo", "rewind", "btw", "browser", "compact", "clear", "compare", "preview", "help", "new", "memory", "usage", "skills"].includes(slug);
   const valid = name.trim() && body.trim() && !clash && !reserved;
   return (
     <div className="space-y-4 p-6">
       <div className="flex items-center justify-between">
-        <div className="text-[14px] font-medium">{skill.name ? `Edit /${skill.name}` : "New skill"}</div>
+        <div className="text-[14px] font-medium">{skill.name ? `Edit /${skill.name}` : macro ? "New macro" : "New skill"}</div>
         <button onClick={onDone} className="text-[12.5px] text-muted hover:text-fg">
           ← Back
         </button>
@@ -189,19 +196,28 @@ function SkillEditor({ skill, onDone }: { skill: Skill; onDone: () => void }) {
         <Field label="Name" hint={clash ? <span className="text-bad">Another skill is already called /{slug}.</span> : reserved ? <span className="text-bad">/{slug} is a built-in command.</span> : `Invoked as /${slug}`}>
           <input className={cx(inputCls, "font-mono text-[12.5px]")} value={name} onChange={(e) => setName(e.target.value)} placeholder="release-notes" autoFocus />
         </Field>
-        <Field label="Triggers" hint="Comma-separated phrases that activate it automatically.">
-          <input className={inputCls} value={triggers} onChange={(e) => setTriggers(e.target.value)} placeholder="release notes, changelog" />
-        </Field>
+        {!macro && (
+          <Field label="Triggers" hint="Comma-separated phrases that activate it automatically.">
+            <input className={inputCls} value={triggers} onChange={(e) => setTriggers(e.target.value)} placeholder="release notes, changelog" />
+          </Field>
+        )}
       </div>
-      <Field label="Description" hint="One sentence on WHEN to use it — the agent reads this to decide.">
+      <div className="flex items-center gap-3">
+        <Toggle checked={macro} onChange={setMacro} label="Macro" />
+        <div>
+          <div className="text-[13px]">Macro</div>
+          <div className="text-[12px] text-faint">Only sent when you type its name, as a message of your own. Costs no tokens until then.</div>
+        </div>
+      </div>
+      <Field label="Description" hint={macro ? "What you see in the / menu." : "One sentence on WHEN to use it — the agent reads this to decide."}>
         <input className={inputCls} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Write release notes from the recent changes in the workspace." />
       </Field>
-      <Field label="Instructions (Markdown)">
+      <Field label={macro ? "Message" : "Instructions (Markdown)"} hint={macro ? "$ARGUMENTS is what you type after the name; $1, $2… are its words. @file works too." : undefined}>
         <textarea
           className="min-h-[220px] w-full resize-y rounded-lg border border-line-strong bg-bg px-3 py-2 font-mono text-[12.5px] leading-relaxed text-fg outline-none focus:border-tint/30"
           value={body}
           onChange={(e) => setBody(e.target.value)}
-          placeholder={"1. Read CHANGELOG.md …\n2. …"}
+          placeholder={macro ? "Review $ARGUMENTS for bugs. List them, worst first." : "1. Read CHANGELOG.md …\n2. …"}
         />
       </Field>
       <div className="flex justify-end gap-2">
@@ -218,11 +234,12 @@ function SkillEditor({ skill, onDone }: { skill: Skill; onDone: () => void }) {
               description: description.trim(),
               triggers: triggers.split(",").map((t) => t.trim()).filter(Boolean).slice(0, 12),
               body: body.trim(),
+              macro: macro || undefined,
             });
             onDone();
           }}
         >
-          Save skill
+          Save {macro ? "macro" : "skill"}
         </Button>
       </div>
     </div>

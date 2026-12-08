@@ -3,8 +3,8 @@ import { EFFORT_LABEL, effortSupport, resolveEffort, type Effort } from "@/core/
 import { kindOf } from "@/core/providers";
 import { selectModel, useActiveSession, useStore } from "@/state/store";
 import { caretCls, pillCls } from "./ComposerControls";
-import { IconCheck, IconChevronDown } from "./icons";
-import { PopoverPanel, useDismiss } from "./primitives";
+import { IconBrain, IconCheck, IconChevronDown } from "./icons";
+import { cx, PopoverPanel, useDismiss } from "./primitives";
 
 /** Reasoning-effort pill in the composer toolbar. Lists only the levels the selected model
     supports; for models without adjustable effort it stays visible but disabled. */
@@ -24,7 +24,8 @@ export function EffortPill() {
   if (!support) {
     return (
       <button disabled className={pillCls()} title="This model has no adjustable reasoning effort">
-        <span>Effort</span>
+        <IconBrain size={15} className="ctl-icon" />
+        <span className="ctl-label">Effort</span>
       </button>
     );
   }
@@ -41,11 +42,13 @@ export function EffortPill() {
         onClick={() => setOpen((o) => !o)}
         className={pillCls(open || effective !== "auto")}
         title="Reasoning effort for this session"
+        aria-label={effective === "auto" ? "Effort" : `${EFFORT_LABEL[effective]} effort`}
         aria-haspopup="listbox"
         aria-expanded={open}
       >
-        <span>{effective === "auto" ? "Effort" : `${EFFORT_LABEL[effective]} effort`}</span>
-        <IconChevronDown size={11} className={caretCls(open)} />
+        <IconBrain size={15} className="ctl-icon" />
+        <span className="ctl-label">{effective === "auto" ? "Effort" : `${EFFORT_LABEL[effective]} effort`}</span>
+        <IconChevronDown size={11} className={cx("ctl-label", caretCls(open))} />
       </button>
       <PopoverPanel open={open} role="listbox" className="bottom-9 left-0 w-56 p-1.5">
         <div className="px-2.5 pb-1.5 pt-1 text-[11px] text-faint">Reasoning effort · this session</div>

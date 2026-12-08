@@ -37,6 +37,12 @@ export interface WorkerSpec {
   model?: WorkerModel;
   /** tools only this worker gets */
   tools?: ConnectorTool[];
+  /** it works on files of its own (a copy of the project) */
+  host?: Partial<AgentHost>;
+  /** …so it needn't ask before it changes them */
+  ownFiles?: boolean;
+  /** when it has finished, one worker at a time; what it says is added to the report */
+  finish?(status: AgentRun["status"]): Promise<string>;
   maxSteps?: number;
 }
 
@@ -48,14 +54,14 @@ export interface WorkerContext {
   flow: AgentsFlow;
   signal: AbortSignal;
   onSources?: RunParams["onSources"];
-  onUsage(u: Usage, cost: number | null): void;
+  onUsage(u: Usage, cost: number | null, model: string): void;
 }
 
 export const MAX_WORKERS = 8;
 const AT_ONCE = 4;
 const REPORT_CHARS = 6000;
 /** what a worker leaves to whoever sent it */
-const NOT_FOR_WORKERS = ["ask_user_question", "ask_user", "spawn_subagents", "delegate_task", "update_plan", "propose_plan", "estimate_cost", "create_plan", "update_task_status", "request_approval", "remember", "save_skill", "set_sandbox_players", "hand_off"];
+const NOT_FOR_WORKERS = ["ask_user_question", "ask_user", "spawn_subagents", "delegate_task", "update_plan", "propose_plan", "estimate_cost", "create_plan", "update_task_status", "request_approval", "remember", "save_skill", "set_sandbox_players", "hand_off", "browser_search", "browser_open", "browser_read", "browser_act", "browser_screenshot"];
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 
@@ -189,11 +195,12 @@ async function runWorker(w: WorkerSpec, r: AgentRun, ctx: WorkerContext, locks: 
     proposePlan: () => {},
     writeFile: (p, c) => held(p, () => parent.writeFile(p, c)),
     deleteFile: (p) => held(p, () => parent.deleteFile(p)),
-    permit: (cap, action, target, perCall) => locks.inTurn(() => (ctx.signal.aborted ? Promise.resolve(false) : parent.permit(cap, `${r.name}: ${action}`, target, perCall))),
+    permit: (cap, action, target, perCall) => (w.ownFiles && (cap === "overwrite" || cap === "delete") ? Promise.resolve(true) : locks.inTurn(() => (ctx.signal.aborted ? Promise.resolve(false) : parent.permit(cap, `${r.name}: ${action}`, target, perCall)))),
     requestApproval: (action, detail) => locks.inTurn(() => (ctx.signal.aborted ? Promise.resolve(false) : parent.requestApproval(`${r.name}: ${action}`, detail))),
     connectorTools: new Map([...[...parent.connectorTools].filter(([n]) => !NOT_FOR_WORKERS.includes(n)), ...own]),
     vision: m.vision,
     price: m.price,
+    ...w.host,
   };
 
   let usage: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -243,7 +250,7 @@ async function runWorker(w: WorkerSpec, r: AgentRun, ctx: WorkerContext, locks: 
         r.tokens = usage.input + usage.cacheRead + usage.cacheWrite + usage.output;
         r.cost = cost;
         line = "";
-        ctx.onUsage(u, c);
+        ctx.onUsage(u, c, m.model);
         changed();
       },
     });
@@ -253,6 +260,12 @@ async function runWorker(w: WorkerSpec, r: AgentRun, ctx: WorkerContext, locks: 
   } catch (e) {
     r.status = ctx.signal.aborted ? "stopped" : "failed";
     r.error = ((e as Error)?.message ?? "It stopped unexpectedly.").slice(0, 400);
+  }
+  if (w.finish) {
+    r.activity = "Merging";
+    changed();
+    const said = await locks.inTurn(() => w.finish!(r.status)).catch((e: Error) => `Its changes couldn't be merged: ${e.message}`);
+    if (said) r.report = [r.report, said].filter(Boolean).join("\n\n");
   }
   // nothing keeps spinning once the worker is gone
   r.log = r.log.map((x) => (x.status === "running" ? { ...x, status: "failed" as const } : x));

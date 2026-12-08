@@ -54,6 +54,21 @@ if (init) {
     setBusy: (on, label) => ipcRenderer.invoke("busy", !!on, label),
     showWindow: () => ipcRenderer.invoke("window:show"),
 
+    browser: {
+      open: () => ipcRenderer.invoke("browser:open"),
+      clear: () => ipcRenderer.invoke("browser:clear"),
+      send: (method, params) => ipcRenderer.invoke("browser:send", method, params),
+      picture: () => ipcRenderer.invoke("browser:picture"),
+      watch: (on, size) => ipcRenderer.invoke("browser:watch", on, size),
+      onEvent: (cb) => void ipcRenderer.on("browser:event", (_e, method, params) => cb(method, params)),
+      onClosed: (cb) => void ipcRenderer.on("browser:closed", () => cb()),
+      onFrame: (cb) => {
+        const on = (_e, jpeg, size) => cb(jpeg, size);
+        ipcRenderer.on("browser:frame", on);
+        return () => void ipcRenderer.removeListener("browser:frame", on);
+      },
+    },
+
     updateState: () => ipcRenderer.invoke("update:state"),
     checkForUpdates: () => ipcRenderer.invoke("update:check"),
     downloadUpdate: () => ipcRenderer.invoke("update:download"),

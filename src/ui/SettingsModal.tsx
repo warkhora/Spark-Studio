@@ -45,7 +45,7 @@ export function SettingsModal() {
             ["agent", "Agent & search"],
             ["permissions", "Permissions"],
             ["connectors", "Connectors"],
-            ["skills", "Skills"],
+            ["skills", "Skills & macros"],
             ["alerts", "Usage & Budget"],
             ["tokens", "Token & Context"],
             ["appearance", "Appearance"],
@@ -458,6 +458,7 @@ const PERM_HINT: Record<Capability, string> = {
   local_system: "Local Bridge: run_local_command, local file reads/writes, local MCP servers. Asked on every call while set to Ask.",
   email_send: "gmail_send_email. Asked on every call while set to Ask (drafts never ask).",
   drive_write: "gdrive_create_file.",
+  browser: "Asked once for each website and task. Passwords, codes and card numbers are never typed by Spark, and pages on this computer (localhost) never ask.",
 };
 
 function PermissionsTab() {
@@ -704,7 +705,7 @@ function DataTab() {
           />
         </label>
       </Row>
-      <Row title="Clear usage ledger" desc="Resets the cost dashboard history.">
+      <Row title="Clear usage ledger" desc="Empties the list of tasks. The all-time totals in Usage & Budget stay.">
         <Button variant="outline" onClick={clearLedger}>
           Clear ledger
         </Button>

@@ -1,13 +1,15 @@
 import { useMemo } from "react";
 import { isAffordable, type Limit } from "@/core/budget";
-import { HERE } from "@/core/platform";
+import { totalCost } from "@/core/lifetime";
 import { formatPrice, formatUsd, money, priceFor } from "@/core/pricing";
-import { kindOf, modelListFor, prettyModel, shortOf } from "@/core/providers";
+import { kindOf, modelListFor, formatModelDisplayName, shortOf } from "@/core/providers";
 import { notificationPermission } from "@/core/runtime/notify";
+import { allOf, useLifetime } from "@/state/lifetime";
 import { useStore } from "@/state/store";
 import { connectedProviders } from "../ComposerExtras";
 import { Button, inputCls, Toggle, cx } from "../primitives";
 import { useBudget, when } from "../UsagePill";
+import { Lifetime } from "./Lifetime";
 import { NumberInput, Row } from "./parts";
 
 function Meter({ l }: { l: Limit }) {
@@ -42,13 +44,14 @@ export function UsageTab() {
       connectedProviders(providers).flatMap((p) =>
         modelListFor(kindOf(p), providers[p])
           .filter((m) => isAffordable(priceFor(m.id, providers[p]?.livePrices), budget))
-          .map((m) => ({ p, id: m.id, label: `${prettyModel(m.id)} (${shortOf(p, providers[p])}, ${formatPrice(priceFor(m.id, providers[p]?.livePrices))})` }))
+          .map((m) => ({ p, id: m.id, label: `${formatModelDisplayName(m.id)} (${shortOf(p, providers[p])}, ${formatPrice(priceFor(m.id, providers[p]?.livePrices))})` }))
       ),
     [providers, budget]
   );
   const to = handoff.to ? `${handoff.to.provider}\n${handoff.to.model}` : "";
   return (
     <div className="space-y-6 p-6">
+      <Lifetime />
       <Row title="Budget" desc="How much you want to spend on AI requests. Spark adds up what each one costs from the model's price; it never looks at your bank or provider account.">
         <NumberInput label="Budget in dollars" prefix="$" value={budget.amount} placeholder="No limit" onCommit={(v) => set({ amount: v })} />
       </Row>
@@ -124,7 +127,7 @@ export function UsageTab() {
               className={cx(inputCls, "max-w-[460px]")}
             >
               <option value="">Automatic: the best cheap model you've set up</option>
-              {handoff.to && !cheap.some((c) => `${c.p}\n${c.id}` === to) && <option value={to}>{prettyModel(handoff.to.model)}</option>}
+              {handoff.to && !cheap.some((c) => `${c.p}\n${c.id}` === to) && <option value={to}>{formatModelDisplayName(handoff.to.model)}</option>}
               {cheap.map((c) => (
                 <option key={`${c.p}:${c.id}`} value={`${c.p}\n${c.id}`}>
                   {c.label}
@@ -145,8 +148,7 @@ export function UsageTab() {
 function Alerts() {
   const alerts = useStore((s) => s.settings.alerts);
   const setAlerts = useStore((s) => s.setAlerts);
-  const ledger = useStore((s) => s.ledger);
-  const lifetime = ledger.reduce((n, e) => n + (e.cost ?? 0), 0);
+  const lifetime = useLifetime((s) => totalCost(allOf(s)));
   const perm = notificationPermission();
   return (
     <>
@@ -156,7 +158,7 @@ function Alerts() {
       <Row title="Tell me when a conversation costs more than" desc="Everything spent in it so far.">
         <NumberInput label="Alert for a conversation in dollars" prefix="$" value={alerts.session} placeholder="2.00" onCommit={(v) => void setAlerts({ session: v })} />
       </Row>
-      <Row title="Tell me when I've spent more than" desc={`Everything ever spent ${HERE}: ${formatUsd(lifetime)} so far.`}>
+      <Row title="Tell me when I've spent more than" desc={`Everything ever spent: ${formatUsd(lifetime)} so far.`}>
         <NumberInput label="Alert for everything in dollars" prefix="$" value={alerts.lifetime} placeholder="10.00" onCommit={(v) => void setAlerts({ lifetime: v })} />
       </Row>
       <p className="text-[12px] text-faint">

@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import readline from "node:readline";
 import { PassThrough } from "node:stream";
+import { mention, mentionAt } from "@/core/workspace/mentions";
 import tty from "node:tty";
 
 const out = process.stdout;
@@ -250,16 +251,25 @@ const PASTED = "↵";
 let asking: readline.Interface | null = null;
 
 /** something happened while the user is typing: it goes above what they type */
-export function interject(text: string): void {
+export function interject(text: string, close = false): void {
   if (!asking) return line(text);
   readline.cursorTo(out, 0);
   readline.clearScreenDown(out);
-  out.write(`${text}\n\n`);
+  out.write(`${text}\n${close ? "" : "\n"}`);
   asking.prompt(true);
 }
 
+interface Ask {
+  history?: string[];
+  complete?: (line: string) => string[];
+  /** files and folders for what was typed after an @ */
+  files?: (query: string) => string[];
+  /** already typed */
+  initial?: string;
+}
+
 /** one line of input; null when the user is done (Ctrl+C, Ctrl+D) */
-export function askLine(prompt: string, opts: { history?: string[]; complete?: (line: string) => string[] } = {}): Promise<string | null> {
+export function askLine(prompt: string, opts: Ask = {}): Promise<string | null> {
   if (!atStart) line();
   return new Promise((resolve) => {
     const input = new PassThrough();
@@ -267,13 +277,34 @@ export function askLine(prompt: string, opts: { history?: string[]; complete?: (
       // a pasted text with several lines is one message
       input.write(k.length > 1 && /[\r\n]./s.test(k) ? k.replace(/[\r\n]+$/, "").replace(/\r\n?|\n/g, PASTED) : k);
     });
+    // Tab after an @: the best match, and the others with more Tabs
+    let round: { hits: string[]; n: number; put: string } | null = null;
+    const complete = (l: string): [string[], string] => {
+      const again = round && l.endsWith(round.put) ? round : null;
+      const m = again || !opts.files ? null : mentionAt(l, l.length);
+      if (!again && !m) return [opts.complete?.(l) ?? [], l];
+      const hits = again?.hits ?? opts.files!(m!.query);
+      if (!hits.length) return [[], l];
+      const n = again ? (again.n + 1) % hits.length : 0;
+      const put = hits[n].endsWith("/") ? `@${hits[n]}` : hits.length > 1 ? mention(hits[n]) : `${mention(hits[n])} `;
+      const cut = again ? again.put.length : l.length - m!.start;
+      // one that's complete ends there
+      round = hits.length > 1 ? { hits, n, put } : null;
+      setImmediate(() => {
+        if (asking !== rl) return;
+        if (!again && hits.length > 1) interject(dim(hits.join("  ").slice(0, (out.columns || 80) * 2)), true);
+        for (let i = 0; i < cut; i++) rl.write(null, { name: "backspace" });
+        rl.write(put);
+      });
+      return [[], l];
+    };
     const rl = readline.createInterface({
       input,
       output: out,
       terminal: true,
       history: opts.history ? [...opts.history] : undefined,
       historySize: 200,
-      completer: opts.complete ? (l: string) => [opts.complete!(l), l] : undefined,
+      completer: opts.complete || opts.files ? complete : undefined,
     });
     asking = rl;
     let answer: string | null = null;
@@ -298,6 +329,7 @@ export function askLine(prompt: string, opts: { history?: string[]; complete?: (
       answer = a.replaceAll(PASTED, "\n");
       rl.close();
     });
+    if (opts.initial) rl.write(opts.initial.replace(/\r?\n/g, PASTED));
   });
 }
 

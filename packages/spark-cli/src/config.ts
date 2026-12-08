@@ -11,13 +11,16 @@ import { fileURLToPath } from "node:url";
 import type { CliConfig } from "@/core/cliConfig";
 import type { Effort } from "@/core/effort";
 import { defOf, isValidKey, kindOf, labelOf, modelListFor, type ProviderConfig } from "@/core/providers";
+import { macroOf, type Skill } from "@/core/skills/skills";
 import type { Mode } from "@/core/types";
+import type { Checkpoint } from "@/core/workspace/checkpoints";
 
 export interface Choices {
   provider?: string;
   model?: string;
   mode?: Mode;
   subagents?: boolean;
+  worktrees?: boolean;
   effort?: Effort;
 }
 
@@ -46,7 +49,7 @@ const ENV_KEYS: [vars: string[], provider: string, model: string][] = [
   [["ARENA_API_KEY"], "arena", "coding-router-preview"],
 ];
 
-const HOME = path.join(os.homedir(), ".spark");
+export const HOME = path.join(os.homedir(), ".spark");
 const CHOICES = path.join(HOME, "cli.json");
 const HISTORY = path.join(HOME, "history");
 
@@ -162,6 +165,43 @@ export class Config {
 
   get where(): string {
     return this.source ? (process.env.SPARK_CONFIG ? this.source : "Spark Studio") : this.ready.length ? "environment variables" : "none";
+  }
+}
+
+/** the user's own commands: ~/.spark/commands/*.md */
+export function ownMacros(): Skill[] {
+  const dir = path.join(HOME, "commands");
+  try {
+    return fs
+      .readdirSync(dir)
+      .filter((n) => /\.md$/i.test(n))
+      .slice(0, 100)
+      .map((n) => macroOf(n.replace(/\.md$/i, ""), fs.readFileSync(path.join(dir, n), "utf8"), `~/.spark/commands/${n}`));
+  } catch {
+    return [];
+  }
+}
+
+/* ---------------- what files were before Spark changed them ---------------- */
+
+const CHECKPOINTS = path.join(HOME, "checkpoints");
+const cpFile = (id: string) => path.join(CHECKPOINTS, `${id.replace(/[^\w-]/g, "")}.json`);
+
+export const loadCheckpoints = (id: string): Checkpoint[] => readJson<Checkpoint[]>(cpFile(id)) ?? [];
+
+export function saveCheckpoints(id: string, list: Checkpoint[]): void {
+  try {
+    fs.mkdirSync(CHECKPOINTS, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(cpFile(id), JSON.stringify(list), { mode: 0o600 });
+    // those of the last conversations are enough
+    const old = fs
+      .readdirSync(CHECKPOINTS)
+      .map((n) => ({ f: path.join(CHECKPOINTS, n), at: fs.statSync(path.join(CHECKPOINTS, n)).mtimeMs }))
+      .sort((a, b) => b.at - a.at)
+      .slice(30);
+    for (const o of old) fs.rmSync(o.f, { force: true });
+  } catch {
+    /* undo still works until spark ends */
   }
 }
 

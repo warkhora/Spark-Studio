@@ -1,7 +1,7 @@
 /* Agent Teams: who is on the team, and in which order they work. */
 
 import { useState } from "react";
-import { kindOf, labelOf, modelListFor, prettyModel } from "@/core/providers";
+import { kindOf, labelOf, modelListFor, formatModelDisplayName } from "@/core/providers";
 import { BUDDY_LOGO_ICON, type TeamConfig, type TeamMember } from "@/core/types";
 import { useStore } from "@/state/store";
 import { BuddyAvatar } from "../BrandLogo";
@@ -188,7 +188,7 @@ function MemberModel({ m, onChange }: { m: TeamMember; onChange: (p: Partial<Tea
       ariaLabel="Model"
       searchable
       value={m.provider && m.model ? `${m.provider}|${m.model}` : SAME}
-      placeholder={m.model ? prettyModel(m.model) : "The team's model"}
+      placeholder={m.model ? formatModelDisplayName(m.model) : "The team's model"}
       onChange={(v) => {
         const [provider, ...rest] = v.split("|");
         onChange(v === SAME ? { provider: undefined, model: undefined } : { provider, model: rest.join("|") });

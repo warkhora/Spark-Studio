@@ -110,6 +110,18 @@ export interface SparkDesktop {
   cancelAccountSignIn: () => Promise<void>;
   setBusy: (on: boolean, label?: string) => Promise<void>;
   showWindow: () => Promise<void>;
+  /** the AI browser's window (electron/browser.cjs) */
+  browser: {
+    open: () => Promise<void>;
+    /** close it, and forget cookies and what sites stored */
+    clear: () => Promise<void>;
+    send: (method: string, params?: Record<string, unknown>) => Promise<unknown>;
+    picture: () => Promise<string | null>;
+    watch: (on: boolean, size?: { width: number; height: number }) => Promise<void>;
+    onEvent: (cb: (method: string, params: unknown) => void) => void;
+    onClosed: (cb: () => void) => void;
+    onFrame: (cb: (jpeg: Uint8Array, size: { width: number; height: number }) => void) => () => void;
+  };
   updateState: () => Promise<UpdateState>;
   checkForUpdates: () => Promise<UpdateState>;
   downloadUpdate: () => Promise<UpdateState>;

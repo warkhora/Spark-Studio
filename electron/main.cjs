@@ -28,6 +28,7 @@ const { createSandbox } = require("./sandbox.cjs");
 const { createWatcher } = require("./watch.cjs");
 const { createCli } = require("./cli.cjs");
 const { createUpdates } = require("./update.cjs");
+const { createBrowser } = require("./browser.cjs");
 const { createSessions } = require("./sessions.cjs");
 const { googleSignIn } = require("./google.cjs");
 const { accountSignIn, cancelAccountSignIn } = require("./account.cjs");
@@ -104,6 +105,9 @@ const sandbox = createSandbox({ fetch: (u, o) => net.fetch(u, { ...o, bypassCust
 const watcher = createWatcher((change) => win?.webContents.send("folder:changed", change));
 /** the `spark` terminal command */
 const cli = createCli({ app, root: ROOT, installed: () => prefs.cli, setInstalled: (on) => savePrefs({ cli: on }) });
+
+/** web pages the agent works with */
+const browser = createBrowser({ send: (...a) => win?.webContents.send(...a) });
 
 /** new versions of the app */
 const updates = createUpdates({
@@ -281,6 +285,8 @@ function createWindow({ hidden = false } = {}) {
   });
   win.on("closed", () => {
     watcher.stop();
+    // it would keep the app running
+    browser.close();
     win = null;
   });
   void win.loadURL(`${ORIGIN}/`);
@@ -467,6 +473,12 @@ function setupIpc() {
     tray?.setToolTip(on ? `Spark Studio: ${String(label || "working").slice(0, 80)}` : "Spark Studio");
   });
   handle("window:show", () => showWindow());
+
+  handle("browser:open", () => browser.open());
+  handle("browser:clear", () => browser.clear());
+  handle("browser:send", (method, params) => browser.send(String(method), params));
+  handle("browser:picture", () => browser.picture());
+  handle("browser:watch", (on, size) => browser.watch(on, size));
 
   handle("update:state", () => updates.state());
   handle("update:check", () => updates.check());

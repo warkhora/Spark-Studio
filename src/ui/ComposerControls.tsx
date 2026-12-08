@@ -8,7 +8,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { supportsVision } from "@/core/models";
 import { modelNotes, type ModelNote } from "@/core/modelRank";
 import { formatPrice, priceFor } from "@/core/pricing";
-import { BUILTIN_ORDER, defOf, kindOf, modelListFor, prettyModel, shortOf, type ListedModel } from "@/core/providers";
+import { BUILTIN_ORDER, defOf, kindOf, modelListFor, formatModelDisplayName, shortOf, type ListedModel } from "@/core/providers";
 import type { Mode } from "@/core/types";
 import { diskSupported } from "@/core/workspace/disk";
 import { selectModel, useActiveSession, useSessionDisk, useStore } from "@/state/store";
@@ -128,12 +128,12 @@ export function ModelPill() {
       <button
         disabled={running}
         onClick={() => (open ? close() : setOpen(true))}
-        className={cx(pillCls(open), "max-w-[230px]")}
+        className={cx(pillCls(open), "model-pill max-w-[165px]")}
         title={`${shortOf(provider, cfg)} · ${model || "no model"} — click to change`}
         aria-haspopup="listbox"
         aria-expanded={open}
       >
-        <span className="min-w-0 truncate">{model ? prettyModel(model) : "Choose model"}</span>
+        <span className="min-w-0 truncate">{model ? formatModelDisplayName(model) : "Choose model"}</span>
         <IconChevronDown size={11} className={caretCls(open)} />
       </button>
       <PopoverPanel open={open} role="listbox" origin="bottom right" className="bottom-9 right-0 w-[360px] max-w-[calc(100vw-2rem)]">
@@ -246,7 +246,7 @@ export function SubagentsToggle() {
   if (session.mode === "chat") return null;
   const on = !!session.subagents;
   return (
-    <div className="relative" ref={ref}>
+    <div className="ctl-extra relative" ref={ref}>
     <button
       type="button"
       disabled={running}
@@ -254,9 +254,11 @@ export function SubagentsToggle() {
       data-on={on}
       onClick={() => (set(!on), setTold(!on))}
       className={cx(pillCls(), "search-toggle")}
+      aria-label="Subagents"
       title={on ? "Subagents on: big tasks are split between several agents working at once" : "Subagents off: click to let big tasks be split between several agents"}
     >
-      Subagents
+      <IconUsers size={15} className="ctl-icon" />
+      <span className="ctl-label">Subagents</span>
     </button>
       <PopoverPanel open={told} role="status" className="bottom-9 left-0 w-64 px-3 py-2">
         <p className="text-[12px] leading-relaxed text-muted">Agents working side by side use noticeably more tokens, up to about 3 to 7 times as many on big tasks.</p>
@@ -324,14 +326,16 @@ export function FolderMenu() {
     <div className="relative min-w-0" ref={ref}>
       <button
         onClick={() => setOpen((o) => !o)}
-        className={cx(pillCls(open), "max-w-[150px]")}
+        aria-label={disk.connected ? `Folder: ${disk.name}` : "Folder"}
+        className={cx(pillCls(open), "max-w-[130px]")}
         aria-haspopup="menu"
         aria-expanded={open}
         title={disk.connected ? `This session edits “${disk.name}” directly` : "Connect a local folder to this session"}
       >
         {disk.connected && <span className="size-1.5 flex-none rounded-full bg-ok" />}
-        <span className="min-w-0 truncate">{disk.connected ? disk.name : "Folder"}</span>
-        <IconChevronDown size={11} className={caretCls(open)} />
+        <IconFolder size={15} className="ctl-icon flex-none" />
+        <span className="ctl-label min-w-0 truncate">{disk.connected ? disk.name : "Folder"}</span>
+        <IconChevronDown size={11} className={cx("ctl-label", caretCls(open))} />
       </button>
       <PopoverPanel open={open} role="menu" origin="bottom right" className="bottom-9 right-0 w-72 p-1.5">
         {!supported ? (

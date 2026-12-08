@@ -57,13 +57,13 @@ function WhatSyncs({ keys }: { keys: boolean }) {
       <div>
         <dt className="font-medium text-fg">Kept in your account</dt>
         <dd className="text-faint">
-          Your themes and appearance, SparkBuddies, skills, and model and search preferences{keys ? ", plus your API keys, locked with your passphrase" : ""}. SparkBuddies with a schedule arrive paused on
+          Your themes and appearance, SparkBuddies, skills and macros, usage totals, and model and search preferences{keys ? ", plus your API keys, locked with your passphrase" : ""}. SparkBuddies with a schedule arrive paused on
           another computer, so they don't run twice.
         </dd>
       </div>
       <div>
         <dt className="font-medium text-fg">Stays on {THIS}</dt>
-        <dd className="text-faint">Conversations, files, connector sign-ins, permission rules, spending and memory{keys ? "" : ", and your API keys"}.</dd>
+        <dd className="text-faint">Conversations, files, connector sign-ins, permission rules, your budget and memory{keys ? "" : ", and your API keys"}.</dd>
       </div>
     </dl>
   );

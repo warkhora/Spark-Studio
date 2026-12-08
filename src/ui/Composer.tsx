@@ -1,11 +1,15 @@
-import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
 import { supportsVision } from "@/core/models";
 import type { Attachment } from "@/core/types";
 import { desktop } from "@/core/platform";
+import { mention, mentionAt, suggest } from "@/core/workspace/mentions";
+import { useCompose } from "@/state/compose";
+import { useQueue } from "@/state/queue";
 import { selectModel, useActiveSession, useSessionDisk, useStore } from "@/state/store";
 import { FolderMenu, ModelPill, ModePill, SearchToggle, SubagentsToggle } from "./ComposerControls";
+import { ComposerDock, MentionMenu } from "./ComposerDock";
 import { ComparePill, ContextMeter, SlashMenu, useSlashItems, type SlashItem } from "./ComposerExtras";
-import { IconDesktop, IconFile, IconImage, IconPlus, IconSend, IconStop, IconTerminal, IconX } from "./icons";
+import { IconColumns, IconDesktop, IconFile, IconImage, IconPlus, IconSend, IconStop, IconTerminal, IconUsers, IconX } from "./icons";
 import { EffortPill } from "./EffortPill";
 import { ToolsMenu } from "./ToolsMenu";
 import { UsagePill } from "./UsagePill";
@@ -89,6 +93,30 @@ export function Composer() {
   const showSlash = !!slashItems && slashDismissed !== text;
   useEffect(() => setSlashIdx(0), [text]);
 
+  // @file, @folder
+  const files = useStore((s) => s.files);
+  const [cursor, setCursor] = useState(0);
+  const at = mentionAt(text, cursor);
+  const paths = useMemo(() => (at ? suggest(at.query, Object.keys(files), 9) : []), [at?.query, files]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [mentionIdx, setMentionIdx] = useState(0);
+  const [mentionDismissed, setMentionDismissed] = useState(-1);
+  const showMentions = !!at && paths.length > 0 && mentionDismissed !== at.start;
+  useEffect(() => setMentionIdx(0), [at?.query]);
+  const pickMention = (path: string) => {
+    if (!at) return;
+    // a folder can be looked into further
+    const put = path.endsWith("/") && !/\s/.test(path) ? `@${path}` : `${mention(path)} `;
+    const next = text.slice(0, at.start) + put + text.slice(cursor);
+    const to = at.start + put.length;
+    setText(next);
+    setCursor(to);
+    requestAnimationFrame(() => {
+      ta.current?.focus();
+      ta.current?.setSelectionRange(to, to);
+      setCursor(to);
+    });
+  };
+
   const vision = supportsVision(model, cfg);
 
   useEffect(() => {
@@ -104,6 +132,16 @@ export function Composer() {
 
   useDismiss(menu, menuRef, () => setMenu(false));
 
+  // text from elsewhere (the Browser panel, the builder…)
+  const pending = useCompose((s) => s.pending);
+  useEffect(() => {
+    if (!pending) return;
+    useCompose.getState().take();
+    setText((t) => (pending.replace || !t.trim() ? pending.text : `${t.replace(/\s+$/, "")}
+${pending.text}`));
+    ta.current?.focus();
+  }, [pending]);
+
   const addFiles = async (files: FileList | File[]) => {
     const list = Array.from(files).slice(0, 10);
     const results = await Promise.all(list.map(readAttachment));
@@ -112,9 +150,10 @@ export function Composer() {
     setAtts((a) => [...a, ...ok].slice(0, 10));
   };
 
+  // while Spark works, what's sent waits for its turn
   const submit = () => {
-    if (anyRunning) return;
     if (!text.trim() && !atts.length) return;
+    if (anyRunning && session.buddy && !running) return;
     const t = text;
     const a = atts;
     setText("");
@@ -146,7 +185,12 @@ export function Composer() {
     if (e.dataTransfer.files.length) void addFiles(e.dataTransfer.files);
   };
 
-  const placeholder = compareOn
+  const waits = useQueue((s) => s.items[session.id]?.length);
+  const placeholder = running && !session.buddy
+    ? waits
+      ? "Add another message…"
+      : "Write the next message. It's sent when Spark is done."
+    : compareOn
     ? "Ask both models — answers stream side by side…"
     : session.pendingAsk
     ? "Answer the question above, or type your own reply…"
@@ -155,6 +199,7 @@ export function Composer() {
   return (
     <div className="px-5 pb-3">
       {session.terminal && <TerminalNote />}
+      <ComposerDock sid={session.id} />
       <div
         data-flip
         className={cx(
@@ -196,14 +241,19 @@ export function Composer() {
         )}
 
         {showSlash && slashItems && <SlashMenu items={slashItems} index={Math.min(slashIdx, slashItems.length - 1)} onPick={pickSlash} onHover={setSlashIdx} />}
+        {showMentions && !showSlash && <MentionMenu items={paths} index={Math.min(mentionIdx, paths.length - 1)} onPick={pickMention} onHover={setMentionIdx} />}
 
         <textarea
           ref={ta}
           aria-autocomplete="list"
-          aria-expanded={showSlash}
+          aria-expanded={showSlash || showMentions}
           rows={1}
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            setText(e.target.value);
+            setCursor(e.target.selectionStart);
+          }}
+          onSelect={(e) => setCursor(e.currentTarget.selectionStart)}
           onPaste={onPaste}
           onKeyDown={(e) => {
             if (showSlash && slashItems) {
@@ -224,6 +274,23 @@ export function Composer() {
                 return;
               }
             }
+            if (showMentions && !showSlash) {
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                e.preventDefault();
+                setMentionIdx((i) => (Math.min(i, paths.length - 1) + (e.key === "ArrowDown" ? 1 : -1) + paths.length) % paths.length);
+                return;
+              }
+              if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
+                e.preventDefault();
+                pickMention(paths[Math.min(mentionIdx, paths.length - 1)]);
+                return;
+              }
+              if (e.key === "Escape") {
+                e.preventDefault();
+                setMentionDismissed(at!.start);
+                return;
+              }
+            }
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               submit();
@@ -233,8 +300,9 @@ export function Composer() {
           className="block w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[14px] leading-relaxed text-fg placeholder:text-dim outline-none"
         />
 
-        <div className="flex items-end gap-1 px-2 pb-2 pt-1.5">
-          <div className="relative flex-none self-start" ref={menuRef}>
+        {/* one line, always: names are cut short, then words become icons, before anything moves */}
+        <div data-compare={compareOn} className="composer-bar flex flex-nowrap items-center justify-between gap-x-1 px-2 pb-2 pt-1.5">
+          <div className="relative flex-none" ref={menuRef}>
             <button
               onClick={() => setMenu((m) => !m)}
               className={cx("grid size-8 place-items-center rounded-lg text-faint transition-colors duration-200 hover:bg-hover hover:text-fg", menu && "bg-hover text-fg")}
@@ -257,7 +325,7 @@ export function Composer() {
               <MenuItem
                 icon={<IconFile size={15} />}
                 label="Add files"
-                hint="Text files are inlined"
+                hint="From this computer. Type @ for the project's"
                 onClick={() => {
                   fileInput.current?.click();
                   setMenu(false);
@@ -272,33 +340,58 @@ export function Composer() {
                   setMenu(false);
                 }}
               />
+              {/* for these there's no room in a narrow toolbar */}
+              <div className="ctl-moved">
+                <MenuItem
+                  icon={<IconColumns size={15} />}
+                  label="Compare two models"
+                  hint={compareOn ? "On" : "Off"}
+                  onClick={() => {
+                    useStore.getState().setCompareOn(!compareOn);
+                    setMenu(false);
+                  }}
+                />
+                {session.mode !== "chat" && (
+                  <MenuItem
+                    icon={<IconUsers size={15} />}
+                    label="Subagents"
+                    hint={session.subagents ? "On: big tasks are split" : "Off"}
+                    onClick={() => {
+                      useStore.getState().setSubagents(!session.subagents);
+                      setMenu(false);
+                    }}
+                  />
+                )}
+              </div>
             </PopoverPanel>
           </div>
 
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1">
+          <div className={cx("flex flex-nowrap items-center gap-x-1", compareOn ? "min-w-0" : "flex-none")}>
             <ModePill />
             <ComparePill />
             <SubagentsToggle />
             <EffortPill />
             <SearchToggle />
             <ToolsMenu />
-            <div className="ml-auto flex min-w-0 items-center gap-x-1">
-              {!compareOn && <ModelPill />}
-              <FolderMenu />
-              <ContextMeter />
-            </div>
+          </div>
+          <div className="flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-x-1">
+            {!compareOn && <ModelPill />}
+            <FolderMenu />
+            <ContextMeter />
           </div>
 
-          {running ? (
+          {running && (
             <button onClick={stop} className="grid size-8 flex-none place-items-center rounded-lg bg-fg text-bg transition-opacity hover:opacity-90" aria-label="Stop">
               <IconStop size={14} />
             </button>
-          ) : (
+          )}
+          {(!running || !!text.trim() || atts.length > 0) && (
             <button
               onClick={submit}
-              disabled={anyRunning || (!text.trim() && !atts.length)}
+              disabled={(anyRunning && !!session.buddy && !running) || (!text.trim() && !atts.length)}
               className="grid size-8 flex-none place-items-center rounded-lg bg-fg text-bg transition-colors duration-200 hover:opacity-90 disabled:bg-tint/10 disabled:text-dim"
-              aria-label="Send"
+              aria-label={anyRunning ? "Send when Spark is done" : "Send"}
+              title={anyRunning && !session.buddy ? "Send when Spark is done" : undefined}
             >
               <IconSend size={16} />
             </button>

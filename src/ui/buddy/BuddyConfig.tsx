@@ -4,7 +4,7 @@
 import { memo, useMemo, useState } from "react";
 import { CAPABILITY_LABEL, type Capability } from "@/core/agent/executor";
 import { EFFORT_LABEL, type Effort } from "@/core/effort";
-import { kindOf, labelOf, modelListFor, prettyModel, type ProviderKey } from "@/core/providers";
+import { kindOf, labelOf, modelListFor, formatModelDisplayName, type ProviderKey } from "@/core/providers";
 import { discoverProject } from "@/core/skills/skills";
 import { BUDDY_LOGO_ICON, BUDDY_SCHEDULE_MS, type BuddyConfig, type BuddyConnectorScope, type BuddyPerm, type BuddySchedule, type Session } from "@/core/types";
 import { useStore } from "@/state/store";
@@ -160,7 +160,7 @@ function ModelTab({ sid, b }: { sid: string; b: BuddyConfig }) {
             searchable
             allowCustom
             customLabel={(v) => `Use model id “${v}”`}
-            placeholder={models[prov] ? `Default (${prettyModel(models[prov])})` : "Choose a model"}
+            placeholder={models[prov] ? `Default (${formatModelDisplayName(models[prov])})` : "Choose a model"}
             value={b.model ?? ""}
             onChange={(v) => update(sid, { model: v.trim() || undefined })}
             options={options.slice(0, 400).map((m) => ({ value: m.id, label: m.label, text: `${m.label} ${m.id}`, hint: m.id }))}
@@ -184,7 +184,7 @@ function ModelTab({ sid, b }: { sid: string; b: BuddyConfig }) {
       </Field>
       <div className="rounded-xl border border-line px-3.5 py-2.5 text-[12px] text-faint">
         Runs with <span className="text-muted">{prov ? labelOf(prov, providers[prov]) : labelOf(globalProvider, providers[globalProvider])}</span> ·{" "}
-        <span className="font-mono text-muted">{prettyModel(b.model || (prov ? models[prov] ?? "" : models[globalProvider] ?? "")) || "default model"}</span>. Tip: a fast, cheap model is plenty for triage; use a
+        <span className="font-mono text-muted">{formatModelDisplayName(b.model || (prov ? models[prov] ?? "" : models[globalProvider] ?? "")) || "default model"}</span>. Tip: a fast, cheap model is plenty for triage; use a
         flagship model for coding.
       </div>
     </div>

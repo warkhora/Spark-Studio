@@ -30,7 +30,8 @@ import { listMcpTools } from "@/core/connectors/mcp";
 import { buildConnectorTools, connectorPrompt, type ConnectorTool } from "@/core/connectors/registry";
 import { normalizeConnectors, type BridgeStatus, type ConnectorSettings } from "@/core/connectors/types";
 import { completeOnce, streamTurn } from "@/core/llm/client";
-import { discoverProject, matchSkills, skillSlug, skillsPrompt, slashSkill, type Skill } from "@/core/skills/skills";
+import { asidePrompt, ASIDE_SYSTEM } from "@/core/agent/aside";
+import { discoverProject, expandMacro, matchSkills, skillSlug, skillsPrompt, slashSkill, type Skill } from "@/core/skills/skills";
 import { effortSupport, resolveEffort, type Effort } from "@/core/effort";
 import { LlmError } from "@/core/llm/errors";
 import { validateKey, type ValidationResult } from "@/core/llm/validate";
@@ -43,7 +44,7 @@ import {
   labelOf,
   modelListFor,
   newCustomKey,
-  prettyModel,
+  formatModelDisplayName,
   type ProviderConfig,
   type ProviderKey,
 } from "@/core/providers";
@@ -99,17 +100,27 @@ import { treeString, type Files } from "@/core/workspace/vfs";
 import { MOTION_LEVELS, systemMotion, type MotionLevel } from "@/ui/motion";
 import { previewStorageKey } from "@/ui/previewBuild";
 import { probePreview, verifyWork } from "@/ui/previewProbe";
+import { browserTools } from "@/core/browser/tools";
+import { changesSince, changesSinceAny, restore, type FileAccess } from "@/core/workspace/checkpoints";
+import { withMentions } from "@/core/workspace/mentions";
+import { useAside } from "./aside";
+import { checkpointsOf, dropCheckpoints, forgetCheckpoints, loadCheckpoints, noteChange, setCheckpoints, setUndone, useCheckpoints } from "./checkpoints";
+import { useCompose } from "./compose";
+import { useQueue } from "./queue";
+import { getBrowser, useBrowser } from "./browser";
 import { useBuilder } from "./builder";
 import { useTerminal } from "./terminal";
 import { sandboxMode, sceneFrame, useSandbox, type PlaySetup } from "./sandbox";
 import { addSandboxTools, checkScene, isSceneFile } from "./sandboxTools";
 import { SCENE_TOOLS } from "@/core/agent/toolGroups";
+import { buddyPlace, totalCost } from "@/core/lifetime";
+import { allOf, recordUse, seedLifetime, useLifetime } from "./lifetime";
 import { KEYS, load, remove, save } from "./persist";
 
 /* ---------------- types ---------------- */
 
 export type ToolMode = "auto" | "native" | "text";
-export type PanelTab = "files" | "preview" | "artifact";
+export type PanelTab = "files" | "preview" | "artifact" | "browser" | "changes";
 export type { CustomTheme, ThemeId };
 export type SearchMode = "spark" | "provider";
 export type PermLevel = "ask" | "allow";
@@ -282,6 +293,14 @@ interface Actions {
   setTools(names: string[], on: boolean, sid?: string): void;
   // agent
   send(text: string, attachments: Attachment[]): Promise<void>;
+  /** tell the working agent something now; it reads it at its next step */
+  steer(text: string): void;
+  /** go back to before a message: the files, the conversation, or both */
+  rewind(messageId: string, what: "both" | "files" | "chat"): Promise<void>;
+  /** take the last rewind back */
+  redo(): Promise<void>;
+  /** put files back to how they were before this conversation changed them */
+  revertFiles(paths: string[]): Promise<void>;
   stop(): void;
   answerAsk(messageId: string, blockId: string, answers: string[]): void;
   decideApproval(blockId: string, approved: boolean): void;
@@ -399,6 +418,7 @@ const DEFAULT_SETTINGS: Settings = {
     local_system: "ask",
     email_send: "ask",
     drive_write: "ask",
+    browser: "ask",
   },
   alerts: { prompt: null, session: null, lifetime: null, lifetimeNotified: null },
   budget: DEFAULT_BUDGET,
@@ -626,6 +646,36 @@ export const useStore = create<Store>()((set, get) => {
   };
   const patchFiles = (sid: string, fn: (f: Files) => Files) => setFilesOf(sid, fn(filesOf(sid)));
 
+  /** a session's files as they really are: on disk when its folder is connected */
+  const filesAt = (sid: string): FileAccess => ({
+    read: async (path) => (diskOwnedBy(sid) ? ((await readDiskFile(path)) ?? null) : (filesOf(sid)[path]?.content ?? null)),
+    write: async (path, content) => {
+      if (diskOwnedBy(sid)) {
+        const r = await queueWrite(path, content); // disk first …
+        if (!r.ok) return { ok: false, error: r.error };
+      }
+      patchFiles(sid, (f) => ({ ...f, [path]: { content, updatedAt: Date.now() } })); // … then the cache
+      return { ok: true };
+    },
+    remove: async (path) => {
+      if (diskOwnedBy(sid)) {
+        const r = await queueDelete(path);
+        if (!r.ok) return { ok: false, error: r.error };
+      }
+      patchFiles(sid, (f) => omit(f, path));
+      return { ok: true };
+    },
+  });
+  /** the message an answer is to */
+  const promptOf = (sid: string, mid: string): UiMessage | undefined => {
+    const all = get().sessions.find((s) => s.id === sid)?.messages ?? [];
+    const at = all.findIndex((m) => m.id === mid);
+    return all
+      .slice(0, at < 0 ? all.length : at)
+      .reverse()
+      .find((m) => m.role === "user" && !m.told);
+  };
+
   /** make `id` the active session, swapping workspaces (the old one is cached, never shared) */
   const activate = (id: string, extra: Partial<State> = {}) => {
     const st = get();
@@ -666,7 +716,9 @@ export const useStore = create<Store>()((set, get) => {
   const spendAlert = (title: string, body: string, sessionId: string | null) => get().notify({ kind: "spend", title, body, sessionId });
 
   /* ----- the user's budget ----- */
-  const recordSpend = (cost: number | null) => {
+  const recordSpend = (cost: number | null, sid: string, model: string, usage: Usage) => {
+    const at = get().sessions.find((x) => x.id === sid);
+    recordUse({ where: at?.buddy ? buddyPlace(sid) : (at?.mode ?? "chat"), model, usage, cost, name: at?.buddy && { name: at.buddy.name, icon: at.buddy.icon } });
     if (!cost || cost <= 0) return;
     unrecorded.recorded += cost;
     set((s) => ({ spend: addSpend(s.spend, cost, Date.now()) }));
@@ -889,7 +941,7 @@ export const useStore = create<Store>()((set, get) => {
 
     // spend-alert baselines (this prompt adds on top of them)
     const priorSessionCost = session.messages.reduce((n, m) => n + (typeof m.cost === "number" ? m.cost : 0), 0);
-    const priorLifetimeCost = get().ledger.reduce((n, e) => n + (e.cost ?? 0), 0);
+    const priorLifetimeCost = totalCost(allOf(useLifetime.getState()));
     let promptAlerted = false;
     const checkAlerts = (cost: number | null) => {
       if (cost == null) return;
@@ -940,16 +992,22 @@ export const useStore = create<Store>()((set, get) => {
     let subUsage: Usage = emptyUsage();
     let subCost: number | null = 0;
     /** what others spent on this run's behalf */
-    const alsoSpent = (u: Usage, c: number | null) => {
+    const alsoSpent = (u: Usage, c: number | null, by: string) => {
       meter.extra(u, c);
       subUsage = addUsage(subUsage, u);
       subCost = subCost == null || c == null ? null : subCost + c;
-      recordSpend(c);
+      recordSpend(c, sid, by, u);
     };
 
     // this run only ever touches ITS session's workspace (and only its own connected folder),
     // even if the user switches to another conversation while it works
     const diskOn = () => diskOwnedBy(sid);
+    const disk = filesAt(sid);
+    /** so that it can be undone */
+    const remember = async (path: string, before: string | null, after: string | null) => {
+      const p = promptOf(sid, mid);
+      if (p) await noteChange(sid, p.id, p.text ?? "", path, before, after).catch(() => undefined);
+    };
     const probeTarget = () => ({
       session: sid,
       storageKey: previewStorageKey(sid),
@@ -1008,22 +1066,17 @@ export const useStore = create<Store>()((set, get) => {
         return content;
       },
       writeFile: async (path, content) => {
-        if (diskOn()) {
-          const r = await queueWrite(path, content); // disk first …
-          if (!r.ok) return { ok: false, error: r.error };
-          patchFiles(sid, (f) => ({ ...f, [path]: { content, updatedAt: Date.now() } })); // … then the cache
-          return { ok: true, bytes: r.bytes };
-        }
-        patchFiles(sid, (f) => ({ ...f, [path]: { content, updatedAt: Date.now() } }));
+        const before = await disk.read(path).catch(() => null);
+        const r = await disk.write(path, content);
+        if (!r.ok) return r;
+        await remember(path, before, content);
         return { ok: true, bytes: new Blob([content]).size };
       },
       deleteFile: async (path) => {
-        if (diskOn()) {
-          const r = await queueDelete(path);
-          if (!r.ok) return { ok: false, error: r.error };
-        }
-        patchFiles(sid, (f) => omit(f, path));
-        return { ok: true };
+        const before = await disk.read(path).catch(() => null);
+        const r = await disk.remove(path);
+        if (r.ok) await remember(path, before, null);
+        return r;
       },
       makeDir: async (path) => {
         if (diskOn()) return makeDiskDir(path);
@@ -1159,11 +1212,11 @@ export const useStore = create<Store>()((set, get) => {
           signal,
         });
         const c = costOf(priceFor(subModel, cfg.livePrices), r.usage);
-        alsoSpent(r.usage, c);
+        alsoSpent(r.usage, c, subModel);
         return r;
       },
       price,
-      modelLabel: prettyModel(model),
+      modelLabel: formatModelDisplayName(model),
     };
 
     patchMessage(sid, mid, (m) => ({ ...m, status: "streaming", model, provider }));
@@ -1211,6 +1264,34 @@ ${reportOf(runs)}`;
             play,
           })
         : null;
+
+    /* ---- the AI browser ---- */
+    if (desktop && st.settings.webSearch && (!buddy || buddy.connectors.web)) {
+      const sites = new Set<string>();
+      let shown = false;
+      const tools = browserTools({
+        get: () => {
+          // the first time, let the user watch
+          if (!shown && get().activeId === sid && !get().panel) set({ panel: "browser" });
+          shown = true;
+          return getBrowser();
+        },
+        allow: async (what, site, detail) => {
+          if (sites.has(site)) return true;
+          const yes = await host.permit("browser", `${what}: ${site}`, detail, true);
+          if (yes) sites.add(site);
+          return yes;
+        },
+      });
+      for (const t of tools)
+        connectorTools.set(t.spec.name, {
+          ...t,
+          run: async (a, s) => {
+            useBrowser.setState((x) => ({ busy: x.busy + 1 }));
+            return t.run(a, s).finally(() => useBrowser.setState((x) => ({ busy: Math.max(0, x.busy - 1) })));
+          },
+        });
+    }
 
     /* ---- which tools it gets ---- */
     // in a connected folder, commands are the real thing
@@ -1277,8 +1358,8 @@ ${reportOf(runs)}`;
             return { content: "Handed over." };
           },
         });
-      addBlockNow(sid, mid, { id: uid(), type: "notice", tone: "warn", text: `Usage is low: ${money(status.tight!.left)} left. ${prettyModel(model)} is wrapping up${next ? `; ${prettyModel(next.model)} takes over if there's more to do` : ""}.` });
-      return { note: lowNote(status.tight!, next ? prettyModel(next.model) : null, money) };
+      addBlockNow(sid, mid, { id: uid(), type: "notice", tone: "warn", text: `Usage is low: ${money(status.tight!.left)} left. ${formatModelDisplayName(model)} is wrapping up${next ? `; ${formatModelDisplayName(next.model)} takes over if there's more to do` : ""}.` });
+      return { note: lowNote(status.tight!, next ? formatModelDisplayName(next.model) : null, money) };
     };
 
     /* ---- everything the run and its subagents have in common ---- */
@@ -1300,7 +1381,7 @@ ${reportOf(runs)}`;
       diskName: diskOwnedBy(sid) ? get().disk.name : null,
       connectorPrompt: connectorPrompt(regCtx, connList),
       skillsPrompt: skillsPrompt(skills, rules, active),
-      skillsAvailable: skills.length > 0,
+      skillsAvailable: skills.some((x) => !x.macro),
       saveSkill: false,
       livePrompt: sandbox3d ? () => sandbox3d((n) => access.on().has(n)) : undefined,
       access,
@@ -1365,13 +1446,13 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
         planning: !!buddy,
         maxSteps: buddy ? Math.max(8, Math.min(120, buddy.maxSteps || 40)) : undefined,
         excludeTools: canSplit ? ["delegate_task"] : undefined,
-        drainSteering: buddy
-          ? () => {
-              const q = steering.get(sid) ?? [];
-              steering.delete(sid);
-              return q;
-            }
-          : undefined,
+        drainSteering: () => {
+          const q = steering.get(sid) ?? [];
+          steering.delete(sid);
+          // a buddy's are shown as soon as they're sent
+          if (!buddy) q.forEach((text) => showNote(sid, text));
+          return q;
+        },
         verify: mode === "code" || mode === "cowork" ? verify : undefined,
         signal,
         onText: (d) => pushText(sid, mid, "text", d),
@@ -1382,7 +1463,7 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
         beforeStep,
         onStepUsage: (u) => {
           stepUsage = addUsage(stepUsage, u);
-          recordSpend(costOf(price, u));
+          recordSpend(costOf(price, u), sid, model, u);
         },
       });
     } catch (e) {
@@ -1420,7 +1501,7 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
       const totalCost = cost == null || m.cost === null ? null : (m.cost ?? 0) + cost;
       const blocks = [...(m.blocks ?? [])];
       if (outcome.status === "error" && outcome.error) blocks.push({ id: uid(), type: "notice", tone: "error", text: outcome.error });
-      if (takeover) blocks.push({ id: uid(), type: "notice", tone: "info", text: `${prettyModel(model)} handed over to ${prettyModel(takeover.model)} to save usage.` });
+      if (takeover) blocks.push({ id: uid(), type: "notice", tone: "info", text: `${formatModelDisplayName(model)} handed over to ${formatModelDisplayName(takeover.model)} to save usage.` });
       else if (outcome.status === "budget") blocks.push({ id: uid(), type: "notice", tone: "warn", text: `Paused: ${outcome.error}. Everything so far is saved. Change it in Settings, Usage & Budget, then click Resume.` });
       if (outcome.status === "paused")
         blocks.push({ id: uid(), type: "notice", tone: "warn", text: `Paused: ${(outcome.error ?? "the connection was interrupted").replace(/[.\s]+$/, "")}. Everything so far is saved; click Resume to continue.` });
@@ -1462,7 +1543,7 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
     checkAlerts(cost);
     if (takeover) {
       const h = get().sessions.find((x) => x.id === sid)!.history;
-      const turns: ChatMsg[] = [...h, { role: "user", content: handoffMessage(handoff as unknown as Handoff, workSoFar(h).request, prettyModel(model)) }];
+      const turns: ChatMsg[] = [...h, { role: "user", content: handoffMessage(handoff as unknown as Handoff, workSoFar(h).request, formatModelDisplayName(model)) }];
       patchSession(sid, (x) => ({ ...x, history: turns }));
       persistNow();
       return startRun(sid, mid, turns, { ...opts, players: undefined, takeover });
@@ -1478,6 +1559,11 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
       const left = steering.get(sid);
       steering.delete(sid);
       if (left?.length && outcome.status === "done") tickTimeout(() => void get().runBuddy(sid, left.join("\n"), "steer"), 50);
+    }
+    // what it was told too late to read comes next
+    if (!buddy) {
+      for (const text of (steering.get(sid) ?? []).reverse()) useQueue.getState().add(sid, text, [], true);
+      steering.delete(sid);
     }
     persistNow();
     if (outcome.status === "done" || outcome.status === "error" || outcome.status === "paused") {
@@ -1614,7 +1700,7 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
           const dur = performance.now() - started;
           const genSecs = (dur - (ttft ?? 0)) / 1000;
           const cost = costOf(priceFor(slot.model, cfg.livePrices), r.usage);
-          recordSpend(cost);
+          recordSpend(cost, sid, slot.model, r.usage);
           live[i] = {
             ...live[i],
             text: r.text || live[i].text,
@@ -1676,7 +1762,8 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
     const session = activeSession();
     const userMsg: UiMessage = { id: uid(), role: "user", mode: session.mode, createdAt: Date.now(), text: display, attachments };
     const asstMsg: UiMessage = { id: uid(), role: "assistant", mode: session.mode, createdAt: Date.now(), blocks: [], status: "streaming" };
-    const history: ChatMsg[] = [...session.history, { role: "user", content: content || "(see attachments)", attachments }];
+    const history: ChatMsg[] = [...session.history, { role: "user", content: content || "(see attachments)", attachments, mid: userMsg.id }];
+    setUndone(session.id, undefined);
     patchSession(session.id, (s) => ({
       ...s,
       title: s.messages.length ? s.title : (display || attachments[0]?.name || "New session").slice(0, 60),
@@ -1686,6 +1773,42 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
     }));
     await startRun(session.id, asstMsg.id, history, opts);
   }
+
+  /** something the user said while the agent works */
+  const showNote = (sid: string, text: string) => {
+    const note: UiMessage = { id: uid(), role: "user", mode: get().sessions.find((x) => x.id === sid)?.mode ?? "code", createdAt: Date.now(), text, told: true };
+    patchSession(sid, (x) => {
+      // keep the streaming assistant turn last so its output keeps flowing into it
+      const msgs = [...x.messages];
+      const lastIdx = msgs.length - 1;
+      return msgs[lastIdx]?.role === "assistant" ? { ...x, messages: [...msgs.slice(0, lastIdx), note, msgs[lastIdx]] } : { ...x, messages: [...msgs, note] };
+    });
+  };
+
+  /** the agent has to know that its files aren't what it left them as */
+  const tellUndone = (sid: string, paths: string[]) =>
+    patchSession(sid, (x) => (x.history.length ? { ...x, history: [...x.history, { role: "user", content: `[The user undid your changes to: ${paths.slice(0, 40).join(", ")}. Read a file again before you edit it.]` }] } : x));
+
+  /** /btw: answered on the side */
+  const askAside = async (question: string) => {
+    const s = activeSession();
+    const m = resolveModel(s.buddy?.provider, s.buddy?.model, s.effort);
+    if (!m.model || !providerReady(m.key)) return get().toast("Connect a provider and pick a model first.", "error");
+    if (budgetNow().full) return get().toast(`Not asked: ${limitText()}.`, "error");
+    useAside.getState().close();
+    const abort = new AbortController();
+    const started = { sid: s.id, question, text: "", status: "asking" as const };
+    useAside.setState({ aside: started, stop: () => abort.abort() });
+    const show = (patch: { text?: string; status?: "done" | "failed" }) => !abort.signal.aborted && useAside.setState((x) => (x.aside ? { aside: { ...x.aside, ...patch } } : x));
+    let text = "";
+    try {
+      const r = await streamTurn({ ...m, system: ASIDE_SYSTEM, history: [{ role: "user", content: asidePrompt(s.history, question) }], tools: [], webSearch: false, effort: m.effort, signal: abort.signal }, { onText: (d) => show({ text: (text += d) }) });
+      recordSpend(costOf(m.price, r.usage), s.id, m.model, r.usage);
+      show({ text: r.text || text, status: "done" });
+    } catch (e) {
+      show({ text: e instanceof LlmError ? e.friendly : (e as Error).message, status: "failed" });
+    }
+  };
 
   /** the terminal works on this conversation right now */
   const busyInTerminal = () => {
@@ -1710,7 +1833,7 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
       return false;
     }
     if (attachments.some((a) => a.kind === "image") && !supportsVision(model, cfg)) {
-      get().toast(`${prettyModel(model)} can't read images — they'll be described as omitted. Pick a vision model to analyze them.`, "error");
+      get().toast(`${formatModelDisplayName(model)} can't read images — they'll be described as omitted. Pick a vision model to analyze them.`, "error");
     }
     return true;
   };
@@ -1854,28 +1977,32 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
       // steer a working SparkBuddy: shown now, folded into its very next model turn
       if (session.buddy && get().running === session.id && text && !text.startsWith("/")) {
         steering.set(session.id, [...(steering.get(session.id) ?? []), text]);
-        const note: UiMessage = { id: uid(), role: "user", mode: session.mode, createdAt: Date.now(), text };
-        set((st) => ({
-          sessions: st.sessions.map((x) => {
-            if (x.id !== session.id) return x;
-            // keep the streaming assistant turn last so its output keeps flowing into it
-            const msgs = [...x.messages];
-            const lastIdx = msgs.length - 1;
-            return msgs[lastIdx]?.role === "assistant" ? { ...x, messages: [...msgs.slice(0, lastIdx), note, msgs[lastIdx]] } : { ...x, messages: [...msgs, note] };
-          }),
-        }));
+        showNote(session.id, text);
         get().toast(`Steering ${session.buddy.name} — it'll read this on its next step.`, "info");
         return;
       }
-      if (get().running) return get().toast("A task is already running — stop it first.", "error");
+      if (/^\/btw\s/.test(text)) return askAside(text.slice(5).trim());
+      if (text === "/diff") return get().openPanel("changes");
+      if (get().running) {
+        if (session.buddy) return get().toast("A task is already running — stop it first.", "error");
+        // it's sent when that's done
+        return useQueue.getState().add(session.id, raw, attachments);
+      }
 
       // slash commands
+      if (text === "/undo" || text === "/rewind") {
+        const last = [...session.messages].reverse().find((m) => m.role === "user" && !m.told);
+        return last ? get().rewind(last.id, "both") : get().toast("There's nothing to undo.", "info");
+      }
+      if (text === "/redo") return get().redo();
+      if (text === "/btw") return get().toast("Ask something after it: /btw what does this function do?", "info");
+      if (text === "/browser" && desktop) return get().openPanel("browser");
       if (text === "/compact") return get().compact();
       if (text === "/clear") return get().setConfirm("clear");
       if (text === "/new") return get().newSession();
       if (text === "/preview") return get().openPreview();
       if (text === "/help") {
-        get().toast("Commands: /compact · /clear · /compare · /preview · /new · /memory · /usage · /<skill-name>", "info");
+        get().toast("Commands: /diff · /undo · /redo · /btw · /compact · /clear · /compare · /preview · /new · /memory · /usage · /<skill-name>", "info");
         return;
       }
       if (text === "/memory") return get().setModal("settings", "memory");
@@ -1905,6 +2032,9 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
 
       // /skill-name … → run with that skill's instructions active
       const hit = text.startsWith("/") ? slashSkill(skillsFor(session.id, session.mode).skills, text) : null;
+      const io = filesAt(session.id);
+      const mentioned = (t: string) => withMentions(t, Object.keys(filesOf(session.id)), io.read, session.mode !== "chat");
+      if (hit?.skill.macro) return dispatch(text, await mentioned(expandMacro(hit.skill, hit.rest)), attachments);
       if (hit) {
         const content = `[Using skill /${hit.skill.name}]\n${hit.rest || `Run the “${hit.skill.name}” skill.`}`;
         return dispatch(text, content, attachments, { activeSkills: [hit.skill] });
@@ -1913,11 +2043,74 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
         get().toast(`Unknown command ${text} — type / to see commands and skills.`, "error");
         return;
       }
-      await dispatch(text, text, attachments);
+      await dispatch(text, await mentioned(text), attachments);
+    },
+
+    steer: (text) => {
+      const sid = get().running;
+      if (!sid || !text.trim()) return;
+      steering.set(sid, [...(steering.get(sid) ?? []), text.trim()]);
     },
 
     stop: () => {
       controller?.abort();
+    },
+
+    /* ---------- undo ---------- */
+    rewind: async (messageId, what) => {
+      if (get().running) return get().toast("Stop the running task first.", "error");
+      if (busyInTerminal()) return;
+      const s = activeSession();
+      const at = s.messages.findIndex((m) => m.id === messageId && m.role === "user");
+      if (at < 0) return;
+      await loadCheckpoints(s.id);
+      const ids = new Set(s.messages.slice(at).filter((m) => m.role === "user").map((m) => m.id));
+      const list = checkpointsOf(s.id);
+      const r = await restore(what === "chat" ? {} : changesSinceAny(list, ids), filesAt(s.id));
+      if (what !== "chat") dropCheckpoints(s.id, ids);
+      const n = Object.keys(r.done).length;
+      const h = s.history.findIndex((m) => m.role === "user" && m.mid === messageId);
+      const chat = what !== "files" && (h >= 0 || at === 0);
+      setUndone(s.id, { files: r.done, checkpoints: list, chat: chat ? { messages: s.messages, history: s.history } : undefined });
+      if (chat) {
+        patchSession(s.id, (x) => ({ ...x, messages: x.messages.slice(0, at), history: h >= 0 ? x.history.slice(0, h) : [], pendingAsk: undefined, updatedAt: Date.now() }));
+        useCompose.getState().replace(s.messages[at].text ?? "");
+      } else if (n) tellUndone(s.id, Object.keys(r.done));
+      persistNow();
+      const said = [
+        n ? `${n} file${n === 1 ? "" : "s"} put back.` : what === "files" ? "No files to put back." : "",
+        r.skipped.length ? `Left alone, because ${r.skipped.length === 1 ? "it was" : "they were"} changed since: ${r.skipped.slice(0, 3).join(", ")}${r.skipped.length > 3 ? "…" : ""}.` : "",
+        r.failed.length ? `Couldn't write ${r.failed.slice(0, 3).join(", ")}.` : "",
+        what !== "files" && !chat ? "That part of the conversation was compacted, so it stays." : "",
+      ].filter(Boolean);
+      if (said.length) get().toast(said.join(" "), r.failed.length ? "error" : "success");
+    },
+
+    redo: async () => {
+      const s = activeSession();
+      const u = useCheckpoints.getState().undone[s.id];
+      if (get().running || !u) return get().toast("There's nothing to redo.", "info");
+      const r = await restore(u.files, filesAt(s.id));
+      setCheckpoints(s.id, u.checkpoints);
+      setUndone(s.id, undefined);
+      if (u.chat) {
+        patchSession(s.id, (x) => ({ ...x, ...u.chat!, updatedAt: Date.now() }));
+        useCompose.getState().replace("");
+      }
+      persistNow();
+      if (r.skipped.length || r.failed.length) get().toast(`Not redone, because of changes since: ${[...r.skipped, ...r.failed].join(", ")}`, "error");
+    },
+
+    revertFiles: async (paths) => {
+      const s = activeSession();
+      if (get().running === s.id) return get().toast("Stop the running task first.", "error");
+      const all = changesSince(checkpointsOf(s.id));
+      const r = await restore(Object.fromEntries(paths.filter((p) => all[p]).map((p) => [p, all[p]])), filesAt(s.id), true);
+      const last = checkpointsOf(s.id).at(-1);
+      for (const [p, c] of Object.entries(r.done)) if (last) await noteChange(s.id, last.id, last.label, p, c.before, c.after);
+      if (Object.keys(r.done).length) tellUndone(s.id, Object.keys(r.done));
+      if (r.failed.length) get().toast(`Couldn't write ${r.failed.join(", ")}.`, "error");
+      persistNow();
     },
 
     answerAsk: (messageId, blockId, answers) => {
@@ -2009,7 +2202,7 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
         else h.push({ role: "user", content: msg.compare!.prompt || "(see attachments)", attachments: userTurn?.attachments }, reply);
         return { ...s, history: h };
       });
-      get().toast(`Using ${prettyModel(side.model)}'s response — the conversation continues from it.`, "success");
+      get().toast(`Using ${formatModelDisplayName(side.model)}'s response — the conversation continues from it.`, "success");
     },
 
     saveWorkflowAsSkill: () => {
@@ -2207,7 +2400,7 @@ ${context}` : transcript }],
         const saved = Math.max(0, Math.round((before - JSON.stringify(history).length) / 3.8));
         patchSession(session.id, (s) => ({ ...s, history }));
         const price = priceFor(model, cfg.livePrices);
-        recordSpend(costOf(price, r.usage));
+        recordSpend(costOf(price, r.usage), session.id, model, r.usage);
         patchMessage(session.id, mid, (m) => ({
           ...m,
           status: "done",
@@ -2552,6 +2745,8 @@ function purgeSessionData(sid: string) {
   lastSavedFiles.delete(sid);
   remove(fileKey(sid));
   remove(previewStorageKey(sid));
+  forgetCheckpoints(sid);
+  useQueue.getState().forget(sid);
 }
 
 /* ---------------- helpers ---------------- */
@@ -2590,6 +2785,11 @@ function finalTextOf(m: UiMessage | undefined): string {
 
 /** events that arrived while the tab was in the background without OS permission: shown on return */
 const pendingNotices: NotifyEvent[] = [];
+
+seedLifetime(useStore.getState().ledger, (id) => {
+  const b = useStore.getState().sessions.find((s) => s.id === id)?.buddy;
+  return b && { name: b.name, icon: b.icon };
+});
 
 /* ---------------- persistence & lifecycle ---------------- */
 
@@ -2665,6 +2865,22 @@ if (desktop) {
   useStore.subscribe((s, prev) => s.settings !== prev.settings && soon());
   soon();
 }
+
+/* messages that were waiting: the next one goes when the last is answered */
+useStore.subscribe((s, prev) => {
+  if (s.running || (prev.running === s.running && prev.activeId === s.activeId)) return;
+  const sid = s.activeId;
+  if (!useQueue.getState().items[sid]?.length) return;
+  tickTimeout(() => {
+    const now = useStore.getState();
+    const session = now.sessions.find((x) => x.id === sid);
+    const last = session?.messages.at(-1);
+    // after a stop, an error or a question, the user decides
+    if (now.running || now.activeId !== sid || session?.buddy || (last?.role === "assistant" && last.status !== "done")) return;
+    const q = useQueue.getState().next(sid);
+    if (q) void now.send(q.text, q.attachments);
+  }, 60);
+});
 
 /* desktop: while an agent works, keep the computer awake and say so on the tray icon */
 if (desktop)

@@ -10,6 +10,8 @@ export interface AccountUser {
   email: string;
   name: string;
   photo: string;
+  /** when the account was made */
+  created?: number;
   /** signs in with a password (not only Google) */
   password: boolean;
 }

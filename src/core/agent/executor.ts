@@ -44,6 +44,7 @@ export const CAPABILITY_LABEL: Record<Capability, string> = {
   local_system: "Local Bridge: run terminal commands & access files on this computer",
   email_send: "Gmail: send email from your account",
   drive_write: "Google Drive: create files",
+  browser: "AI browser: click and type on websites",
 };
 
 /** capabilities that ask on EVERY call (never cached for the rest of the prompt) */

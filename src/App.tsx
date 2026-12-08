@@ -4,6 +4,7 @@ import { NOTIF_PROMPTED_KEY, notificationsSupported, requestNotifications } from
 import { BuddyPage } from "./ui/buddy/BuddyPage";
 import { ChatArea } from "./ui/chat/ChatArea";
 import { Thread } from "./ui/chat/Thread";
+import { CommandPalette } from "./ui/CommandPalette";
 import { Composer } from "./ui/Composer";
 import { Hud } from "./ui/Hud";
 import { IconX } from "./ui/icons";
@@ -117,6 +118,7 @@ export default function App() {
       <Hud />
       <SettingsModal />
       <UsageModal />
+      <CommandPalette />
       <PublishModal />
       <UpdateModal />
       {setup && <SetupWizard onDone={() => setSetup(false)} />}

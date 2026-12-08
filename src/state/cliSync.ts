@@ -8,6 +8,7 @@ import type { Session, UiMessage } from "@/core/types";
 import { getSyncRoot } from "@/core/workspace/disk";
 import { nativePath } from "@/core/workspace/native";
 import { clearTick, tickTimeout } from "@/core/runtime/clock";
+import { recordUse } from "./lifetime";
 import { useStore } from "./store";
 
 const RECENT = 20;
@@ -44,6 +45,11 @@ function take(list: SharedSession[]) {
             pendingAsk: undefined,
             terminal,
           };
+    // what the terminal used counts too, once: when the figures of a reply first arrive
+    if (next.messages !== mine?.messages)
+      for (const m of s.messages)
+        if (m.role === "assistant" && m.usage && m.model && s.by === "cli" && !s.running && !mine?.messages.find((x) => x.id === m.id)?.usage)
+          recordUse({ where: next.mode, model: m.model, usage: m.usage, cost: m.cost ?? null });
     shown.set(s.id, { session: next, running: false });
     sessions = mine ? sessions.map((x) => (x.id === s.id ? next : x)) : [next, ...sessions];
   }

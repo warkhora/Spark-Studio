@@ -29,6 +29,7 @@ export const CORE_TOOLS: Record<Mode, string[]> = {
 
 const GROUPS: ToolGroup[] = [
   { id: "web", label: "Web research", hint: "search, read pages, inspect a site's design or an image", tools: ["web_search", "fetch_webpage", "inspect_webpage_design", "inspect_image_url"] },
+  { id: "browser", label: "AI browser", hint: "search, open, use and test web pages in a real browser", tools: ["browser_search", "browser_open", "browser_read", "browser_act", "browser_screenshot"] },
   { id: "planning", label: "Planning", hint: "task checklist, plan proposal, cost estimate", tools: ["update_plan", "propose_plan", "estimate_cost", "create_plan", "update_task_status"] },
   { id: "files", label: "More file tools", hint: "multi-edit, move, delete, folders, checks", tools: ["list_files", "diff_edit_file", "move_file", "delete_file", "create_folder", "run_checks"] },
   { id: "preview", label: "Live preview", hint: "console and screenshot of the running page", tools: ["read_preview_console", "capture_preview_screenshot"] },
@@ -47,6 +48,7 @@ const GROUPS: ToolGroup[] = [
 ];
 
 export const SCENE_TOOLS = GROUPS.find((g) => g.id === "3d_sandbox")!.tools;
+export const BROWSER_TOOLS = GROUPS.find((g) => g.id === "browser")!.tools;
 export const SANDBOX_TOOLS = GROUPS.filter((g) => g.locked).flatMap((g) => g.tools);
 const BY_SOURCE = new Set(["github", "google", "supabase"]);
 const LOCKED = new Map(GROUPS.filter((g) => g.locked).flatMap((g) => g.tools.map((t) => [t, g.id] as const)));
