@@ -5,13 +5,14 @@ import { AccountPill } from "./AccountPill";
 import { BrandLogo } from "./BrandLogo";
 import { VersionBadge } from "./UpdateModal";
 import { BuddyList } from "./buddy/BuddyList";
+import { CoworkSide } from "./cowork/CoworkSide";
 import { IconChart, IconChat, IconCode, IconSidebar, IconPlus, IconSearch, IconSettings, IconTerminal, IconTrash, IconUsers } from "./icons";
 import { usePalette } from "./CommandPalette";
 import { switchView } from "./motion";
 import { ConfirmDialog, cx } from "./primitives";
 import { ThemeCards, useThemeList } from "./themes";
 
-const VIEWS: View[] = ["studio", "buddy", "market"];
+const VIEWS: View[] = ["studio", "cowork", "buddy", "market"];
 const MODE_ICON: Record<Mode, typeof IconCode> = { code: IconCode, cowork: IconUsers, chat: IconChat };
 
 function ago(t: number): string {
@@ -48,11 +49,12 @@ export function Sidebar() {
         </button>
       </div>
 
-      {/* top-level views: the Studio (chat, code, cowork), SparkBuddy (agents), the Marketplace */}
-      <div data-view={view} className="view-switch mx-2.5 mb-2.5 grid grid-cols-[56px_1fr_1fr] rounded-lg border border-line bg-bg p-0.5" role="tablist" aria-label="View">
+      {/* top-level views: the Studio (chat, code), Spark Cowork (docs, slides, sheets), SparkBuddy (agents), the Marketplace */}
+      <div data-view={view} className="view-switch mx-2.5 mb-2.5 grid grid-cols-2 rounded-lg border border-line bg-bg p-0.5" role="tablist" aria-label="View">
         {(
           [
             ["studio", "Studio"],
+            ["cowork", "Spark Cowork"],
             ["buddy", "SparkBuddy"],
             ["market", "Marketplace"],
           ] as const
@@ -76,6 +78,8 @@ export function Sidebar() {
       <div className="side-list flex min-h-0 flex-1 flex-col">
       {view === "buddy" ? (
         <BuddyList />
+      ) : view === "cowork" ? (
+        <CoworkSide />
       ) : (
         <>
       <div className="flex gap-1.5 px-2.5 pb-2">
@@ -99,14 +103,14 @@ export function Sidebar() {
 
       <div className="px-4 pt-3 pb-1.5 text-[11px] font-medium uppercase tracking-wider text-dim">Sessions</div>
       <nav className="flex-1 overflow-y-auto px-2.5 pb-3">
-        {sessions.filter((s) => !s.buddy).map((s) => {
+        {sessions.filter((s) => !s.buddy && !s.partner).map((s) => {
           const Icon = s.terminal ? IconTerminal : MODE_ICON[s.mode];
           return (
             <div
               key={s.id}
               className={cx(
                 "group flex items-center gap-2 rounded-lg px-2.5 h-8.5 cursor-pointer transition-colors",
-                s.id === activeId && view !== "market" ? "bg-hover text-fg" : "text-muted hover:bg-hover/60 hover:text-fg"
+                s.id === activeId && view === "studio" ? "bg-hover text-fg" : "text-muted hover:bg-hover/60 hover:text-fg"
               )}
               onClick={() => select(s.id)}
               title={s.terminal?.running ? `${s.title}

@@ -14,7 +14,8 @@ import { AgentsCard } from "./AgentsCard";
 import { ApprovalCard, ArtifactChip, AskCard, Citations, FileRow, NoticeRow, PermissionCard, PlanChecklist, QuestionCard, ReasoningRow, ToolRow } from "./blocks";
 import { Markdown } from "./Markdown";
 
-export function Thread() {
+/** `empty`: what shows before the first message (the mode's welcome by default) */
+export function Thread({ empty }: { empty?: ReactNode } = {}) {
   const session = useActiveSession();
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -61,9 +62,9 @@ export function Thread() {
         top.current = el.scrollTop;
       }}
     >
-      <div ref={content} data-flip className="mx-auto w-full max-w-[760px] px-5 pt-8">
+      <div ref={content} data-flip className={cx("mx-auto w-full max-w-[760px]", empty ? "px-3 pt-4" : "px-5 pt-8")}>
         {session.messages.length === 0 ? (
-          <EmptyState mode={session.mode} />
+          (empty ?? <EmptyState mode={session.mode} />)
         ) : (
           session.messages.map((m, i) =>
             m.role === "user" ? <UserMessage key={m.id} m={m} /> : <AssistantMessage key={m.id} m={m} isLast={i === session.messages.length - 1} prompt={i === session.messages.length - 1 && session.messages[i - 1]?.role === "user" ? session.messages.filter((x) => x.role === "user" && !x.told).at(-1)?.id : undefined} sid={session.id} />

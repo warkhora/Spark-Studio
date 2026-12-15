@@ -89,6 +89,8 @@ export interface SparkDesktop {
   cliShare: (config: unknown) => Promise<void>;
   /** a picture of part of this window */
   capture: (rect: { x: number; y: number; width: number; height: number }) => Promise<string | null>;
+  /** print an export's HTML to a PDF (no scripts run) */
+  coworkPdf?: (html: string, opts: { landscape?: boolean; pageSize?: "A4" | "Letter" | "slide" }) => Promise<Uint8Array>;
   /** conversations from the terminal; changes follow through onSharedSessions */
   sharedSessions: () => Promise<SharedSession[]>;
   /** false: the terminal is busy with it */

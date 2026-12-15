@@ -40,6 +40,7 @@ if (init) {
     cliUninstall: () => ipcRenderer.invoke("cli:uninstall"),
     cliShare: (config) => ipcRenderer.invoke("cli:config", config),
     capture: (rect) => ipcRenderer.invoke("page:capture", rect),
+    coworkPdf: (html, opts) => ipcRenderer.invoke("cowork:pdf", html, opts),
     sharedSessions: () => ipcRenderer.invoke("sessions:list"),
     saveSharedSession: (s) => ipcRenderer.invoke("sessions:save", s),
     removeSharedSession: (id) => ipcRenderer.invoke("sessions:remove", id),

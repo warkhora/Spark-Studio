@@ -102,7 +102,7 @@ function SignedIn({ user }: { user: AccountUser }) {
       {sync === "ask" ? (
         <div className="rounded-xl border border-warn/30 px-4 py-4">
           <div className="text-[13.5px] font-medium">Add what's on {THIS} to this account?</div>
-          <p className="mt-1 text-[12.5px] leading-relaxed text-muted">The themes, SparkBuddies and skills here were last synced with a different account. Nothing is shared until you choose.</p>
+          <p className="mt-1 text-[12.5px] leading-relaxed text-muted">The themes, SparkBuddies, skills and Spark Cowork files here were last synced with a different account. Nothing is shared until you choose.</p>
           <div className="mt-3 flex gap-2">
             <Button variant="primary" size="sm" disabled={busy} onClick={() => act(resumeSync)}>
               Add and sync

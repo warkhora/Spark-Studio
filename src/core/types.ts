@@ -291,6 +291,8 @@ export interface Session {
   terminal?: { cwd: string | null; running: boolean };
   /** set when this session is a SparkBuddy (an autonomous agent with its own config) */
   buddy?: BuddyConfig;
+  /** the Spark Cowork partner: its conversation lives in the Cowork drawer, not the session list */
+  partner?: boolean;
 }
 
 /* ---------------- SparkBuddy (autonomous agents) ---------------- */

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { clearTick, tickInterval } from "./core/runtime/clock";
 import { NOTIF_PROMPTED_KEY, notificationsSupported, requestNotifications } from "./core/runtime/notify";
 import { BuddyPage } from "./ui/buddy/BuddyPage";
@@ -28,6 +28,9 @@ import { UpdateModal } from "./ui/UpdateModal";
 import { startUpdates } from "./state/update";
 import { startCliSync } from "./state/cliSync";
 import { useStore } from "./state/store";
+import { startCowork } from "./state/cowork";
+
+const CoworkPage = lazy(() => import("./ui/cowork/CoworkPage"));
 
 export default function App() {
   const setModal = useStore((s) => s.setModal);
@@ -40,6 +43,8 @@ export default function App() {
   useEffect(startCliSync, []);
   // new versions of the app
   useEffect(startUpdates, []);
+  // Spark Cowork's files (and their sync) load at start, the editors only when opened
+  useEffect(startCowork, []);
 
   // Local Bridge status pill: poll while enabled (cheap GET /info on 127.0.0.1)
   const bridgeOn = useStore((s) => s.settings.connectors.bridge.enabled && !!s.settings.connectors.bridge.token.trim());
@@ -98,6 +103,11 @@ export default function App() {
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <Sidebar />
         <div className="flex min-w-0 flex-1 flex-col">
+        {view === "cowork" ? (
+          <Suspense fallback={<div className="grid flex-1 place-items-center text-[13px] text-faint">Opening Spark Cowork…</div>}>
+            <CoworkPage />
+          </Suspense>
+        ) : (
         <SplitWorkspace>
           {view === "market" ? (
             <MarketPage />
@@ -112,6 +122,7 @@ export default function App() {
             </>
           )}
         </SplitWorkspace>
+        )}
         <TerminalPanel />
         </div>
       </div>

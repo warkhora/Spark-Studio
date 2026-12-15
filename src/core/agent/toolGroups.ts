@@ -7,6 +7,7 @@
 
 import type { ConnectorTool } from "../connectors/registry";
 import type { Mode } from "../types";
+import { COWORK_TOOLS } from "../cowork/toolNames";
 import { toolsForMode, TOOLS, type ToolOptions, type ToolSpec } from "./tools";
 
 export interface ToolGroup {
@@ -19,6 +20,8 @@ export interface ToolGroup {
   needs?: string[];
   /** can't even be called until it's switched on */
   locked?: boolean;
+  /** left out of the system prompt's list (it loads by itself where it's used); discover_tools still finds it */
+  quiet?: boolean;
 }
 
 export const CORE_TOOLS: Record<Mode, string[]> = {
@@ -40,6 +43,7 @@ const GROUPS: ToolGroup[] = [
   { id: "github", label: "GitHub", hint: "repositories, branches, commits, pull requests", tools: [] },
   { id: "google", label: "Gmail & Drive", hint: "the user's mail and Drive files", tools: [] },
   { id: "supabase", label: "Supabase", hint: "the user's database", tools: [] },
+  { id: "spark_cowork", label: "Spark Cowork", hint: "the user's Spark Docs, Slides and Sheets", tools: COWORK_TOOLS, quiet: true },
   { id: "3d_sandbox", label: "3D sandbox", hint: "3D scenes, games and physics", tools: ["set_sandbox_mode", "sandbox_edit", "sandbox_inspect", "sandbox_control", "sandbox_screenshot"], locked: true },
   { id: "asset_studio", label: "3D asset studio", hint: "make detailed 3D models", tools: ["enable_asset_studio", "generate_3d_asset"], needs: ["3d_sandbox"], locked: true },
   { id: "rendering", label: "Ray & path tracing", hint: "realistic light", tools: ["set_render_quality"], needs: ["3d_sandbox"], locked: true },
@@ -130,10 +134,12 @@ export function offeredTools(s: ToolScope, on: ReadonlySet<string>): ToolSpec[] 
 }
 
 /** two lines in the system prompt */
-export const toolHint = (groups: ToolGroup[]): string =>
-  groups.length
+export const toolHint = (all: ToolGroup[]): string => {
+  const groups = all.filter((g) => !g.quiet);
+  return groups.length
     ? `More tools load on demand. When a task needs one, call discover_tools with its group first, e.g. {"enable":["${groups[0].id}"]}; load nothing you won't use.\nGroups: ${groups.map((g) => `${g.id} (${g.hint})`).join("; ")}.`
     : "";
+};
 
 /** what discover_tools answers */
 export function discover(args: Record<string, unknown>, s: ToolScope, enable: (names: string[]) => void, withSchemas: boolean): { content: string; isError?: boolean; summary: string } {

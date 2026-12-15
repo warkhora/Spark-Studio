@@ -113,6 +113,8 @@ import { useTerminal } from "./terminal";
 import { sandboxMode, sceneFrame, useSandbox, type PlaySetup } from "./sandbox";
 import { addSandboxTools, checkScene, isSceneFile } from "./sandboxTools";
 import { SCENE_TOOLS } from "@/core/agent/toolGroups";
+import { coworkContext } from "./cowork";
+import { COWORK_TOOLS } from "@/core/cowork/toolNames";
 import { buddyPlace, totalCost } from "@/core/lifetime";
 import { allOf, recordUse, seedLifetime, useLifetime } from "./lifetime";
 import { KEYS, load, remove, save } from "./persist";
@@ -231,7 +233,7 @@ interface DiskState {
 }
 
 /** what the main area shows */
-export type View = "studio" | "buddy" | "market";
+export type View = "studio" | "buddy" | "market" | "cowork";
 
 interface State {
   settings: Settings;
@@ -363,6 +365,8 @@ interface Actions {
   resetAll(): void;
   // SparkBuddy
   setView(v: State["view"]): void;
+  /** one request without tools, for Spark Cowork's quick actions; throws a readable error */
+  quickAsk(system: string, prompt: string, signal?: AbortSignal): Promise<string>;
   toggleSidebar(): void;
   createBuddy(p?: Partial<BuddyConfig>): void;
   /** turn the active (Cowork) session — context and files — into a SparkBuddy */
@@ -1293,6 +1297,11 @@ ${reportOf(runs)}`;
         });
     }
 
+    /* ---- Spark Cowork: its tools exist in every run, but are sent only once loaded ---- */
+    const cowork = await import("./coworkTools").catch(() => null);
+    if (cowork) for (const t of cowork.coworkTools()) connectorTools.set(t.spec.name, t);
+    const partner = session.partner === true && !!cowork;
+
     /* ---- which tools it gets ---- */
     // in a connected folder, commands are the real thing
     const shell = connectorTools.get("run_local_command");
@@ -1302,6 +1311,8 @@ ${reportOf(runs)}`;
         const on = new Set(get().sessions.find((x) => x.id === sid)?.tools);
         // the user put the builder in 3D
         if (sandbox3d && sandboxMode(sid, filesOf(sid)) === "3d") for (const n of SCENE_TOOLS) on.add(n);
+        // the Cowork partner works in the files from the start
+        if (partner) for (const n of COWORK_TOOLS) on.add(n);
         return on;
       },
       enable: (names) => get().setTools(names, true, sid),
@@ -1383,7 +1394,7 @@ ${reportOf(runs)}`;
       skillsPrompt: skillsPrompt(skills, rules, active),
       skillsAvailable: skills.some((x) => !x.macro),
       saveSkill: false,
-      livePrompt: sandbox3d ? () => sandbox3d((n) => access.on().has(n)) : undefined,
+      livePrompt: partner ? () => coworkContext() : sandbox3d ? () => sandbox3d((n) => access.on().has(n)) : undefined,
       access,
       historyLevel: st.settings.historyLevel,
       beforeStep: atLimit,
@@ -1789,6 +1800,21 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
   const tellUndone = (sid: string, paths: string[]) =>
     patchSession(sid, (x) => (x.history.length ? { ...x, history: [...x.history, { role: "user", content: `[The user undid your changes to: ${paths.slice(0, 40).join(", ")}. Read a file again before you edit it.]` }] } : x));
 
+  /** Spark Cowork's quick actions (rewrite, summarize, translate …): one answer, no tools */
+  const quickAsk = async (system: string, prompt: string, signal?: AbortSignal): Promise<string> => {
+    const s = activeSession();
+    const m = resolveModel(undefined, undefined, s?.effort);
+    if (!m.model || !providerReady(m.key)) throw new Error("Connect a provider and pick a model first.");
+    if (budgetNow().full) throw new Error(`Not asked: ${limitText()}.`);
+    try {
+      const r = await streamTurn({ ...m, system, history: [{ role: "user", content: prompt }], tools: [], webSearch: false, effort: m.effort, signal: signal ?? new AbortController().signal }, {});
+      recordSpend(costOf(m.price, r.usage), s?.id ?? "", m.model, r.usage);
+      return r.text;
+    } catch (e) {
+      throw new Error(e instanceof LlmError ? e.friendly : (e as Error).message);
+    }
+  };
+
   /** /btw: answered on the side */
   const askAside = async (question: string) => {
     const s = activeSession();
@@ -1858,7 +1884,7 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
     modal: null,
     settingsTab: "providers",
     previewNonce: 0,
-    view: load<"studio" | "buddy">("spark.v3.view", "studio") === "buddy" ? "buddy" : "studio",
+    view: ((v) => (v === "buddy" || v === "cowork" ? v : "studio"))(load<string>("spark.v3.view", "studio")),
     sidebar: load<boolean>("spark.v4.sidebar", true) !== false,
     bridge: { state: "off" },
     compareOn: false,
@@ -1928,13 +1954,13 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
     newSession: (mode) => {
       const cur = activeSession();
       // reuse the current session only when it's still a genuinely blank slate
-      if (cur && !cur.buddy && !cur.messages.length && !Object.keys(get().files).length && get().disk.owner !== cur.id) {
+      if (cur && !cur.buddy && !cur.partner && !cur.messages.length && !Object.keys(get().files).length && get().disk.owner !== cur.id) {
         if (mode) patchSession(cur.id, (s) => ({ ...s, mode }));
         if (get().view === "market") set({ view: "studio" });
         return;
       }
       // a brand-new conversation is a blank slate: no files, no folder, no preview state
-      const s = makeSession(mode ?? (cur?.buddy ? "code" : cur?.mode) ?? "code");
+      const s = makeSession(mode ?? (cur?.buddy || cur?.partner ? "code" : cur?.mode) ?? "code");
       const all = [s, ...get().sessions];
       // SparkBuddies are persistent: only regular conversations age out
       const regular = all.filter((x) => !x.buddy);
@@ -2027,7 +2053,7 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
         if (msg && ask) return get().answerAsk(msg.id, ask.id, [text]);
       }
 
-      if (get().compareOn) return runCompare(text, attachments);
+      if (get().compareOn && !session.partner) return runCompare(text, attachments);
       if (!readyToRun(attachments)) return;
 
       // /skill-name … → run with that skill's instructions active
@@ -2549,6 +2575,7 @@ ${context}` : transcript }],
       })),
     restartBudget: () => set({ spend: { ...NO_SPEND, since: Date.now() } }),
     /* ---------- SparkBuddy ---------- */
+    quickAsk,
     setView: (v) => {
       // the Marketplace is somewhere you visit: it has no conversation, and it isn't where you start
       if (v === "market") return set({ view: v, panel: null });
@@ -2561,8 +2588,19 @@ ${context}` : transcript }],
         else set({ view: v });
         return;
       }
-      if (v === "studio" && cur?.buddy) {
-        const r = st.sessions.find((x) => !x.buddy);
+      if (v === "cowork") {
+        // the partner's own conversation, made the first time
+        if (cur?.partner) return set({ view: v });
+        const p = st.sessions.find((x) => x.partner && !x.buddy);
+        if (p) activate(p.id, { view: v });
+        else {
+          const s: Session = { ...makeSession("chat"), title: "Spark Cowork partner", partner: true };
+          activate(s.id, { sessions: [...st.sessions, s], view: v });
+        }
+        return;
+      }
+      if (v === "studio" && (cur?.buddy || cur?.partner)) {
+        const r = st.sessions.find((x) => !x.buddy && !x.partner);
         if (r) activate(r.id, { view: v });
         else {
           const s = makeSession("code");

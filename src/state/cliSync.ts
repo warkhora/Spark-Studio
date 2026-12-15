@@ -58,7 +58,7 @@ function take(list: SharedSession[]) {
 
 /* ---------------- to the terminal ---------------- */
 
-const shareable = (s: Session) => !s.buddy && s.messages.length > 0 && s.history.length > 0;
+const shareable = (s: Session) => !s.buddy && !s.partner && s.messages.length > 0 && s.history.length > 0;
 
 async function give(s: Session) {
   const running = isRunning(s.id);

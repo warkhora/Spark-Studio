@@ -65,7 +65,8 @@ function TerminalNote() {
   );
 }
 
-export function Composer() {
+/** `partner`: the narrow Spark Cowork drawer, with only what makes sense there */
+export function Composer({ partner = false }: { partner?: boolean } = {}) {
   const session = useActiveSession();
   const running = useStore((s) => s.running === s.activeId);
   const anyRunning = useStore((s) => !!s.running);
@@ -194,10 +195,12 @@ ${pending.text}`));
     ? "Ask both models — answers stream side by side…"
     : session.pendingAsk
     ? "Answer the question above, or type your own reply…"
+    : partner
+    ? "Ask your co-creator to write, design or analyze…"
     : { code: "Describe a change, a bug, or something to build…", cowork: "Describe a task to plan and carry out…", chat: "Ask anything — type / for commands and skills" }[session.mode];
 
   return (
-    <div className="px-5 pb-3">
+    <div className={partner ? "px-3 pb-3" : "px-5 pb-3"}>
       {session.terminal && <TerminalNote />}
       <ComposerDock sid={session.id} />
       <div
@@ -331,7 +334,7 @@ ${pending.text}`));
                   setMenu(false);
                 }}
               />
-              <MenuItem
+              {!partner && <MenuItem
                 icon={<IconDesktop size={15} />}
                 label="Open the builder"
                 hint="Websites and 3D scenes, live"
@@ -339,9 +342,9 @@ ${pending.text}`));
                   useStore.getState().openPreview();
                   setMenu(false);
                 }}
-              />
+              />}
               {/* for these there's no room in a narrow toolbar */}
-              <div className="ctl-moved">
+              {!partner && <div className="ctl-moved">
                 <MenuItem
                   icon={<IconColumns size={15} />}
                   label="Compare two models"
@@ -362,21 +365,21 @@ ${pending.text}`));
                     }}
                   />
                 )}
-              </div>
+              </div>}
             </PopoverPanel>
           </div>
 
           <div className={cx("flex flex-nowrap items-center gap-x-1", compareOn ? "min-w-0" : "flex-none")}>
-            <ModePill />
-            <ComparePill />
-            <SubagentsToggle />
+            {!partner && <ModePill />}
+            {!partner && <ComparePill />}
+            {!partner && <SubagentsToggle />}
             <EffortPill />
             <SearchToggle />
-            <ToolsMenu />
+            {!partner && <ToolsMenu />}
           </div>
           <div className="flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-x-1">
-            {!compareOn && <ModelPill />}
-            <FolderMenu />
+            {(!compareOn || partner) && <ModelPill />}
+            {!partner && <FolderMenu />}
             <ContextMeter />
           </div>
 

@@ -345,6 +345,32 @@ function setupPermissions() {
   session.defaultSession.setPermissionCheckHandler((_wc, permission, origin, d) => ok(permission, d.requestingUrl ?? origin, d.isMainFrame && (origin === ORIGIN || origin === `${ORIGIN}/`)));
 }
 
+/* ---------------- Spark Cowork: a document as a PDF ---------------- */
+
+// The export's HTML is printed in a hidden window that runs no scripts, can't navigate, and
+// loads nothing but the page itself, inline images and https images.
+async function coworkPdf(html, opts = {}) {
+  if (typeof html !== "string" || html.length > 60_000_000) throw new Error("bad document");
+  const ses = session.fromPartition("cowork-pdf");
+  if (!ses.__sparkLocked) {
+    ses.__sparkLocked = true;
+    ses.webRequest.onBeforeRequest((d, done) => done({ cancel: !/^(data:|https:)/i.test(d.url) }));
+    ses.setPermissionRequestHandler((_wc, _p, done) => done(false));
+  }
+  const w = new BrowserWindow({ show: false, width: 1280, height: 900, webPreferences: { session: ses, javascript: false, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true } });
+  w.webContents.on("will-navigate", (e) => e.preventDefault());
+  w.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  try {
+    await w.loadURL(`data:text/html;charset=utf-8;base64,${Buffer.from(html, "utf8").toString("base64")}`);
+    const landscape = opts.landscape === true;
+    const size = opts.pageSize === "slide" ? { width: 13.333, height: 7.5 } : opts.pageSize === "Letter" ? "Letter" : "A4";
+    const pdf = await w.webContents.printToPDF({ landscape: landscape && typeof size === "string", printBackground: true, pageSize: size, margins: opts.pageSize === "slide" ? { marginType: "none" } : { marginType: "default" }, displayHeaderFooter: false, preferCSSPageSize: true });
+    return new Uint8Array(pdf);
+  } finally {
+    w.destroy();
+  }
+}
+
 /* ---------------- IPC ---------------- */
 
 function trusted(event) {
@@ -434,6 +460,7 @@ function setupIpc() {
     const image = await win.webContents.capturePage(rect);
     return image.isEmpty() ? null : `data:image/jpeg;base64,${image.toJPEG(88).toString("base64")}`;
   });
+  handle("cowork:pdf", (html, opts) => coworkPdf(html, opts));
   handle("preview:proxy", (key, target, head) => sandbox.proxy(key, target, head));
   handle("cli:status", () => cli.status());
   handle("cli:install", (config) => cli.install(config));

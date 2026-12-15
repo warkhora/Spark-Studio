@@ -424,24 +424,26 @@ body {
   content: "";
   position: absolute;
   z-index: -1;
-  inset: 2px auto 2px 2px;
-  --tab: calc((100% - 60px) / 2);
-  width: var(--tab);
+  left: 2px;
+  top: 2px;
+  height: 28px;
+  width: calc(50% - 2px);
   border-radius: 6px;
   background: var(--color-raised);
   box-shadow: inset 0 0 0 1px var(--color-line);
   transition:
     left 380ms var(--ease-spring),
-    width 380ms var(--ease-spring);
+    top 380ms var(--ease-spring);
 }
-.view-switch[data-view="studio"]::before {
-  width: 56px;
+.view-switch[data-view="cowork"]::before {
+  left: 50%;
 }
 .view-switch[data-view="buddy"]::before {
-  left: 58px;
+  top: 30px;
 }
 .view-switch[data-view="market"]::before {
-  left: calc(58px + var(--tab));
+  left: 50%;
+  top: 30px;
 }
 
 /* ---- the conversation runs on behind the prompt box ---- */

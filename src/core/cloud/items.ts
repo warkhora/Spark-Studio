@@ -12,7 +12,7 @@ import type { ProviderConfig } from "../providers";
 import type { Skill } from "../skills/skills";
 import type { Settings } from "@/state/store";
 
-export type Kind = "theme" | "skill" | "buddy" | "prefs" | "keys";
+export type Kind = "theme" | "skill" | "buddy" | "prefs" | "keys" | "cowork";
 export type Data = Record<string, unknown>;
 export interface Item {
   kind: Kind;
@@ -121,5 +121,19 @@ export function clean(kind: Kind, id: string, data: Data): Data | null {
   if (kind === "buddy") return cleanBuddy(data) as unknown as Data;
   if (kind === "prefs") return cleanPrefs(data) as unknown as Data;
   if (kind === "keys") return cleanKeys(data);
+  if (kind === "cowork") return cleanCowork(data, id);
   return null;
+}
+
+/* ---------------- Spark Cowork: documents, presentations, spreadsheets, and the folder list ---------------- */
+
+/** a Firestore document holds at most 1 MiB: bigger files stay on their computer */
+export const COWORK_MAX = 700_000;
+
+/** checked, not copied: the same object comes back, so it's hashed once */
+function cleanCowork(data: Data, id: string): Data | null {
+  if (id === "_folders") return Array.isArray(data.folders) ? data : null;
+  if (!["doc", "slides", "sheet"].includes(data.kind as string) || typeof data.title !== "string" || !data.data || typeof data.data !== "object") return null;
+  if (!Array.isArray(data.tags) || typeof data.createdAt !== "number" || typeof data.updatedAt !== "number") return null;
+  return data;
 }

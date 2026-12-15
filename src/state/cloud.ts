@@ -29,7 +29,7 @@ import {
 } from "firebase/auth";
 import { collection, doc, getDocsFromServer, onSnapshot, setDoc, waitForPendingWrites, writeBatch, type QuerySnapshot } from "firebase/firestore";
 import { deriveKey, seal, unseal, type KeyState, type Sealed } from "@/core/cloud/crypto";
-import { clean, docIdOf, withKeys, type Data, type Item, type Kind, type SyncedBuddy, type SyncedPrefs, type SyncedProvider } from "@/core/cloud/items";
+import { clean, COWORK_MAX, docIdOf, withKeys, type Data, type Item, type Kind, type SyncedBuddy, type SyncedPrefs, type SyncedProvider } from "@/core/cloud/items";
 import { decide, GONE, hashOf } from "@/core/cloud/merge";
 import { auth, db, emulatorAuthUrl, firebaseConfig } from "@/core/firebase";
 import { desktop } from "@/core/platform";
@@ -40,6 +40,8 @@ import { normalizeLifetime, totalRequests } from "@/core/lifetime";
 import { device, lifetimeFromCloud, lifetimeOf, useLifetime } from "./lifetime";
 import { KEYS, load, remove, save } from "./persist";
 import { persistNow, useStore, type Store } from "./store";
+import { applyRemoteFile, applyRemoteFolders, removeRemoteFile, useCowork } from "./cowork";
+import type { CoworkFile, CoworkFolder } from "@/core/cowork/types";
 
 /* ---------------- sign-in ---------------- */
 
@@ -246,7 +248,10 @@ function listen() {
   const unsubStore = useStore.subscribe(onLocalChange);
   const unsubUse = useLifetime.subscribe(() => ready && sendUsage(15_000));
   const unsubSnap = onSnapshot(items(), { includeMetadataChanges: true }, onRemote, failed);
+  const unsubCowork = useCowork.subscribe((c, p) => (c.files !== p.files || c.folders !== p.folders || c.ready !== p.ready) && onCoworkChange());
   unsubscribe = () => {
+    unsubCowork();
+    if (coworkTimer) clearTimeout(coworkTimer);
     unsubStore();
     unsubUse();
     unsubSnap();
@@ -273,10 +278,42 @@ function localItems(s: Store = useStore.getState()): Map<string, Item> {
   for (const x of s.sessions) if (x.buddy) add("buddy", x.id, x.buddy);
   add("prefs", "prefs", s.settings);
   if (keyState) add("keys", "keys", s.settings);
+  const cw = useCowork.getState();
+  if (cw.ready) {
+    tooBig.clear();
+    for (const f of Object.values(cw.files)) {
+      const data = synced(f);
+      if (data) add("cowork", f.id, data);
+      else tooBig.add(docIdOf("cowork", f.id));
+    }
+    if (cw.folders.length || state.base[docIdOf("cowork", "_folders")]) add("cowork", "_folders", foldersItem(cw.folders));
+  }
   return out;
 }
 
-const versions = () => new Map([...localItems()].map(([id, i]) => [id, hashOf(i.data)]));
+/** Cowork files too big for the account: they stay here, and aren't taken for deleted */
+const tooBig = new Set<string>();
+const projections = new WeakMap<CoworkFile, Data | null>();
+function synced(f: CoworkFile): Data | null {
+  if (projections.has(f)) return projections.get(f)!;
+  const { openedAt: _opened, id: _id, ...rest } = f;
+  const data = JSON.stringify(rest).length > COWORK_MAX ? null : (rest as unknown as Data);
+  projections.set(f, data);
+  return data;
+}
+let lastFolders: { list: CoworkFolder[]; item: Data } | null = null;
+const foldersItem = (list: CoworkFolder[]): Data => {
+  if (lastFolders?.list !== list) lastFolders = { list, item: { folders: list } };
+  return lastFolders.item;
+};
+
+const hashes = new WeakMap<object, string>();
+const hashed = (d: Data) => {
+  let h = hashes.get(d);
+  if (!h) hashes.set(d, (h = hashOf(d)));
+  return h;
+};
+const versions = () => new Map([...localItems()].map(([id, i]) => [id, hashed(i.data)]));
 
 /** cheap enough for every streamed token: did anything that syncs change? */
 function touches(s: Store, p: Store): boolean {
@@ -289,6 +326,21 @@ function touches(s: Store, p: Store): boolean {
 
 function onLocalChange(s: Store, prev: Store) {
   if (applying || !touches(s, prev)) return;
+  localChanged(s.running !== prev.running);
+}
+
+/** Cowork files change with every keystroke: looked at once typing pauses */
+let coworkTimer: ReturnType<typeof setTimeout> | null = null;
+function onCoworkChange() {
+  if (applying) return;
+  if (coworkTimer) clearTimeout(coworkTimer);
+  coworkTimer = setTimeout(() => {
+    coworkTimer = null;
+    if (unsubscribe && !applying) localChanged(false);
+  }, 1500);
+}
+
+function localChanged(runEnded: boolean) {
   const now = versions();
   let changed = false;
   for (const [id, h] of now)
@@ -298,7 +350,7 @@ function onLocalChange(s: Store, prev: Store) {
       changed = true;
     }
   for (const id of seen.keys())
-    if (!now.has(id)) {
+    if (!now.has(id) && !tooBig.has(id)) {
       state.deleted[id] = Date.now();
       delete state.edited[id];
       changed = true;
@@ -306,7 +358,7 @@ function onLocalChange(s: Store, prev: Store) {
   seen = now;
   if (changed) saveState();
   // also after a run ends: changes to a busy SparkBuddy wait for it
-  if (changed || s.running !== prev.running) {
+  if (changed || runEnded) {
     if (pushTimer) clearTimeout(pushTimer);
     pushTimer = setTimeout(reconcile, 1000);
   }
@@ -348,6 +400,10 @@ function apply(kind: Kind, id: string, data: Data): boolean {
   } else if (kind === "keys") {
     const next = (data as { providers: Record<string, SyncedProvider> }).providers;
     patch({ providers: Object.fromEntries(Object.entries(next).map(([k, v]) => [k, withKeys(settings.providers[k], v)])) });
+  } else if (kind === "cowork") {
+    if (!useCowork.getState().ready) return false;
+    if (id === "_folders") applyRemoteFolders((data.folders as CoworkFolder[]) ?? []);
+    else applyRemoteFile({ ...(data as unknown as CoworkFile), id });
   }
   return true;
 }
@@ -359,6 +415,10 @@ function applyDelete(docId: string): boolean {
   if (!item) return true;
   if (item.kind === "theme") st.deleteCustomTheme(item.id as `custom:${string}`);
   else if (item.kind === "skill") st.deleteSkill(item.id);
+  else if (item.kind === "cowork") {
+    if (!useCowork.getState().ready) return false;
+    if (item.id !== "_folders") removeRemoteFile(item.id);
+  }
   else if (item.kind === "buddy") {
     if (st.running === item.id) return false;
     const s = st.sessions.find((x) => x.id === item.id)!;
@@ -372,14 +432,20 @@ function applyDelete(docId: string): boolean {
 
 /* ---------------- the account's side ---------------- */
 
+const parsed = new Map<string, Remote>();
 function parse(raw: Data): Remote | null {
   const kind = raw.kind as Kind;
   const id = raw.id;
-  if (typeof id !== "string" || !["theme", "skill", "buddy", "prefs"].includes(kind)) return null;
+  if (typeof id !== "string" || !["theme", "skill", "buddy", "prefs", "cowork"].includes(kind)) return null;
   const at = Number(raw.at) || 0;
   if (raw.deleted) return { kind, id, data: null, hash: GONE, at };
+  // a big document that hasn't changed since the last snapshot isn't worked out again
+  const known = kind === "cowork" ? parsed.get(id) : undefined;
+  if (known && known.at === at) return known;
   const data = clean(kind, id, (raw.data ?? {}) as Data);
-  return data && { kind, id, data, hash: hashOf(data), at };
+  const r = data && { kind, id, data, hash: hashOf(data), at };
+  if (r && kind === "cowork") parsed.set(id, r);
+  return r;
 }
 
 function confirm(id: string, hash: string) {
@@ -482,7 +548,7 @@ let sentUses = -1;
 
 /* ---------------- merge ---------------- */
 
-const ORDER: Kind[] = ["theme", "skill", "buddy", "prefs", "keys"];
+const ORDER: Kind[] = ["theme", "skill", "buddy", "prefs", "keys", "cowork"];
 const newId = (kind: Kind) => (kind === "theme" ? "custom:" : "") + crypto.randomUUID().replace(/-/g, "").slice(0, 12);
 
 function reconcile(): void {
@@ -505,7 +571,7 @@ function reconcile(): void {
     if (docId === "keys" && !keyState) continue;
     const item = local.get(docId);
     const r = remotes.get(docId);
-    const hash = item ? hashOf(item.data) : null;
+    const hash = item ? hashed(item.data) : null;
     const push = () => item && sent.get(docId) !== hash && pushes.push({ docId, item, kind: item.kind, id: item.id, hash: hash! });
     switch (decide({ local: hash, remote: r?.hash, base: state.base[docId], editedAt: state.edited[docId], deletedAt: state.deleted[docId], remoteAt: r?.at })) {
       case "forget":
@@ -527,7 +593,7 @@ function reconcile(): void {
         drops.push(docId);
         break;
       case "both":
-        if (r!.kind === "prefs") pulls.push({ docId, r: r! });
+        if (r!.kind === "prefs" || (r!.kind === "cowork" && r!.id === "_folders")) pulls.push({ docId, r: r! });
         else if (r!.kind === "keys") {
           // unlocking the account's keys here: they win, and providers only this computer has are added
           const mine = (item!.data as { providers: Data }).providers;
@@ -544,7 +610,8 @@ function reconcile(): void {
     try {
       pulls.sort((a, b) => ORDER.indexOf(a.r.kind) - ORDER.indexOf(b.r.kind));
       for (const { docId, r } of pulls) if (apply(r.kind, r.id, r.data!)) settle(docId, r.hash);
-      for (const r of copies) apply(r.kind, newId(r.kind), { ...r.data!, name: `${String(r.data!.name)} (from your account)`.slice(0, 200) });
+      for (const r of copies)
+        apply(r.kind, newId(r.kind), r.kind === "cowork" ? { ...r.data!, title: `${String(r.data!.title)} (from your account)`.slice(0, 200) } : { ...r.data!, name: `${String(r.data!.name)} (from your account)`.slice(0, 200) });
       for (const docId of drops) if (applyDelete(docId)) settle(docId, GONE);
     } finally {
       applying = false;
