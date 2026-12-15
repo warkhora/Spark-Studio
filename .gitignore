@@ -13,3 +13,5 @@ graphify-out
 # server-only keys: shipped to Vercel in the deploy ZIP, never committed
 server-secrets
 electron/server
+
+.env*
