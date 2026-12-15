@@ -1,7 +1,7 @@
 /* Undoing one step of the action feed: what that step changed goes back, as long as nobody
    changed it again since. Edits made after it, to other blocks, slides or cells, stay. */
 
-import type { BookData, CoworkData, CoworkKind, DeckData, DocData, Sheet } from "./types";
+import type { BookData, CanvasData, CoworkData, CoworkKind, DeckData, DocData, MailData, MotionData, Sheet } from "./types";
 
 const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
 
@@ -101,6 +101,38 @@ export function revertStep(kind: CoworkKind, cur: CoworkData, before: CoworkData
     const out: DeckData = { ...c, slides: slides.list };
     let kept = slides.kept;
     kept += field(out, c, b, a, "theme") + field(out, c, b, a, "palette");
+    return { data: out, kept };
+  }
+  if (kind === "motion") {
+    const c = cur as MotionData;
+    const b = before as MotionData;
+    const a = after as MotionData;
+    const layers = revertList(c.layers, b.layers, a.layers);
+    const out: MotionData = { ...c, layers: layers.list };
+    let kept = layers.kept;
+    for (const k of ["w", "h", "fps", "duration", "bg", "loop"] as const) kept += field(out, c, b, a, k);
+    return { data: out, kept };
+  }
+  if (kind === "mail") {
+    const c = cur as MailData;
+    const b = before as MailData;
+    const a = after as MailData;
+    const threads = revertList(c.threads, b.threads, a.threads);
+    const drafts = revertList(c.drafts, b.drafts, a.drafts);
+    const contacts = revertList(c.contacts, b.contacts, a.contacts);
+    const out: MailData = { ...c, threads: threads.list, drafts: drafts.list, contacts: contacts.list };
+    let kept = threads.kept + drafts.kept + contacts.kept;
+    for (const k of ["labels", "signature", "me", "source"] as const) kept += field(out, c, b, a, k);
+    return { data: out, kept };
+  }
+  if (kind === "canvas") {
+    const c = cur as CanvasData;
+    const b = before as CanvasData;
+    const a = after as CanvasData;
+    const items = revertList(c.items, b.items, a.items);
+    const links = revertList(c.links, b.links, a.links);
+    const out: CanvasData = { ...c, items: items.list, links: links.list };
+    const kept = items.kept + links.kept + field(out, c, b, a, "bg");
     return { data: out, kept };
   }
   const c = cur as BookData;

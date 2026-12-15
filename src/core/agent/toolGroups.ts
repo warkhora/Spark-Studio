@@ -43,7 +43,7 @@ const GROUPS: ToolGroup[] = [
   { id: "github", label: "GitHub", hint: "repositories, branches, commits, pull requests", tools: [] },
   { id: "google", label: "Gmail & Drive", hint: "the user's mail and Drive files", tools: [] },
   { id: "supabase", label: "Supabase", hint: "the user's database", tools: [] },
-  { id: "spark_cowork", label: "Spark Cowork", hint: "the user's Spark Docs, Slides and Sheets", tools: COWORK_TOOLS, quiet: true },
+  { id: "spark_cowork", label: "Spark Cowork", hint: "the user's Spark Docs, Slides, Sheets, Motion animations, SpeedMail and Canvas boards", tools: COWORK_TOOLS, quiet: true },
   { id: "3d_sandbox", label: "3D sandbox", hint: "3D scenes, games and physics", tools: ["set_sandbox_mode", "sandbox_edit", "sandbox_inspect", "sandbox_control", "sandbox_screenshot"], locked: true },
   { id: "asset_studio", label: "3D asset studio", hint: "make detailed 3D models", tools: ["enable_asset_studio", "generate_3d_asset"], needs: ["3d_sandbox"], locked: true },
   { id: "rendering", label: "Ray & path tracing", hint: "realistic light", tools: ["set_render_quality"], needs: ["3d_sandbox"], locked: true },

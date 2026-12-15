@@ -1,4 +1,4 @@
-/* Spark Cowork: the Hub, the open files as tabs, and the co-creator drawer. */
+/* Spark Cowork: the Hub, the open files as tabs (any of the six apps), and the co-creator drawer. */
 
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { KIND_NAME } from "@/core/cowork/types";
@@ -14,6 +14,9 @@ import "./cowork.css";
 const DocEditor = lazy(() => import("./docs/DocEditor"));
 const SlidesEditor = lazy(() => import("./slides/SlidesEditor"));
 const SheetEditor = lazy(() => import("./sheets/SheetEditor"));
+const MotionEditor = lazy(() => import("./motion/MotionEditor"));
+const MailApp = lazy(() => import("./mail/MailApp"));
+const CanvasEditor = lazy(() => import("./canvas/CanvasEditor"));
 
 export default function CoworkPage() {
   const ready = useCowork((s) => s.ready);
@@ -41,7 +44,19 @@ export default function CoworkPage() {
             <Hub />
           ) : (
             <Suspense fallback={<div className="grid h-full place-items-center text-[13px] text-faint">Loading {KIND_NAME[kind]}…</div>}>
-              {kind === "doc" ? <DocEditor key={active} id={active} /> : kind === "slides" ? <SlidesEditor key={active} id={active} /> : <SheetEditor key={active} id={active} />}
+              {kind === "doc" ? (
+                <DocEditor key={active} id={active} />
+              ) : kind === "slides" ? (
+                <SlidesEditor key={active} id={active} />
+              ) : kind === "motion" ? (
+                <MotionEditor key={active} id={active} />
+              ) : kind === "mail" ? (
+                <MailApp key={active} id={active} />
+              ) : kind === "canvas" ? (
+                <CanvasEditor key={active} id={active} />
+              ) : (
+                <SheetEditor key={active} id={active} />
+              )}
             </Suspense>
           )}
         </div>

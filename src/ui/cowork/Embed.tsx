@@ -1,14 +1,30 @@
 /* A live piece of a Spark Sheet inside a document or a slide: one of its charts, or a range as a table.
-   It reads the sheet as it is now, so it changes when the sheet does. */
+   It reads the sheet as it is now, so it changes when the sheet does. A Spark Motion animation
+   plays here live, frame by frame. */
 
 import { parseRange } from "@/core/cowork/formula";
 import { chartFor, display, sheetByName } from "@/core/cowork/sheets";
-import type { BookData, Embed } from "@/core/cowork/types";
+import type { BookData, Embed, MotionData } from "@/core/cowork/types";
 import { openFile, useCowork } from "@/state/cowork";
 import { Chart, type ChartColors } from "./Chart";
+import { MotionPlayer } from "./motion/Player";
 
 export function EmbedView({ embed, width, height, colors, font, onOpen = true }: { embed: Embed; width: number; height: number; colors: ChartColors; font?: string; onOpen?: boolean }) {
   const f = useCowork((s) => s.files[embed.file]);
+  if (f?.kind === "motion") {
+    const m = f.data as MotionData;
+    // small copies (thumbnails) hold still; the rest play
+    return (
+      <div className="relative overflow-hidden rounded-md" style={{ width, height }}>
+        <MotionPlayer data={m} width={width} height={height} playing={width >= 220} />
+        {onOpen && (
+          <button onClick={() => openFile(f.id)} className="cw-embed-link" title={`Open ${f.title}`}>
+            {f.title}
+          </button>
+        )}
+      </div>
+    );
+  }
   if (!f || f.kind !== "sheet")
     return (
       <div className="grid h-full place-items-center rounded-lg border border-dashed text-[12px]" style={{ width, height, borderColor: colors.grid, color: colors.muted }}>

@@ -89,7 +89,46 @@ const SHARED_CSS = `
 
 /* ---------------- export ---------------- */
 
+/** a file as one attachment, in the format that suits it best */
+export async function exportBlob(f: CoworkFile): Promise<{ blob: Blob; name: string }> {
+  if (f.kind === "doc") return { blob: await docx(f.title, f.data), name: fileName(f.title, "docx") };
+  if (f.kind === "sheet") return { blob: await xlsx(f.data), name: fileName(f.title, "xlsx") };
+  if (f.kind === "slides") {
+    if (desktop?.coworkPdf) {
+      const bytes = await desktop.coworkPdf(deckHtml(f.title, f.data), { pageSize: "slide" });
+      return { blob: new Blob([bytes as BlobPart], { type: "application/pdf" }), name: fileName(f.title, "pdf") };
+    }
+    return { blob: await slideImages(f.data), name: fileName(f.title, "zip") };
+  }
+  if (f.kind === "motion") return { blob: await (await import("./motion/Player")).renderGif(f.data), name: fileName(f.title, "gif") };
+  if (f.kind === "canvas") return { blob: await (await import("./canvas/svg")).boardPng(f.data), name: fileName(f.title, "png") };
+  const md = f.data.threads.map((t) => `## ${t.subject}`).join("\n");
+  return { blob: new Blob([md], { type: "text/markdown" }), name: fileName(f.title, "md") };
+}
+
 export async function exportFile(f: CoworkFile, fmt: string, sheetId?: string): Promise<void> {
+  if (f.kind === "motion") {
+    const p = await import("./motion/Player");
+    if (fmt === "gif") return download(await p.renderGif(f.data), fileName(f.title, "gif"));
+    return download(await p.recordWebm(f.data), fileName(f.title, "webm"));
+  }
+  if (f.kind === "canvas") {
+    const { boardSvg, boardPng } = await import("./canvas/svg");
+    if (fmt === "md") {
+      const { boardToMarkdown } = await import("@/core/cowork/canvas");
+      const out = boardToMarkdown(f.data.items, f.data.links, f.title);
+      return download(new Blob([`# ${out.title}\n\n${out.markdown}\n`], { type: "text/markdown" }), fileName(f.title, "md"));
+    }
+    if (fmt === "svg") return download(new Blob([boardSvg(f.data)], { type: "image/svg+xml" }), fileName(f.title, "svg"));
+    return download(await boardPng(f.data), fileName(f.title, "png"));
+  }
+  if (f.kind === "mail") {
+    const md = f.data.threads
+      .filter((t) => t.box !== "trash")
+      .map((t) => `## ${t.subject}\n\n${t.messages.map((m) => `**${m.from.name ?? m.from.email}** <${m.from.email}> · ${new Date(m.at).toLocaleString()}\n\n${m.html.replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">")}`).join("\n\n---\n\n")}`)
+      .join("\n\n");
+    return download(new Blob([`# ${f.title}\n\n${md}\n`], { type: "text/markdown" }), fileName(f.title, "md"));
+  }
   if (f.kind === "doc") {
     if (fmt === "md") return download(new Blob([`# ${f.title}\n\n${toMarkdown(f.data.blocks)}`], { type: "text/markdown" }), fileName(f.title, "md"));
     if (fmt === "docx") return download(await docx(f.title, f.data), fileName(f.title, "docx"));
@@ -99,6 +138,7 @@ export async function exportFile(f: CoworkFile, fmt: string, sheetId?: string): 
     if (fmt === "png") return download(await slideImages(f.data), fileName(f.title, "zip"));
     return printPdf(deckHtml(f.title, f.data), fileName(f.title, "pdf"), { pageSize: "slide" });
   }
+  if (f.kind !== "sheet") return;
   const book = f.data;
   if (fmt === "csv") {
     const s = sheetByName(book, sheetId) ?? book.sheets[0];

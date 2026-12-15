@@ -19,6 +19,8 @@ const UPLOAD = "https://www.googleapis.com/upload/drive/v3";
 export const GOOGLE_SCOPES = {
   gmail: ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.compose", "https://www.googleapis.com/auth/gmail.send"],
   drive: ["https://www.googleapis.com/auth/drive.readonly", "https://www.googleapis.com/auth/drive.file"],
+  /** Spark SpeedMail also archives, stars and marks read, which needs modify */
+  mailbox: ["https://www.googleapis.com/auth/gmail.modify", "https://www.googleapis.com/auth/gmail.compose", "https://www.googleapis.com/auth/gmail.send"],
 };
 
 export function tokenUsable(cfg: GoogleConfig): boolean {
@@ -188,6 +190,121 @@ export async function gmailSend(cfg: GoogleConfig, d: MailDraft, signal?: AbortS
     signal
   );
   return `Sent to ${clean(d.to)} — “${d.subject}” (message ${r.id}).`;
+}
+
+/* ---------------- Gmail for Spark SpeedMail: whole threads, labels, archive ---------------- */
+
+export interface GmailMessage {
+  id: string;
+  threadId: string;
+  labelIds: string[];
+  from: string;
+  to: string;
+  cc: string;
+  subject: string;
+  date: number;
+  messageId: string;
+  html: string;
+  text: string;
+  attachments: { name: string; type: string; size: number }[];
+  snippet: string;
+}
+
+function bodyParts(p: GPart | undefined): { html: string; text: string; attachments: GmailMessage["attachments"] } {
+  const attachments: GmailMessage["attachments"] = [];
+  let text = "";
+  let html = "";
+  const walk = (x: GPart | undefined) => {
+    if (!x) return;
+    if (x.filename) attachments.push({ name: x.filename, type: x.mimeType ?? "", size: x.body?.size ?? 0 });
+    else if (x.mimeType === "text/plain" && x.body?.data) text += b64urlDecode(x.body.data);
+    else if (x.mimeType === "text/html" && x.body?.data) html += b64urlDecode(x.body.data);
+    x.parts?.forEach(walk);
+  };
+  walk(p);
+  return { html, text, attachments };
+}
+
+function toMessage(m: GMessage): GmailMessage {
+  const b = bodyParts(m.payload);
+  const d = Date.parse(header(m, "Date"));
+  return {
+    id: m.id,
+    threadId: m.threadId,
+    labelIds: m.labelIds ?? [],
+    from: header(m, "From"),
+    to: header(m, "To"),
+    cc: header(m, "Cc"),
+    subject: header(m, "Subject"),
+    date: Number.isFinite(d) ? d : Date.now(),
+    messageId: header(m, "Message-ID"),
+    html: b.html,
+    text: b.text,
+    attachments: b.attachments,
+    snippet: m.snippet ?? "",
+  };
+}
+
+/** thread ids in a label (INBOX, SENT, DRAFT, STARRED…) or for a search */
+export async function gmailThreadIds(cfg: GoogleConfig, opts: { label?: string; q?: string; max?: number; pageToken?: string }, signal?: AbortSignal): Promise<{ ids: string[]; next?: string }> {
+  const p = new URLSearchParams({ maxResults: String(Math.max(1, Math.min(100, opts.max ?? 30))) });
+  if (opts.label) p.set("labelIds", opts.label);
+  if (opts.q) p.set("q", opts.q);
+  if (opts.pageToken) p.set("pageToken", opts.pageToken);
+  const r = await g<{ threads?: { id: string }[]; nextPageToken?: string }>(cfg, `${GMAIL}/threads?${p}`, {}, signal);
+  return { ids: (r.threads ?? []).map((t) => t.id), next: r.nextPageToken };
+}
+
+export async function gmailThread(cfg: GoogleConfig, id: string, signal?: AbortSignal): Promise<GmailMessage[]> {
+  const r = await g<{ messages?: GMessage[] }>(cfg, `${GMAIL}/threads/${encodeURIComponent(id)}?format=full`, {}, signal);
+  return (r.messages ?? []).map(toMessage);
+}
+
+export async function gmailLabels(cfg: GoogleConfig, signal?: AbortSignal): Promise<{ id: string; name: string; type: string }[]> {
+  const r = await g<{ labels?: { id: string; name: string; type: string }[] }>(cfg, `${GMAIL}/labels`, {}, signal);
+  return r.labels ?? [];
+}
+
+export async function gmailModifyThread(cfg: GoogleConfig, id: string, add: string[], remove: string[], signal?: AbortSignal): Promise<void> {
+  await g(cfg, `${GMAIL}/threads/${encodeURIComponent(id)}/modify`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ addLabelIds: add, removeLabelIds: remove }) }, signal);
+}
+
+export interface RichMail {
+  to: string;
+  cc?: string;
+  subject: string;
+  html: string;
+  text: string;
+  /** keeps the conversation together */
+  threadId?: string;
+  inReplyTo?: string;
+  attachments?: { name: string; type: string; data: Uint8Array }[];
+}
+
+const b64 = (bytes: Uint8Array) => {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin).replace(/.{76}/g, "$&\r\n");
+};
+
+/** a multipart message: text and HTML, with files */
+function mime(d: RichMail): string {
+  const alt = `alt_${Math.random().toString(36).slice(2)}`;
+  const mix = `mix_${Math.random().toString(36).slice(2)}`;
+  const head = [`To: ${clean(d.to)}`, ...(d.cc && clean(d.cc) ? [`Cc: ${clean(d.cc)}`] : []), `Subject: ${hdr(clean(d.subject))}`, "MIME-Version: 1.0"];
+  if (d.inReplyTo) head.push(`In-Reply-To: ${clean(d.inReplyTo)}`, `References: ${clean(d.inReplyTo)}`);
+  const utf8 = (s: string) => b64(new TextEncoder().encode(s));
+  const body = [`--${alt}`, 'Content-Type: text/plain; charset="UTF-8"', "Content-Transfer-Encoding: base64", "", utf8(d.text), `--${alt}`, 'Content-Type: text/html; charset="UTF-8"', "Content-Transfer-Encoding: base64", "", utf8(d.html), `--${alt}--`].join("\r\n");
+  if (!d.attachments?.length) return [...head, `Content-Type: multipart/alternative; boundary="${alt}"`, "", body].join("\r\n");
+  const parts = d.attachments.map((a) => [`--${mix}`, `Content-Type: ${a.type || "application/octet-stream"}; name="${hdr(a.name)}"`, `Content-Disposition: attachment; filename="${hdr(a.name)}"`, "Content-Transfer-Encoding: base64", "", b64(a.data)].join("\r\n"));
+  return [...head, `Content-Type: multipart/mixed; boundary="${mix}"`, "", `--${mix}`, `Content-Type: multipart/alternative; boundary="${alt}"`, "", body, ...parts, `--${mix}--`].join("\r\n");
+}
+
+/** sends what the user wrote; called only from their own Send click */
+export async function gmailSendRich(cfg: GoogleConfig, d: RichMail, signal?: AbortSignal): Promise<{ id: string; threadId: string }> {
+  if (!clean(d.to)) throw new GoogleError("Add a recipient first.");
+  const raw = b64urlEncode(mime(d));
+  return g<{ id: string; threadId: string }>(cfg, `${GMAIL}/messages/send`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ raw, ...(d.threadId ? { threadId: d.threadId } : {}) }) }, signal);
 }
 
 /* ---------------- Drive ---------------- */

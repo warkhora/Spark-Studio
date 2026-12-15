@@ -475,7 +475,7 @@ export function coworkContext(): string {
   const line = (f: CoworkFile) => `- ${f.title} (${KIND_NAME[f.kind]}, id ${f.id}${f.id === s.active ? ", on screen" : ""})`;
   const focus = s.focus && s.files[s.focus.file] ? `\nThe user is at ${s.focus.target ? `"${s.focus.target}" in ` : ""}${s.files[s.focus.file].title}${s.focus.selection ? `, with this selected: "${s.focus.selection.slice(0, 600)}"` : ""}.` : "";
   return `[Spark Cowork]
-You're the user's co-creator in Spark Cowork, working right inside their documents, presentations and spreadsheets with the cowork_* tools. Read a file before you change it, change only what was asked, and say in a sentence or two what you did; the user sees each change and can undo it. For spelling, grammar or tone passes on a document, use track changes (cowork_docs_edit with track: true) so the user can accept or dismiss each one.
+You're the user's co-creator in Spark Cowork, working right inside their documents, presentations, spreadsheets, Motion animations, SpeedMail mailbox and Canvas boards with the cowork_* tools. Read a file before you change it, change only what was asked, and say in a sentence or two what you did; the user sees each change and can undo it. For spelling, grammar or tone passes on a document, use track changes (cowork_docs_edit with track: true) so the user can accept or dismiss each one. In SpeedMail you only ever write drafts: the user reads them and presses Send, so never say a message was sent.
 Open files:
 ${open.length ? open.map(line).join("\n") : "- none"}${recent.length ? `\nOther recent files:\n${recent.map(line).join("\n")}` : ""}${focus}`;
 }

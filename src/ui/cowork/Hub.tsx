@@ -1,16 +1,20 @@
-/* The Spark Cowork Hub: every document, presentation and spreadsheet, with folders, search,
-   tags, stars, recent files and templates. */
+/* The Spark Cowork Hub: every document, presentation, spreadsheet, animation, mailbox and
+   whiteboard, with folders, search, tags, stars, recent files and templates. */
 
-import { useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { blockText } from "@/core/cowork/markdown";
 import { display } from "@/core/cowork/sheets";
 import { templatesOf, type Template } from "@/core/cowork/templates";
-import { KIND_NAME, type BookData, type CoworkFile, type CoworkKind, type DeckData, type DocData } from "@/core/cowork/types";
+import { itemLabel } from "@/core/cowork/canvas";
+import { KIND_NAME, KINDS, type BookData, type CanvasData, type CoworkFile, type CoworkKind, type DeckData, type DocData, type MailData, type MotionData } from "@/core/cowork/types";
 import { createFile, deleteForever, duplicateFile, folderPath, openFile, patchMeta, trashFile, useCowork } from "@/state/cowork";
 import { useStore } from "@/state/store";
 import { IconChevron, IconDownload, IconFolder, IconSearch, IconStar, IconUpload } from "../icons";
 import { ConfirmDialog, cx, PopoverPanel, Segmented, useDismiss } from "../primitives";
 import { KindIcon, KIND_COLOR, KIND_SHORT, timeAgo } from "./kind";
+import { CanvasThumb } from "./canvas/Thumb";
+import { MotionPlayer } from "./motion/Player";
+import { posterTime } from "@/core/cowork/motion";
 import { SlideView } from "./slides/SlideView";
 
 const searchText = new WeakMap<CoworkFile, string>();
@@ -19,6 +23,9 @@ function textOfFile(f: CoworkFile): string {
   if (t !== undefined) return t;
   if (f.kind === "doc") t = (f.data as DocData).blocks.map(blockText).join("\n");
   else if (f.kind === "slides") t = (f.data as DeckData).slides.flatMap((s) => s.elements.map((e) => e.html ?? "")).join(" ").replace(/<[^>]+>/g, " ");
+  else if (f.kind === "motion") t = (f.data as MotionData).layers.map((l) => `${l.name} ${l.text ?? ""} ${(l.labels ?? []).join(" ")}`).join(" ");
+  else if (f.kind === "mail") t = (f.data as MailData).threads.flatMap((th) => [th.subject, ...th.messages.flatMap((m) => [m.from.name ?? "", m.from.email, m.html.replace(/<[^>]+>/g, " ")])]).join(" ").slice(0, 200_000);
+  else if (f.kind === "canvas") t = (f.data as CanvasData).items.map(itemLabel).join(" ");
   else t = (f.data as BookData).sheets.flatMap((s) => Object.values(s.cells).map((c) => c.v)).join(" ");
   t = `${f.title}\n${f.tags.join(" ")}\n${t}`.toLowerCase();
   searchText.set(f, t);
@@ -118,6 +125,9 @@ export function Hub() {
               { value: "doc", label: "Docs" },
               { value: "slides", label: "Slides" },
               { value: "sheet", label: "Sheets" },
+              { value: "motion", label: "Motion" },
+              { value: "mail", label: "Mail" },
+              { value: "canvas", label: "Canvas" },
             ]}
           />
           {tags.length > 0 && (
@@ -180,8 +190,8 @@ function Templates() {
     <section className="mt-6" aria-label="Start from a template">
       <div className="flex items-center gap-3">
         <h2 className="text-[14px] font-medium">Start something</h2>
-        <div className="flex gap-1">
-          {(["doc", "slides", "sheet"] as const).map((k) => (
+        <div className="flex flex-wrap gap-1">
+          {KINDS.map((k) => (
             <button key={k} onClick={() => setKind(k)} className={cx("flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[12px] transition-colors", kind === k ? "bg-hover text-fg" : "text-faint hover:text-muted")}>
               <KindIcon kind={k} size={13} />
               {KIND_SHORT[k]}
@@ -215,6 +225,34 @@ function TemplateCard({ t }: { t: Template }) {
 }
 
 function Preview({ kind, data }: { kind: CoworkKind; data: CoworkFile["data"] }) {
+  if (kind === "motion") {
+    const m = data as MotionData;
+    return (
+      <div className="absolute inset-2 overflow-hidden rounded-md shadow-sm">
+        <MotionStill m={m} />
+      </div>
+    );
+  }
+  if (kind === "canvas") return <CanvasThumb d={data as CanvasData} />;
+  if (kind === "mail") {
+    const d = data as MailData;
+    const list = d.threads.filter((t) => t.box === "inbox").slice(0, 5);
+    return (
+      <div className="absolute inset-x-3 top-2.5 space-y-1 text-[8.5px] leading-[1.35] text-muted">
+        <div className="text-[10px] font-semibold text-fg">{d.source === "gmail" ? "Gmail" : "Spark Mail"} · {d.threads.filter((t) => t.unread && t.box === "inbox").length} unread</div>
+        {list.length ? (
+          list.map((t) => (
+            <div key={t.id} className={cx("flex gap-1.5 truncate", t.unread && "font-semibold text-fg")}>
+              <span className="w-12 flex-none truncate">{t.messages[t.messages.length - 1]?.from.name ?? t.messages[0]?.from.email ?? ""}</span>
+              <span className="truncate">{t.subject}</span>
+            </div>
+          ))
+        ) : (
+          <div className="text-faint">{d.source === "gmail" ? "Connect to load your threads" : "No mail yet"}</div>
+        )}
+      </div>
+    );
+  }
   if (kind === "slides") {
     const d = data as DeckData;
     return d.slides[0] ? (
@@ -252,6 +290,26 @@ function Preview({ kind, data }: { kind: CoworkKind; data: CoworkFile["data"] })
     </div>
   );
 }
+
+/** a still frame, measured to its box */
+function MotionStill({ m }: { m: MotionData }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return (
+    <div ref={ref} className="h-full w-full" style={{ background: m.bg }}>
+      {size.w > 0 && <MotionPlayer data={m} width={size.w} height={size.h} playing={false} time={posterTime(m)} />}
+    </div>
+  );
+}
+
+const EXPORTS: Record<CoworkKind, string[]> = { doc: ["pdf", "docx", "md"], slides: ["pdf", "png"], sheet: ["xlsx", "csv"], motion: ["webm", "gif"], mail: ["md"], canvas: ["png", "svg", "md"] };
 
 function Card({ f }: { f: CoworkFile }) {
   return (
@@ -403,9 +461,9 @@ export function FileMenu({ f, align = "right" }: { f: CoworkFile; align?: "left"
                   Tags…
                 </button>
                 <div className="my-1 h-px bg-line" />
-                {(f.kind === "doc" ? ["pdf", "docx", "md"] : f.kind === "slides" ? ["pdf", "png"] : ["xlsx", "csv"]).map((x) => (
+                {EXPORTS[f.kind].map((x) => (
                   <button key={x} className={item} onClick={() => void exportAs(x)}>
-                    <IconDownload size={13} /> Download .{x === "png" ? "zip of images" : x}
+                    <IconDownload size={13} /> Download {x === "png" && f.kind === "slides" ? ".zip of images" : x === "md" && f.kind === "canvas" ? "outline (.md)" : `.${x}`}
                   </button>
                 ))}
                 <div className="my-1 h-px bg-line" />

@@ -1,10 +1,11 @@
-/* Spark Cowork: documents, presentations and spreadsheets. Plain data, so that it can be stored,
-   synced, undone and edited by the AI in the same way. */
+/* Spark Cowork: documents, presentations, spreadsheets, animations, mail and whiteboards. Plain
+   data, so that it can be stored, synced, undone and edited by the AI in the same way. */
 
-export type CoworkKind = "doc" | "slides" | "sheet";
+export type CoworkKind = "doc" | "slides" | "sheet" | "motion" | "mail" | "canvas";
 
-export const KIND_NAME: Record<CoworkKind, string> = { doc: "Spark Docs", slides: "Spark Slides", sheet: "Spark Sheets" };
-export const KIND_NOUN: Record<CoworkKind, string> = { doc: "document", slides: "presentation", sheet: "spreadsheet" };
+export const KINDS: CoworkKind[] = ["doc", "slides", "sheet", "motion", "mail", "canvas"];
+export const KIND_NAME: Record<CoworkKind, string> = { doc: "Spark Docs", slides: "Spark Slides", sheet: "Spark Sheets", motion: "Spark Motion", mail: "Spark SpeedMail", canvas: "Spark Canvas" };
+export const KIND_NOUN: Record<CoworkKind, string> = { doc: "document", slides: "presentation", sheet: "spreadsheet", motion: "animation", mail: "mailbox", canvas: "whiteboard" };
 
 export interface CoworkFolder {
   id: string;
@@ -27,8 +28,16 @@ export interface CoworkMeta {
   openedAt?: number;
 }
 
-export type CoworkFile = CoworkMeta & ({ kind: "doc"; data: DocData } | { kind: "slides"; data: DeckData } | { kind: "sheet"; data: BookData });
-export type CoworkData = DocData | DeckData | BookData;
+export type CoworkFile = CoworkMeta &
+  (
+    | { kind: "doc"; data: DocData }
+    | { kind: "slides"; data: DeckData }
+    | { kind: "sheet"; data: BookData }
+    | { kind: "motion"; data: MotionData }
+    | { kind: "mail"; data: MailData }
+    | { kind: "canvas"; data: CanvasData }
+  );
+export type CoworkData = DocData | DeckData | BookData | MotionData | MailData | CanvasData;
 
 /* ---------------- Spark Docs ---------------- */
 
@@ -52,7 +61,7 @@ export type BlockType =
   | "embed";
 
 export interface Embed {
-  /** a Spark Sheet */
+  /** a Spark Sheet, or a Spark Motion animation (played live) */
   file: string;
   sheet?: string;
   /** one of its charts… */
@@ -271,6 +280,205 @@ export interface Sheet {
 
 export interface BookData {
   sheets: Sheet[];
+}
+
+/* ---------------- Spark Motion ---------------- */
+
+export type Ease = "linear" | "in" | "out" | "inOut" | "spring" | "bounce";
+export type MotionShape = "rect" | "ellipse" | "triangle" | "star" | "arrow" | "line" | "path" | "text" | "badge" | "counter" | "bars" | "marker" | "group";
+/** what can change over time */
+export type MotionProp = "x" | "y" | "w" | "h" | "rot" | "scale" | "opacity" | "fill" | "stroke" | "path" | "draw" | "value";
+
+export interface Keyframe {
+  /** ms from the start */
+  t: number;
+  v: number | string;
+  /** how it moves from this key to the next */
+  ease?: Ease;
+}
+
+export interface MotionLayer {
+  id: string;
+  name: string;
+  shape: MotionShape;
+  /** a group it sits in */
+  parent?: string;
+  hidden?: boolean;
+  locked?: boolean;
+  /** centre, size and turn in a w × h stage */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rot?: number;
+  scale?: number;
+  opacity?: number;
+  fill?: string;
+  /** a second colour makes the fill a gradient */
+  fill2?: string;
+  stroke?: string;
+  strokeW?: number;
+  radius?: number;
+  shadow?: number;
+  glow?: number;
+  /** text, badge */
+  text?: string;
+  size?: number;
+  weight?: number;
+  font?: "head" | "body" | "mono";
+  color?: string;
+  /** kinetic type: letters, words or lines come in one after another */
+  reveal?: "none" | "letters" | "words" | "lines";
+  /** path: SVG path data in the layer's own w × h box */
+  d?: string;
+  /** counter */
+  from?: number;
+  to?: number;
+  decimals?: number;
+  prefix?: string;
+  suffix?: string;
+  /** bars: values, grown by "draw" */
+  values?: number[];
+  labels?: string[];
+  /** animated values over time */
+  tracks?: Partial<Record<MotionProp, Keyframe[]>>;
+}
+
+export interface MotionData {
+  w: number;
+  h: number;
+  fps: number;
+  /** ms */
+  duration: number;
+  bg: string;
+  loop?: boolean;
+  layers: MotionLayer[];
+}
+
+/* ---------------- Spark SpeedMail ---------------- */
+
+export interface MailAddress {
+  name?: string;
+  email: string;
+}
+
+export interface MailAttachment {
+  name: string;
+  /** a Spark Cowork file, sent as an export */
+  file?: string;
+  size?: number;
+  type?: string;
+}
+
+export interface MailMessage {
+  id: string;
+  from: MailAddress;
+  to: MailAddress[];
+  cc?: MailAddress[];
+  at: number;
+  subject: string;
+  /** small HTML: b, i, u, a, br, lists */
+  html: string;
+  attachments?: MailAttachment[];
+  /** where it came from, for replies */
+  messageId?: string;
+}
+
+export type MailBox = "inbox" | "sent" | "drafts" | "archive" | "trash";
+
+export interface MailThread {
+  id: string;
+  subject: string;
+  box: MailBox;
+  labels: string[];
+  starred?: boolean;
+  unread?: boolean;
+  messages: MailMessage[];
+  /** the id of this thread in Gmail, when it came from there */
+  remote?: string;
+}
+
+export interface MailDraftData {
+  id: string;
+  to: MailAddress[];
+  cc?: MailAddress[];
+  subject: string;
+  html: string;
+  attachments?: MailAttachment[];
+  /** a thread it answers */
+  thread?: string;
+  at: number;
+  /** written by Spark: wait for the user's read before sending */
+  by?: "you" | "spark";
+}
+
+export interface MailContact {
+  id: string;
+  name: string;
+  email: string;
+  company?: string;
+  notes?: string;
+  starred?: boolean;
+}
+
+export interface MailData {
+  /** the address this mailbox writes from */
+  me: MailAddress;
+  /** where real mail comes from: Spark Mail on its own, or a Gmail / IMAP account set up on this computer */
+  source: "spark" | "gmail" | "imap";
+  threads: MailThread[];
+  drafts: MailDraftData[];
+  contacts: MailContact[];
+  labels: string[];
+  signature?: string;
+}
+
+/* ---------------- Spark Canvas ---------------- */
+
+export type CanvasItemKind = "sticky" | "card" | "shape" | "text" | "frame" | "image" | "pen";
+
+export interface CanvasItem {
+  id: string;
+  kind: CanvasItemKind;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** sticky and card colour, shape fill, pen colour */
+  color?: string;
+  /** small HTML (sticky, card, text, shape label); the title of a frame */
+  text?: string;
+  /** card: a heading over the text */
+  title?: string;
+  shape?: "rect" | "round" | "ellipse" | "diamond" | "triangle" | "cylinder" | "hexagon";
+  size?: number;
+  /** pen: points relative to x, y */
+  points?: number[];
+  penW?: number;
+  highlighter?: boolean;
+  src?: string;
+  /** stacking */
+  z?: number;
+  locked?: boolean;
+}
+
+export interface CanvasLink {
+  id: string;
+  from: string;
+  to: string;
+  label?: string;
+  style?: "arrow" | "line" | "dashed" | "both";
+  /** elbows that go around things, or a straight line */
+  route?: "auto" | "straight" | "curve";
+  color?: string;
+}
+
+export interface CanvasData {
+  items: CanvasItem[];
+  links: CanvasLink[];
+  bg?: "dots" | "grid" | "none";
+  /** where the user last looked */
+  view?: { x: number; y: number; zoom: number };
 }
 
 /* ---------------- helpers ---------------- */

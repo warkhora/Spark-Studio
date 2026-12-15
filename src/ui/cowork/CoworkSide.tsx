@@ -1,7 +1,7 @@
 /* The sidebar while in Spark Cowork: new files, places, folders, and what's open. */
 
 import { useState } from "react";
-import type { CoworkKind } from "@/core/cowork/types";
+import { KINDS, type CoworkKind } from "@/core/cowork/types";
 import { closeTab, createFile, createFolder, deleteFolder, openFile, renameFolder, showHub, useCowork, type HubPlace } from "@/state/cowork";
 import { IconClock, IconFolder, IconPlus, IconStar, IconTrash, IconX } from "../icons";
 import { ConfirmDialog, cx } from "../primitives";
@@ -27,7 +27,7 @@ export function CoworkSide() {
     useCowork.setState((s) => ({ hub: { ...s.hub, place, folder, query: "", tag: null } }));
     showHub();
   };
-  const make = (kind: CoworkKind) => createFile(kind, { template: `${kind === "doc" ? "doc" : kind === "slides" ? "slides" : "sheet"}-blank` });
+  const make = (kind: CoworkKind) => createFile(kind, { template: `${kind}-blank` });
 
   const tree = (parent: string | null, depth: number): React.ReactNode =>
     folders
@@ -63,15 +63,15 @@ export function CoworkSide() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="grid grid-cols-3 gap-1.5 px-2.5 pb-2">
-        {(["doc", "slides", "sheet"] as const).map((k) => (
+        {KINDS.map((k) => (
           <button
             key={k}
             onClick={() => make(k)}
-            className="flex h-14 flex-col items-center justify-center gap-1 rounded-lg border border-line-strong text-[11.5px] text-muted transition-colors hover:bg-hover hover:text-fg"
+            className="flex h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-lg border border-line-strong text-[11.5px] text-muted transition-colors hover:bg-hover hover:text-fg"
             title={`New Spark ${KIND_SHORT[k]} file`}
           >
             <KindIcon kind={k} size={18} />
-            {KIND_SHORT[k]}
+            <span className="max-w-full truncate px-1">{KIND_SHORT[k]}</span>
           </button>
         ))}
       </div>

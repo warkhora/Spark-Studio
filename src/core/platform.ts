@@ -91,6 +91,10 @@ export interface SparkDesktop {
   capture: (rect: { x: number; y: number; width: number; height: number }) => Promise<string | null>;
   /** print an export's HTML to a PDF (no scripts run) */
   coworkPdf?: (html: string, opts: { landscape?: boolean; pageSize?: "A4" | "Letter" | "slide" }) => Promise<Uint8Array>;
+  /** Spark SpeedMail: the newest messages of an IMAP folder, read-only; the password stays on this computer */
+  imapFetch?: (c: ImapAccount & { password?: string; remember?: boolean; mailbox?: string; limit?: number }) => Promise<{ ok: true; data: { messages: { uid: string; flags: string[]; raw: string }[]; boxes: string[] } } | { ok: false; error: string }>;
+  imapForget?: (c: ImapAccount) => Promise<void>;
+  imapSaved?: (c: ImapAccount) => Promise<boolean>;
   /** conversations from the terminal; changes follow through onSharedSessions */
   sharedSessions: () => Promise<SharedSession[]>;
   /** false: the terminal is busy with it */
@@ -158,4 +162,10 @@ export function xfetch(url: string, init: RequestInit = {}): Promise<Response> {
     signal: init.signal,
     headers: { "x-spark-page": desktop.pageToken, "x-spark-url": encodeURIComponent(url), "x-spark-headers": encodeURIComponent(JSON.stringify(headers)) },
   });
+}
+
+export interface ImapAccount {
+  host: string;
+  port: number;
+  user: string;
 }

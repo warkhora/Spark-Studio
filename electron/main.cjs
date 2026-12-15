@@ -31,6 +31,7 @@ const { createUpdates } = require("./update.cjs");
 const { createBrowser } = require("./browser.cjs");
 const { createSessions } = require("./sessions.cjs");
 const { googleSignIn } = require("./google.cjs");
+const { createImap } = require("./imap.cjs");
 const { accountSignIn, cancelAccountSignIn } = require("./account.cjs");
 
 const ORIGIN = "app://spark";
@@ -470,10 +471,22 @@ function setupIpc() {
   handle("sessions:save", (s) => shared.save(s));
   handle("sessions:remove", (id) => shared.remove(id));
   handle("sessions:folder", (id) => shared.folder(id));
-  handle("open", (url) => typeof url === "string" && /^https?:/i.test(url) && openOutside(url));
+  handle("open", (url) => typeof url === "string" && /^(https?|mailto):/i.test(url) && openOutside(url));
   handle("folder:reveal", (p) => {
     if (typeof p === "string" && isDir(p)) void shell.openPath(p);
   });
+
+  // Spark SpeedMail's read-only IMAP: answers always come back as { ok, data | error }
+  const imap = createImap();
+  handle("imap:fetch", async (c) => {
+    try {
+      return { ok: true, data: await imap.fetch(c) };
+    } catch (e) {
+      return { ok: false, error: e.message || String(e) };
+    }
+  });
+  handle("imap:forget", (c) => imap.forget(c));
+  handle("imap:saved", (c) => imap.saved(c));
 
   handle("google", async (opts) => {
     try {

@@ -27,6 +27,7 @@ import {
   type Transition,
 } from "@/core/cowork/types";
 import { change, createFile, findFile, openFile, useCowork } from "./cowork";
+import { wave2Tools } from "./coworkTools2";
 
 const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: "object", properties, required });
 const str = (description: string) => ({ type: "string", description });
@@ -891,8 +892,8 @@ function hubTool(): ConnectorTool {
     capability: null,
     spec: {
       name: "cowork_files",
-      description: "List or search the user's Spark Cowork files (documents, presentations, spreadsheets) with their ids, or open one on screen.",
-      parameters: obj({ query: str("Words in the title or tags"), kind: { type: "string", enum: ["doc", "slides", "sheet"] }, open: str("A file id to open") }),
+      description: "List or search the user's Spark Cowork files (documents, presentations, spreadsheets, Motion animations, SpeedMail mailboxes, Canvas boards) with their ids, or open one on screen.",
+      parameters: obj({ query: str("Words in the title or tags"), kind: { type: "string", enum: ["doc", "slides", "sheet", "motion", "mail", "canvas"] }, open: str("A file id to open") }),
     },
     summary: (a) => (s(a, "open") ? "Open a file" : "Look through the files"),
     run: async (a) => {
@@ -916,5 +917,5 @@ function hubTool(): ConnectorTool {
 
 /** every spark_cowork tool */
 export function coworkTools(): ConnectorTool[] {
-  return [hubTool(), ...docsTools(), ...slidesTools(), ...sheetsTools()];
+  return [hubTool(), ...docsTools(), ...slidesTools(), ...sheetsTools(), ...wave2Tools()];
 }

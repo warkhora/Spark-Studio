@@ -1,15 +1,17 @@
 /* Starter templates for the Hub. */
 
+import { buildBoard, newCanvas, newItem } from "./canvas";
 import { fromMarkdown } from "./markdown";
+import { buildScenes, newLayer, newMotion } from "./motion";
 import { newDeck, slideFrom, THEMES } from "./slides";
-import { newId, type BookData, type CoworkKind, type DeckData, type DocData, type Sheet } from "./types";
+import { newId, type CoworkData, type CoworkKind, type DocData, type MailData, type Sheet } from "./types";
 
 export interface Template {
   id: string;
   kind: CoworkKind;
   name: string;
   hint: string;
-  make(): { title: string; data: DocData | DeckData | BookData };
+  make(): { title: string; data: CoworkData };
 }
 
 // a blank page still has one paragraph to type into
@@ -364,5 +366,226 @@ Who has it, and what it costs them.
     },
   },
 ];
+
+/* ---------------- Motion, SpeedMail and Canvas ---------------- */
+
+const k = (t: number, v: number | string, ease: "linear" | "in" | "out" | "inOut" | "spring" | "bounce" = "out") => ({ t, v, ease });
+
+export function newMailbox(extra: Partial<MailData> = {}): MailData {
+  const now = Date.now();
+  return {
+    me: { name: "Me", email: "me@spark.mail" },
+    source: "spark",
+    labels: ["Work", "Personal", "Follow up"],
+    contacts: [],
+    drafts: [],
+    threads: [
+      {
+        id: newId(),
+        subject: "Welcome to Spark SpeedMail",
+        box: "inbox",
+        labels: [],
+        unread: true,
+        starred: true,
+        messages: [
+          {
+            id: newId(),
+            from: { name: "Spark", email: "hello@spark.mail" },
+            to: [{ name: "Me", email: "me@spark.mail" }],
+            at: now,
+            subject: "Welcome to Spark SpeedMail",
+            html: "This mailbox works right away: write drafts, keep contacts and sort threads, and it syncs with your Spark account.<br><br><b>Shortcuts:</b> J and K move through threads, E archives, R replies and C writes a new message.<br><br>To read and send your real mail, choose <b>Connect Gmail</b> at the top of the inbox. Spark can summarise threads, draft replies from your open Docs and Sheets and pull out action items, and it never sends anything: you read the draft and press Send.",
+          },
+        ],
+      },
+    ],
+    ...extra,
+  };
+}
+
+TEMPLATES.push(
+  /* ---- Motion ---- */
+  { id: "motion-blank", kind: "motion", name: "Blank animation", hint: "A 16:9 stage, 4 seconds", make: () => ({ title: "Untitled animation", data: newMotion() }) },
+  {
+    id: "motion-explainer",
+    kind: "motion",
+    name: "Explainer scene",
+    hint: "Title, three points, a number",
+    make: () => ({
+      title: "Explainer",
+      data: buildScenes([
+        { title: "How Spark Motion works", text: "Shapes, text and numbers that move on a timeline", badge: "New" },
+        { title: "Three steps", points: ["Add layers to the stage", "Set keyframes on the timeline", "Play it in Slides or Docs"] },
+        { title: "Made in minutes", counter: { to: 12, suffix: " min", label: "from idea to animation" } },
+      ]),
+    }),
+  },
+  {
+    id: "motion-title",
+    kind: "motion",
+    name: "Kinetic title",
+    hint: "Words that type and pop in",
+    make: () => {
+      const m = newMotion({ duration: 3600, bg: "#111827" });
+      m.layers = [
+        newLayer("rect", { name: "Bar", x: 640, y: 470, w: 0, h: 10, radius: 5, fill: "#ff7a59", fill2: "#ffd166", tracks: { w: [k(900, 0), k(1700, 560, "inOut")] } }),
+        newLayer("text", { name: "Headline", text: "Make it move.", x: 640, y: 340, w: 1100, h: 160, size: 120, reveal: "letters", tracks: { draw: [k(0, 0, "linear"), k(900, 1)] } }),
+        newLayer("text", { name: "Subhead", text: "Kinetic type with Spark Motion", x: 640, y: 540, w: 900, h: 60, size: 36, weight: 500, font: "body", color: "#cbd5e1", opacity: 0, tracks: { opacity: [k(1500, 0), k(2100, 1)], y: [k(1500, 570), k(2100, 540)] } }),
+      ];
+      return { title: "Kinetic title", data: m };
+    },
+  },
+  {
+    id: "motion-chart",
+    kind: "motion",
+    name: "Animated chart",
+    hint: "Bars that grow, a counter",
+    make: () => ({ title: "Animated chart", data: buildScenes([{ title: "Revenue by quarter", bars: { labels: ["Q1", "Q2", "Q3", "Q4"], values: [42, 58, 71, 96] }, hold: 4000, style: "rise" }]) }),
+  },
+  {
+    id: "motion-timeline",
+    kind: "motion",
+    name: "Timeline",
+    hint: "Milestones drawn along a line",
+    make: () => ({ title: "Timeline", data: buildScenes([{ title: "Our road so far", timeline: ["Idea", "First users", "Launch", "Today"], hold: 4200 }]) }),
+  },
+  {
+    id: "motion-map",
+    kind: "motion",
+    name: "Map markers",
+    hint: "Pins that drop in with a bounce",
+    make: () => {
+      const m = newMotion({ duration: 3200, bg: "#0b2a3a" });
+      const land = "M120 420 C 200 300, 360 260, 470 300 S 640 220, 760 250 S 980 330, 1080 300 S 1180 420, 1140 520 S 900 600, 760 560 S 520 640, 380 600 S 140 560, 120 420 Z";
+      const pins: [number, number, string][] = [
+        [330, 400, "#f72585"],
+        [620, 330, "#ffd166"],
+        [900, 420, "#06d6a0"],
+      ];
+      m.layers = [
+        newLayer("path", { name: "Land", d: land.replace(/(\d+) (\d+)/g, (_, x, y) => `${Number(x) - 120} ${Number(y) - 220}`), x: 630, y: 430, w: 1060, h: 420, fill: "#164e63", stroke: "#22d3ee", strokeW: 2 }),
+        ...pins.map(([x, y, c], i) => newLayer("marker", { name: `Pin ${i + 1}`, x, y, fill: c, opacity: 0, tracks: { y: [k(300 + i * 350, y - 160, "bounce"), k(1100 + i * 350, y)], opacity: [k(300 + i * 350, 0), k(450 + i * 350, 1)] } })),
+        newLayer("text", { name: "Title", text: "Where we work", x: 640, y: 110, w: 900, h: 80, size: 56, opacity: 0, tracks: { opacity: [k(0, 0), k(500, 1)] } }),
+      ];
+      return { title: "Map markers", data: m };
+    },
+  },
+
+  /* ---- SpeedMail ---- */
+  { id: "mail-blank", kind: "mail", name: "Spark Mail inbox", hint: "Works right away, no setup", make: () => ({ title: "Inbox", data: newMailbox() }) },
+  { id: "mail-gmail", kind: "mail", name: "Gmail inbox", hint: "Your Gmail threads, labels, contacts", make: () => ({ title: "Gmail", data: newMailbox({ source: "gmail", threads: [], me: { name: "Me", email: "" } }) }) },
+
+  /* ---- Canvas ---- */
+  { id: "canvas-blank", kind: "canvas", name: "Blank board", hint: "An endless dotted board", make: () => ({ title: "Untitled board", data: newCanvas() }) },
+  {
+    id: "canvas-mindmap",
+    kind: "canvas",
+    name: "Mind map",
+    hint: "A topic with branches",
+    make: () => {
+      const b = buildBoard("mindmap", [
+        { id: "r", label: "Product launch" },
+        { id: "a", label: "Audience", parent: "r" },
+        { id: "a1", label: "Early adopters", parent: "a" },
+        { id: "a2", label: "Teams", parent: "a" },
+        { id: "b", label: "Message", parent: "r" },
+        { id: "b1", label: "One clear promise", parent: "b" },
+        { id: "c", label: "Channels", parent: "r" },
+        { id: "c1", label: "Newsletter", parent: "c" },
+        { id: "c2", label: "Social", parent: "c" },
+        { id: "d", label: "Timing", parent: "r" },
+      ]);
+      return { title: "Mind map", data: newCanvas(b) };
+    },
+  },
+  {
+    id: "canvas-flow",
+    kind: "canvas",
+    name: "User flow",
+    hint: "Steps and decisions",
+    make: () => {
+      const b = buildBoard(
+        "flow",
+        [
+          { id: "s", label: "Start" },
+          { id: "l", label: "Land on the site" },
+          { id: "q", label: "Has an account?" },
+          { id: "i", label: "Sign in" },
+          { id: "u", label: "Sign up" },
+          { id: "d", label: "Dashboard" },
+        ],
+        [
+          { from: "s", to: "l" },
+          { from: "l", to: "q" },
+          { from: "q", to: "i", label: "yes" },
+          { from: "q", to: "u", label: "no" },
+          { from: "i", to: "d" },
+          { from: "u", to: "d" },
+        ]
+      );
+      return { title: "User flow", data: newCanvas(b) };
+    },
+  },
+  {
+    id: "canvas-architecture",
+    kind: "canvas",
+    name: "System architecture",
+    hint: "Clients, services, data",
+    make: () => {
+      const b = buildBoard(
+        "architecture",
+        [
+          { id: "web", label: "Web app", tier: "Clients" },
+          { id: "mob", label: "Mobile app", tier: "Clients" },
+          { id: "api", label: "API gateway", tier: "Services" },
+          { id: "auth", label: "Auth service", tier: "Services" },
+          { id: "jobs", label: "Job worker", tier: "Services" },
+          { id: "db", label: "Postgres database", tier: "Data" },
+          { id: "cache", label: "Redis cache", tier: "Data" },
+        ],
+        [
+          { from: "web", to: "api" },
+          { from: "mob", to: "api" },
+          { from: "api", to: "auth" },
+          { from: "api", to: "jobs", label: "queue" },
+          { from: "auth", to: "db" },
+          { from: "api", to: "cache" },
+          { from: "jobs", to: "db" },
+        ]
+      );
+      return { title: "System architecture", data: newCanvas(b) };
+    },
+  },
+  {
+    id: "canvas-kanban",
+    kind: "canvas",
+    name: "Kanban board",
+    hint: "To do, doing, done",
+    make: () => {
+      const b = buildBoard("kanban", [
+        { id: "t", label: "To do" },
+        { id: "g", label: "Doing" },
+        { id: "d", label: "Done" },
+        { id: "t1", label: "Plan the launch", parent: "t" },
+        { id: "t2", label: "Write the copy", parent: "t" },
+        { id: "g1", label: "Design the landing page", parent: "g" },
+        { id: "d1", label: "Pick a name", parent: "d" },
+      ]);
+      return { title: "Kanban board", data: newCanvas(b) };
+    },
+  },
+  {
+    id: "canvas-brainstorm",
+    kind: "canvas",
+    name: "Brainstorm",
+    hint: "A question and sticky notes",
+    make: () => {
+      const ideas = ["Weekly demo day", "Shorter meetings", "A shared wins channel", "Pair on hard bugs", "Quiet mornings", "Better onboarding docs"];
+      const b = buildBoard("brainstorm", [{ id: "q", label: "How might we work better together?" }, ...ideas.map((x, i) => ({ id: `i${i}`, label: x, parent: "q" }))]);
+      b.items.push(newItem("text", { x: -300, y: -420, w: 600, h: 60, text: "Brainstorm", size: 40 }));
+      return { title: "Brainstorm", data: newCanvas(b) };
+    },
+  }
+);
 
 export const templatesOf = (k: CoworkKind) => TEMPLATES.filter((t) => t.kind === k);

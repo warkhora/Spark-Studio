@@ -1,5 +1,6 @@
 /* One block of a Spark Doc, and how typing in it behaves. */
 
+import { useShallow } from "zustand/react/shallow";
 import { createContext, memo, useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as RKeyboardEvent, type ReactNode } from "react";
 import { diffWords } from "@/core/cowork/revert";
 import { cleanHtml, escapeHtml, inlineHtml, newId, textOf, type BlockType, type DocBlock, type Embed, type Suggestion } from "@/core/cowork/types";
@@ -656,23 +657,32 @@ function ImageBlock({ b }: { b: DocBlock }) {
 
 function EmbedBlock({ b }: { b: DocBlock }) {
   const ctx = useContext(Ctx);
-  const sheets = useCowork((s) => Object.values(s.files).filter((f) => f.kind === "sheet" && !f.trashed));
+  const files = useCowork(useShallow((s) => Object.values(s.files).filter((f) => (f.kind === "sheet" || f.kind === "motion") && !f.trashed)));
   const e = b.embed;
-  const file = e ? sheets.find((f) => f.id === e.file) : undefined;
+  const file = e ? files.find((f) => f.id === e.file) : undefined;
   const set = (p: Partial<Embed>) => ctx.update(b.id, { embed: { file: "", ...e, ...p } as Embed });
-  const charts = file ? (file.data as import("@/core/cowork/types").BookData).sheets.flatMap((s) => (s.charts ?? []).map((c) => ({ ...c, sheet: s.name }))) : [];
+  const charts = file?.kind === "sheet" ? (file.data as import("@/core/cowork/types").BookData).sheets.flatMap((s) => (s.charts ?? []).map((c) => ({ ...c, sheet: s.name }))) : [];
+  const motion = file?.kind === "motion" ? (file.data as import("@/core/cowork/types").MotionData) : null;
   return (
     <div className="cw-embed" contentEditable={false}>
       <div className="cw-embed-bar">
-        <select value={e?.file ?? ""} onChange={(x) => set({ file: x.target.value, chart: undefined, range: "A1:D6" })} aria-label="Spreadsheet" className="cw-code-lang">
-          <option value="">Pick a spreadsheet…</option>
-          {sheets.map((f) => (
-            <option key={f.id} value={f.id}>
-              {f.title}
-            </option>
-          ))}
+        <select value={e?.file ?? ""} onChange={(x) => set({ file: x.target.value, chart: undefined, range: "A1:D6" })} aria-label="Linked file" className="cw-code-lang">
+          <option value="">Pick a spreadsheet or animation…</option>
+          {(["sheet", "motion"] as const).map((k) =>
+            files.some((f) => f.kind === k) ? (
+              <optgroup key={k} label={k === "sheet" ? "Spark Sheets" : "Spark Motion"}>
+                {files
+                  .filter((f) => f.kind === k)
+                  .map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.title}
+                    </option>
+                  ))}
+              </optgroup>
+            ) : null
+          )}
         </select>
-        {file && (
+        {file?.kind === "sheet" && (
           <select value={e?.chart ? `c:${e.chart}` : "range"} onChange={(x) => (x.target.value === "range" ? set({ chart: undefined, range: e?.range ?? "A1:D6" }) : set({ chart: x.target.value.slice(2) }))} aria-label="What to show" className="cw-code-lang">
             <option value="range">A table of cells</option>
             {charts.map((c) => (
@@ -682,13 +692,13 @@ function EmbedBlock({ b }: { b: DocBlock }) {
             ))}
           </select>
         )}
-        {file && !e?.chart && <input defaultValue={e?.range ?? "A1:D6"} onBlur={(x) => set({ range: x.target.value.toUpperCase() })} className="cw-input w-24" aria-label="Range" />}
-        <span className="ml-auto text-[11px] text-faint">Live from Spark Sheets</span>
+        {file?.kind === "sheet" && !e?.chart && <input defaultValue={e?.range ?? "A1:D6"} onBlur={(x) => set({ range: x.target.value.toUpperCase() })} className="cw-input w-24" aria-label="Range" />}
+        <span className="ml-auto text-[11px] text-faint">{motion ? "Live Motion frame" : "Live from Spark Sheets"}</span>
       </div>
       {file && e ? (
-        <EmbedView embed={e} width={e.chart ? 620 : 680} height={e.chart ? 300 : 420} colors={{ fg: "var(--color-fg)", muted: "var(--color-faint)", grid: "var(--color-line-strong)" }} />
+        <EmbedView embed={e} width={motion ? 680 : e.chart ? 620 : 680} height={motion ? Math.round((680 * motion.h) / Math.max(1, motion.w)) : e.chart ? 300 : 420} colors={{ fg: "var(--color-fg)", muted: "var(--color-faint)", grid: "var(--color-line-strong)" }} />
       ) : (
-        <div className="px-3 py-6 text-center text-[12.5px] text-faint">Choose a spreadsheet to show one of its charts or a range of cells. It stays in sync.</div>
+        <div className="px-3 py-6 text-center text-[12.5px] text-faint">Choose a spreadsheet to show one of its charts or a range of cells, or a Spark Motion animation to play here. It stays in sync.</div>
       )}
     </div>
   );

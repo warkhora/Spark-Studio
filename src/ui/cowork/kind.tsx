@@ -1,10 +1,10 @@
-/* What tells the three apps apart at a glance: a mark and a colour each. */
+/* What tells the six apps apart at a glance: a mark and a colour each. */
 
 import type { SVGProps } from "react";
 import type { CoworkKind } from "@/core/cowork/types";
 
-export const KIND_COLOR: Record<CoworkKind, string> = { doc: "#6b9cff", slides: "#f5a524", sheet: "#3fbf7f" };
-export const KIND_SHORT: Record<CoworkKind, string> = { doc: "Docs", slides: "Slides", sheet: "Sheets" };
+export const KIND_COLOR: Record<CoworkKind, string> = { doc: "#6b9cff", slides: "#f5a524", sheet: "#3fbf7f", motion: "#e0559b", mail: "#38bdf8", canvas: "#a78bfa" };
+export const KIND_SHORT: Record<CoworkKind, string> = { doc: "Docs", slides: "Slides", sheet: "Sheets", motion: "Motion", mail: "SpeedMail", canvas: "Canvas" };
 
 export function KindIcon({ kind, size = 16, ...rest }: { kind: CoworkKind; size?: number } & SVGProps<SVGSVGElement>) {
   const c = KIND_COLOR[kind];
@@ -15,6 +15,9 @@ export function KindIcon({ kind, size = 16, ...rest }: { kind: CoworkKind; size?
       {kind === "doc" && <path d="M8 11.5h8M8 14.5h8M8 17.5h5" stroke={c} strokeWidth={1.5} strokeLinecap="round" />}
       {kind === "slides" && <rect x="7.5" y="11" width="9" height="6.5" rx="1.2" stroke={c} strokeWidth={1.5} />}
       {kind === "sheet" && <path d="M7.5 11h9v7h-9zM7.5 14.5h9M12 11v7" stroke={c} strokeWidth={1.4} strokeLinejoin="round" />}
+      {kind === "motion" && <path d="M9.5 10.75v7l6-3.5z" fill={c} stroke={c} strokeWidth={1.2} strokeLinejoin="round" />}
+      {kind === "mail" && <path d="M7 11.25h10v6.5H7zM7.3 11.6l4.7 3.4 4.7-3.4" stroke={c} strokeWidth={1.4} strokeLinejoin="round" />}
+      {kind === "canvas" && <path d="M7.5 17.5c1.2-3.2 2.6-5.8 4.4-5.6 1.6.2.4 3.4 2 3.6 1 .1 1.9-1.3 2.6-2.6" stroke={c} strokeWidth={1.5} strokeLinecap="round" />}
     </svg>
   );
 }
