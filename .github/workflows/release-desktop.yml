@@ -2,6 +2,9 @@
 # app for Windows, macOS and Linux and attach the installers to a GitHub Release, with
 # build/release-notes.md as its text. Installed apps update themselves from it (latest*.yml).
 # "Run workflow" builds them without making a release (download them from the run).
+# One platform failing or never getting a runner (GitHub's macOS runners are often
+# short) doesn't hold back the others: the release gets what was built, and
+# "Re-run failed jobs" later adds the rest.
 name: Release desktop app
 
 on:
@@ -16,6 +19,7 @@ jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -59,6 +63,7 @@ jobs:
   cli:
     name: spark command
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -78,7 +83,8 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    # runs even when a platform failed or got no runner (but not when you cancel the run); the step below checks what's there
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
     needs: [build, cli]
     runs-on: ubuntu-latest
     permissions:
@@ -90,7 +96,18 @@ jobs:
           path: out
           pattern: desktop-*
           merge-multiple: true
+      - name: List what was built
+        id: built
+        run: |
+          ls -la out 2>/dev/null || true
+          n=$(find out -maxdepth 1 -type f 2>/dev/null | wc -l)
+          echo "count=$n" >> "$GITHUB_OUTPUT"
+          [ -f out/latest.yml ] && echo "windows=yes" >> "$GITHUB_OUTPUT" || echo "windows=no" >> "$GITHUB_OUTPUT"
+          if [ "${{ needs.build.result }}" != "success" ] || [ "${{ needs.cli.result }}" != "success" ]; then
+            echo "::warning::Not every build finished (desktop: ${{ needs.build.result }}, spark command: ${{ needs.cli.result }}). Publishing what was built; use Re-run failed jobs to add the rest."
+          fi
       - name: Publish the release
+        if: steps.built.outputs.count != '0'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -98,6 +115,10 @@ jobs:
           # it appears only once everything is uploaded: apps look for updates all the time
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" out/* --clobber
+          elif [ "${{ steps.built.outputs.windows }}" != "yes" ]; then
+            # installed apps read latest.yml from the newest release: never publish one without it
+            echo "::error::The Windows build is missing, so there's no latest.yml. Not creating the release."
+            exit 1
           else
             gh release create "$GITHUB_REF_NAME" out/* --title "Spark Studio ${GITHUB_REF_NAME#v}" --notes-file build/release-notes.md --verify-tag
           fi
