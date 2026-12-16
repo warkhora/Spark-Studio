@@ -514,6 +514,42 @@ body {
     margin-left: 264px;
   }
 }
+/* Spark Mods: a mod may put the sidebar on the right */
+:root[data-mod-sidebar="right"] .sidebar {
+  inset: 0 0 0 auto;
+  border-right-width: 0;
+  border-left-width: 1px;
+}
+:root[data-mod-sidebar="right"] .sidebar[data-open="false"] {
+  transform: translateX(100%);
+}
+:root[data-mod-sidebar="right"][data-float="on"] .sidebar {
+  inset: 10px 10px 10px auto;
+  border-left-width: 1px;
+  border-right-width: 1px;
+}
+:root[data-mod-sidebar="right"][data-float="on"] .sidebar[data-open="false"] {
+  transform: translateX(calc(100% + 12px));
+}
+@media (min-width: 768px) {
+  :root[data-mod-sidebar="right"] :is(.workspace, .terminal-panel)[data-sidebar="open"] {
+    margin-left: 0;
+    margin-right: 244px;
+  }
+  :root[data-mod-sidebar="right"][data-float="on"] :is(.workspace, .terminal-panel)[data-sidebar="open"] {
+    margin-left: 0;
+    margin-right: 264px;
+  }
+}
+/* a mod's background shows through the panels */
+:root:has(.mod-backdrop) .app-bg {
+  isolation: isolate;
+}
+/* a frame whose colour scheme differs from the page's gets an opaque canvas: mods are see-through */
+iframe.mod-frame {
+  color-scheme: normal;
+  background: transparent;
+}
 /* lifted off the window's edges */
 :root[data-float="on"] .sidebar {
   inset: 10px auto 10px 10px;

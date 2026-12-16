@@ -8,6 +8,7 @@ const NEW: [string, string][] = [
 ];
 
 export const RELEASES: [string, string][] = [
+  ["7.4", "Spark Mods: ask Code mode to “make me a mod” for animated backgrounds, floating widgets, theme tokens and layout, all in a sealed sandbox with a Mods manager and safe mode. Addon packs that install several mods, themes, skills and projects in one click. Marketplace 2.0 with likes, comments, views, installs, verified items and an Official Spark section."],
   ["7.3.1", "A smoother overlay that opens without a flash and closes like a drop, Liquid Glass dropdowns everywhere, separate co-creator chats in Spark Cowork, a private workspace for every account on a shared computer, a sturdier Google sign-in, one-color Marketplace themes and many small fixes."],
   ["7.3", "The Spark Overlay: a system-wide Liquid Glass prompt on Ctrl+E that opens like a water droplet, with Screenshot, DeskShare, Ghosthand and SparkBuddies built in. Launch at startup and a tray icon on every platform."],
   ["7.2", "Ghosthand OS agent with a floating HUD and voice, 3-tier model routing, A4 pages and a light or dark paper in Spark Docs, a softer Light theme, one-color custom themes, no duplicate themes."],

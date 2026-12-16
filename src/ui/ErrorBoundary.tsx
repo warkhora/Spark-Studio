@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { useMods } from "@/state/mods";
 import { pauseForCrash } from "@/state/store";
 
 /** A render crash must never take the session with it: the running agent is paused
@@ -31,6 +32,17 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
             <button onClick={() => this.setState({ error: null })} className="h-8 rounded-lg border border-line-strong px-3.5 text-[13px] hover:bg-hover">
               Try again
             </button>
+            {useMods.getState().mods.some((m) => m.enabled) && !useMods.getState().safeMode && (
+              <button
+                onClick={() => {
+                  useMods.getState().setSafeMode(true);
+                  window.setTimeout(() => location.reload(), 300);
+                }}
+                className="h-8 rounded-lg border border-line-strong px-3.5 text-[13px] hover:bg-hover"
+              >
+                Reload without mods
+              </button>
+            )}
             <button onClick={() => location.reload()} className="h-8 rounded-lg bg-fg px-3.5 text-[13px] font-medium text-bg hover:opacity-90">
               Reload
             </button>

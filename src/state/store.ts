@@ -124,6 +124,9 @@ import { buddyPlace, totalCost } from "@/core/lifetime";
 import { allOf, recordUse, seedLifetime, useLifetime } from "./lifetime";
 import { KEYS, load, remove, save } from "./persist";
 import { setProfileFlush } from "./profiles";
+import { modHistory } from "./mods";
+import { isModFiles } from "@/core/mods/mod";
+import { modGuide } from "@/core/mods/prompt";
 
 /* ---------------- types ---------------- */
 
@@ -270,7 +273,7 @@ interface State {
   hidden: boolean;
   toasts: Toast[];
   modal: "settings" | "usage" | null;
-  settingsTab: "account" | "providers" | "routing" | "agent" | "ghosthand" | "permissions" | "connectors" | "skills" | "tokens" | "alerts" | "appearance" | "desktop" | "memory" | "data" | "about";
+  settingsTab: "account" | "providers" | "routing" | "agent" | "ghosthand" | "permissions" | "connectors" | "skills" | "tokens" | "alerts" | "appearance" | "mods" | "desktop" | "memory" | "data" | "about";
   /** Local Bridge connection status (polled while enabled) */
   bridge: BridgeStatus;
   /** composer Compare toggle: the next prompt goes to Model A and Model B side by side */
@@ -1468,12 +1471,13 @@ ${reportOf(runs)}`;
       workspaceSummary: mode === "chat" ? "" : treeString(filesOf(sid), 60),
       diskName: diskOwnedBy(sid) ? get().disk.name : null,
       connectorPrompt: connectorPrompt(regCtx, connList),
-      skillsPrompt: skillsPrompt(skills, rules, active),
+      skillsPrompt: [skillsPrompt(skills, rules, active), mode === "code" ? modGuide(lastUserText, isModFiles(filesOf(sid))) : ""].filter(Boolean).join("\n\n"),
       skillsAvailable: skills.some((x) => !x.macro),
       saveSkill: false,
       livePrompt: partner ? () => coworkContext() : sandbox3d ? () => sandbox3d((n) => access.on().has(n)) : undefined,
       access,
-      historyLevel: st.settings.historyLevel,
+      // a running mod may set the pacing (Settings, Mods shows which)
+      historyLevel: modHistory()?.level ?? st.settings.historyLevel,
       beforeStep: atLimit,
     };
     const addSources = (src: Source[]) =>
@@ -1775,7 +1779,7 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
       messages: [...s.messages, userMsg, asstMsg],
       updatedAt: Date.now(),
     }));
-    const history: ChatMsg[] = shapeHistory([...session.history, { role: "user", content: text || "(see attachments)", attachments }], settings.historyLevel);
+    const history: ChatMsg[] = shapeHistory([...session.history, { role: "user", content: text || "(see attachments)", attachments }], modHistory()?.level ?? settings.historyLevel);
     const system = `${buildSystem({
       mode: "chat",
       textTools: false,

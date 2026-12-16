@@ -5,6 +5,7 @@
    • context meter with /compact, /clear and "Save workflow as skill"
    ============================================================ */
 
+import { runningMods, useMods } from "@/state/mods";
 import { Fragment, useMemo, useRef, useState } from "react";
 import { modelNotes } from "@/core/modelRank";
 import { approxTokens, formatPrice, priceOf } from "@/core/pricing";
@@ -280,7 +281,9 @@ export function ContextMeter() {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useDismiss(open, ref, () => setOpen(false));
-  const level = useStore((s) => s.settings.historyLevel);
+  const chosen = useStore((s) => s.settings.historyLevel);
+  const paced = useMods((s) => runningMods(s).find((m) => m.manifest.pacing.history)?.manifest.pacing.history);
+  const level = paced ?? chosen;
   // what the next request carries: the system prompt and tools (~1.5k) and as much history as the user chose
   const used = useMemo(() => historyTokens(shapeHistory(session.history, level)) + (session.history.length ? 1500 : 0), [session.history, level]);
   const max = contextWindow(model);

@@ -6,7 +6,8 @@ import { SCENE_FILE } from "@/sandbox3d/types";
 import { normalizeCustomTheme, type CustomTheme } from "../theme";
 import { normPath, type Files } from "../workspace/vfs";
 
-export type MarketType = "project" | "skill" | "theme";
+export type MarketType = "project" | "skill" | "theme" | "mod" | "addon";
+export const MARKET_TYPES: MarketType[] = ["project", "skill", "theme", "mod", "addon"];
 export type ProjectKind = "website" | "app" | "3d";
 
 export interface MarketItem {
@@ -28,6 +29,15 @@ export interface MarketItem {
   chunks: number;
   createdAt: number;
   updatedAt: number;
+  /** published by Spark Studio itself (only its admin account can set this: firestore.rules) */
+  official: boolean;
+  /** checked by Spark Studio's admin; publishing an update clears it */
+  verified: boolean;
+  likes: number;
+  views: number;
+  downloads: number;
+  /** a mod's or an addon's contents, in words */
+  includes: string[];
 }
 
 export const TAGS = ["Website", "App", "Game", "3D", "Portfolio", "Dashboard", "Landing page", "Tool", "Writing", "Coding", "Design", "Research", "Data", "Productivity"];
@@ -140,6 +150,41 @@ export function safeFiles(value: unknown): Files {
   return out;
 }
 
+/* ---------------- mods and addons ---------------- */
+
+export interface AddonValue {
+  mods: Record<string, string>[];
+  themes: CustomTheme[];
+  skills: string[];
+  projects: { title: string; files: Record<string, string> }[];
+}
+export const ADDON_MAX = 12;
+
+/** a mod's files from the Marketplace (checked again by readMod when installed) */
+export const modFiles = (value: unknown): Record<string, string> => {
+  const f = (value as { mod?: { files?: unknown } } | null)?.mod?.files;
+  if (!f || typeof f !== "object") throw new Error("This mod can't be read.");
+  return Object.fromEntries(Object.entries(f as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === "string"));
+};
+
+/** an addon from the Marketplace: everything in it, made safe */
+export function addonOf(value: unknown): AddonValue {
+  const a = (value as { addon?: Partial<Record<keyof AddonValue, unknown>> } | null)?.addon;
+  if (!a || typeof a !== "object") throw new Error("This addon can't be read.");
+  const list = (v: unknown) => (Array.isArray(v) ? v : []).slice(0, ADDON_MAX);
+  const files = (v: unknown) => (v && typeof v === "object" ? Object.fromEntries(Object.entries(v as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === "string")) : {});
+  return {
+    mods: list(a.mods).map((m) => files((m as { files?: unknown })?.files ?? m)),
+    themes: list(a.themes)
+      .map((t, i) => normalizeCustomTheme({ ...(t as object), id: `custom:addon-${i}` }))
+      .filter((t): t is CustomTheme => !!t),
+    skills: list(a.skills).filter((t): t is string => typeof t === "string" && !!t.trim()).map((t) => t.slice(0, 250_000)),
+    projects: list(a.projects)
+      .map((p) => ({ title: str((p as { title?: unknown })?.title, LIMITS.title) || "Project", files: safeFiles({ files: (p as { files?: unknown })?.files }) }))
+      .map((p) => ({ title: p.title, files: Object.fromEntries(Object.entries(p.files).map(([k, f]) => [k, f.content])) })),
+  };
+}
+
 export const skillText = (value: unknown): string => {
   const t = (value as { skill?: unknown } | null)?.skill;
   if (typeof t !== "string" || !t.trim()) throw new Error("This skill can't be read.");
@@ -158,12 +203,12 @@ const PICTURE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
 export const picture = (v: unknown) => (typeof v === "string" && PICTURE.test(v) ? v : "");
 
 export function readItem(id: string, d: Record<string, unknown>): MarketItem | null {
-  if ((d.type !== "project" && d.type !== "skill" && d.type !== "theme") || typeof d.title !== "string" || typeof d.authorUid !== "string") return null;
+  if (!MARKET_TYPES.includes(d.type as MarketType) || typeof d.title !== "string" || typeof d.authorUid !== "string") return null;
   const theme = d.type === "theme" ? normalizeCustomTheme({ ...(d.theme as object | null), id: `${SHARED_THEME}${id}`, name: d.title.trim() }) : null;
   if (d.type === "theme" && !theme) return null;
   return {
     id,
-    type: d.type,
+    type: d.type as MarketType,
     ...(theme ? { theme } : {}),
     kind: d.kind === "website" || d.kind === "app" || d.kind === "3d" ? d.kind : undefined,
     title: str(d.title, LIMITS.title),
@@ -179,5 +224,11 @@ export function readItem(id: string, d: Record<string, unknown>): MarketItem | n
     chunks: Math.min(LIMITS.chunks, Math.max(0, Math.round(num(d.chunks)))),
     createdAt: time(d.createdAt),
     updatedAt: time(d.updatedAt),
+    official: d.official === true,
+    verified: d.verified === true,
+    likes: Math.max(0, Math.round(num(d.likes))),
+    views: Math.max(0, Math.round(num(d.views))),
+    downloads: Math.max(0, Math.round(num(d.downloads))),
+    includes: (Array.isArray(d.includes) ? d.includes : []).filter((t): t is string => typeof t === "string").slice(0, 12).map((t) => t.slice(0, 60)),
   };
 }

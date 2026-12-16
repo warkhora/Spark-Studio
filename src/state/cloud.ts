@@ -100,6 +100,7 @@ export const signInWithGoogle = () =>
 const profile = (u: User): AccountUser => ({
   uid: u.uid,
   email: u.email ?? "",
+  emailVerified: u.emailVerified,
   name: u.displayName ?? "",
   photo: u.photoURL ?? "",
   created: Date.parse(u.metadata.creationTime ?? "") || undefined,

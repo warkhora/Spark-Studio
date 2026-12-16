@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { kindOfProject, LIMITS, publishable, TAGS } from "@/core/market/pack";
+import { isAdmin, OFFICIAL_NAME, reservedName } from "@/core/market/admin";
+import { ADDON_MAX, kindOfProject, LIMITS, publishable, TAGS } from "@/core/market/pack";
+import { isModFiles, modSummary, readMod, type Mod } from "@/core/mods/mod";
+import { useMods } from "@/state/mods";
 import { desktop } from "@/core/platform";
 import { toSkillMd } from "@/core/skills/skills";
 import type { Files } from "@/core/workspace/vfs";
@@ -48,10 +51,10 @@ function Form({ p }: { p: Publishing }) {
         </Button>
       </div>
     );
-  return <Fields p={p} uid={user.uid} name={user.name} />;
+  return <Fields p={p} uid={user.uid} name={user.name} admin={isAdmin(user)} />;
 }
 
-function Fields({ p, uid, name }: { p: Publishing; uid: string; name: string }) {
+function Fields({ p, uid, name, admin }: { p: Publishing; uid: string; name: string; admin: boolean }) {
   const close = useMarket((s) => s.publish);
   const put = useMarket((s) => s.put);
   const toast = useStore((s) => s.toast);
@@ -63,9 +66,30 @@ function Fields({ p, uid, name }: { p: Publishing; uid: string; name: string }) 
   // conversations with something in them
   const ids = sessions.map((s) => s.id).join(" ");
   const withFiles = useMemo(() => new Set(ids.split(" ").filter((id) => Object.keys(sessionFiles(id)).length > 0)), [ids]);
-  const projects = sessions.filter((s) => withFiles.has(s.id));
+  const modSids = useMemo(() => new Set([...withFiles].filter((id) => isModFiles(sessionFiles(id)))), [withFiles]);
+  const projects = sessions.filter((s) => withFiles.has(s.id) && !modSids.has(s.id));
+  // mods: a conversation that builds one, or one of yours that's installed
+  const installedMods = useMods((s) => s.mods);
+  const ownMods = installedMods.filter((m) => m.source.kind === "workspace" || m.source.kind === "local");
+  const modChoices = [
+    ...sessions.filter((s) => modSids.has(s.id)).map((s) => ({ value: `sid:${s.id}`, label: `${s.title} (conversation)` })),
+    ...ownMods.filter((m) => !(m.source.kind === "workspace" && modSids.has(m.source.sid))).map((m) => ({ value: `mod:${m.manifest.id}`, label: `${m.manifest.name} (installed)` })),
+  ];
+  const [modKey, setModKey] = useState(() => (p.sid && modSids.has(p.sid) ? `sid:${p.sid}` : p.modId ? `mod:${p.modId}` : (modChoices[0]?.value ?? "")));
+  const modRead = useMemo((): { mod?: Mod; error?: string } => {
+    if (!modKey) return {};
+    try {
+      if (modKey.startsWith("sid:")) return { mod: readMod(Object.fromEntries(Object.entries(sessionFiles(modKey.slice(4))).map(([k, f]) => [k, f.content]))) };
+      const m = installedMods.find((x) => x.manifest.id === modKey.slice(4));
+      return m ? { mod: readMod(m.files) } : {};
+    } catch (e) {
+      return { error: (e as Error).message };
+    }
+  }, [modKey, installedMods]);
+  // an addon: any of your mods, themes, skills and projects
+  const [pack, setPack] = useState<string[]>([]);
   const active = useStore((s) => s.activeId);
-  const [sid, setSid] = useState(() => [p.sid, active, projects[0]?.id].find((x) => x && withFiles.has(x)) ?? "");
+  const [sid, setSid] = useState(() => [p.sid, active, projects[0]?.id].find((x) => x && withFiles.has(x) && !modSids.has(x)) ?? "");
   const [skillId, setSkillId] = useState(() => p.skillId ?? skills.find((s) => s.name === old?.title)?.id ?? skills[0]?.id ?? "");
   const skill = skills.find((s) => s.id === skillId);
   const session = sessions.find((s) => s.id === sid);
@@ -85,30 +109,74 @@ function Fields({ p, uid, name }: { p: Publishing; uid: string; name: string }) 
   const [description, setDescription] = useState<string | null>(old?.description ?? null);
   const [tags, setTags] = useState<string[]>(old?.tags ?? []);
   const [version, setVersion] = useState(old ? bump(old.version) : "1.0");
-  const [author, setAuthor] = useState(() => old?.authorName ?? localStorage.getItem(NAME) ?? (name.includes("@") ? "" : name));
+  const [author, setAuthor] = useState(() => (admin ? OFFICIAL_NAME : (old?.authorName ?? localStorage.getItem(NAME) ?? (name.includes("@") ? "" : name))));
   const [cover, setCover] = useState<{ thumb: string; cover: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   // suggestions until something is typed
-  const shownTitle = title ?? (type === "skill" ? (skill?.name ?? "") : type === "theme" ? (theme?.name ?? "") : session && session.title !== "New session" ? session.title : "").slice(0, LIMITS.title);
-  const shownDescription = description ?? (type === "skill" ? (skill?.description ?? "") : "");
+  const shownTitle = title ?? (type === "skill" ? (skill?.name ?? "") : type === "theme" ? (theme?.name ?? "") : type === "mod" ? (modRead.mod?.manifest.name ?? "") : type === "addon" ? "" : session && session.title !== "New session" ? session.title : "").slice(0, LIMITS.title);
+  const shownDescription = description ?? (type === "skill" ? (skill?.description ?? "") : type === "mod" ? (modRead.mod?.manifest.description ?? "") : "");
 
-  const nothing = type === "project" ? !Object.keys(chosen).length : type === "theme" ? !theme : !skill;
+  /* what goes in an addon */
+  const packOptions = useMemo(
+    () => [
+      ...ownMods.map((m) => ({ key: `mod:${m.manifest.id}`, group: "Mods", label: m.manifest.name })),
+      ...sessions.filter((s) => modSids.has(s.id)).map((s) => ({ key: `modsid:${s.id}`, group: "Mods", label: `${s.title} (conversation)` })),
+      ...themes.map((t) => ({ key: `theme:${t.id}`, group: "Themes", label: t.name })),
+      ...skills.filter((x) => !x.id.startsWith("market-") && !x.id.startsWith("addon-")).map((x) => ({ key: `skill:${x.id}`, group: "Skills", label: x.name })),
+      ...projects.map((s) => ({ key: `project:${s.id}`, group: "Projects", label: s.title })),
+    ],
+    [ownMods, sessions, modSids, themes, skills, projects]
+  );
+  const addonValue = () => {
+    const out = { mods: [] as Record<string, string>[], themes: [] as unknown[], skills: [] as string[], projects: [] as { title: string; files: Record<string, string> }[] };
+    const names: string[] = [];
+    for (const key of pack) {
+      const [kind, id] = [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)];
+      if (kind === "mod") {
+        const m = installedMods.find((x) => x.manifest.id === id);
+        if (m) out.mods.push(readMod(m.files).files), names.push(`Mod: ${m.manifest.name}`);
+      } else if (kind === "modsid") {
+        const m = readMod(Object.fromEntries(Object.entries(sessionFiles(id)).map(([k, f]) => [k, f.content])));
+        out.mods.push(m.files);
+        names.push(`Mod: ${m.manifest.name}`);
+      } else if (kind === "theme") {
+        const t = themes.find((x) => x.id === id);
+        if (t) out.themes.push(t), names.push(`Theme: ${t.name}`);
+      } else if (kind === "skill") {
+        const x = skills.find((k) => k.id === id);
+        if (x) out.skills.push(toSkillMd(x)), names.push(`Skill: ${x.name}`);
+      } else if (kind === "project") {
+        const files = publishable(sessionFiles(id));
+        if (files.suspicious.length) throw new Error(`“${sessions.find((s) => s.id === id)?.title}” has files that look like they hold a password or key. Publish it as a project first to choose what goes.`);
+        out.projects.push({ title: sessions.find((s) => s.id === id)?.title ?? "Project", files: files.files });
+        names.push(`Project: ${sessions.find((s) => s.id === id)?.title ?? "Project"}`);
+      }
+    }
+    return { value: { addon: out }, names };
+  };
+
+  const nothing = type === "project" ? !Object.keys(chosen).length : type === "theme" ? !theme : type === "mod" ? !modRead.mod : type === "addon" ? !pack.length : !skill;
 
   const submit = async () => {
     if (busy) return;
     const t = shownTitle.trim();
     const who = author.trim();
-    if (nothing) return setError(type === "project" ? "Open a conversation with a project first." : type === "theme" ? "Make a theme first, in Settings, Appearance." : "Make a skill first, in Settings, Skills.");
+    if (nothing)
+      return setError(
+        type === "project" ? "Open a conversation with a project first." : type === "theme" ? "Make a theme first, in Settings, Appearance." : type === "mod" ? (modRead.error ?? "Make a mod first: ask Code mode, “Make me a mod that…”.") : type === "addon" ? "Choose what goes in the addon." : "Make a skill first, in Settings, Skills."
+      );
     if (!t) return setError("Give it a title.");
     if (type !== "theme" && !shownDescription.trim()) return setError("Describe what it is, so people know why they'd want it.");
     if (who.length < 2) return setError("Fill in the name people will see.");
+    if (!admin && reservedName(who)) return setError("That name is kept for Spark Studio's own creations. Choose another.");
     setBusy(true);
     setError("");
     try {
-      localStorage.setItem(NAME, who);
+      if (!admin) localStorage.setItem(NAME, who);
       const cloud = await import("@/state/marketCloud");
+      const built = type === "addon" ? addonValue() : null;
       const item = await cloud.publish({
         item: old ?? null,
         type,
@@ -121,9 +189,10 @@ function Fields({ p, uid, name }: { p: Publishing; uid: string; name: string }) 
         authorName: who,
         thumb: cover?.thumb ?? old?.thumb ?? "",
         cover: cover?.cover ?? (old?.hasCover ? await cloud.cover(old) : ""),
-        files: type === "project" ? Object.keys(chosen).length : 1,
-        bytes: type === "project" ? bytes : type === "theme" ? 0 : (skill?.body.length ?? 0),
-        value: type === "project" ? { files: chosen } : type === "theme" ? { theme } : { skill: toSkillMd(skill!) },
+        files: type === "project" ? Object.keys(chosen).length : type === "mod" ? Object.keys(modRead.mod!.files).length : type === "addon" ? pack.length : 1,
+        bytes: type === "project" ? bytes : type === "theme" ? 0 : type === "mod" ? Object.values(modRead.mod!.files).reduce((n, t) => n + t.length, 0) : type === "addon" ? 0 : (skill?.body.length ?? 0),
+        value: type === "project" ? { files: chosen } : type === "theme" ? { theme } : type === "mod" ? { mod: { files: modRead.mod!.files } } : type === "addon" ? built!.value : { skill: toSkillMd(skill!) },
+        includes: type === "mod" ? modSummary(modRead.mod!.manifest) : type === "addon" ? built!.names : undefined,
       });
       put(item);
       useStore.getState().setView("market");
@@ -154,7 +223,9 @@ function Fields({ p, uid, name }: { p: Publishing; uid: string; name: string }) 
               }}
               options={[
                 { value: "project", label: "Project" },
+                { value: "mod", label: "Mod" },
                 { value: "theme", label: "Theme" },
+                { value: "addon", label: "Addon" },
                 { value: "skill", label: "Skill" },
               ]}
             />
@@ -210,6 +281,48 @@ function Fields({ p, uid, name }: { p: Publishing; uid: string; name: string }) 
           ) : (
             <p className="text-[13px] text-muted">You haven't made a theme yet. Make one in Settings, Appearance.</p>
           )
+        ) : type === "mod" ? (
+          modChoices.length ? (
+            <div>
+              <span className="mb-1.5 block text-[12px] font-medium text-muted">Which mod</span>
+              <Select ariaLabel="Which mod" value={modKey} onChange={setModKey} options={modChoices} />
+              {modRead.error ? <p className="mt-1.5 text-[12px] text-bad-fg">{modRead.error}</p> : modRead.mod && <p className="mt-1.5 text-[12px] text-faint">{modSummary(modRead.mod.manifest).join(" · ")}</p>}
+            </div>
+          ) : (
+            <p className="text-[13px] text-muted">You haven't made a mod yet. Ask Code mode: “Make me a mod that…”.</p>
+          )
+        ) : type === "addon" ? (
+          <div>
+            <span className="mb-1.5 block text-[12px] font-medium text-muted">
+              What goes in it <span className="font-normal text-faint">({pack.length} of at most {ADDON_MAX})</span>
+            </span>
+            {packOptions.length ? (
+              <div className="grid max-h-[260px] gap-3 overflow-y-auto rounded-xl border border-line p-3 sm:grid-cols-2">
+                {["Mods", "Themes", "Skills", "Projects"].map((g) => {
+                  const list = packOptions.filter((o) => o.group === g);
+                  if (!list.length) return null;
+                  return (
+                    <div key={g}>
+                      <div className="text-[11.5px] font-medium text-faint">{g}</div>
+                      <ul className="mt-1 grid gap-1">
+                        {list.map((o) => (
+                          <li key={o.key}>
+                            <label className="flex items-center gap-2 text-[12.5px] text-muted">
+                              <input type="checkbox" checked={pack.includes(o.key)} disabled={!pack.includes(o.key) && pack.length >= ADDON_MAX} onChange={(e) => setPack((a) => (e.target.checked ? [...a, o.key] : a.filter((x) => x !== o.key)))} />
+                              <span className="truncate">{o.label}</span>
+                            </label>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="text-[13px] text-muted">Make a mod, a theme, a skill or a project first; an addon bundles them.</p>
+            )}
+            <p className="mt-1.5 text-[12px] text-faint">Install Addon puts all of them in place and turns them on in one step.</p>
+          </div>
         ) : skills.length ? (
           <div>
             <span className="mb-1.5 block text-[12px] font-medium text-muted">Which skill</span>
@@ -259,9 +372,13 @@ function Fields({ p, uid, name }: { p: Publishing; uid: string; name: string }) 
             })}
           </div>
         </div>
-        <Field label="Your name" hint="Shown next to it. Your email address never is.">
-          <input className={inputCls} value={author} maxLength={LIMITS.author} onChange={(e) => setAuthor(e.target.value)} />
-        </Field>
+        {admin ? (
+          <p className="rounded-lg border border-spark/30 bg-spark/[0.06] px-3.5 py-2.5 text-[12.5px] text-muted">Published as Spark Studio: it's marked as an official Spark creation and shown first in the Marketplace.</p>
+        ) : (
+          <Field label="Your name" hint="Shown next to it. Your email address never is.">
+            <input className={inputCls} value={author} maxLength={LIMITS.author} onChange={(e) => setAuthor(e.target.value)} />
+          </Field>
+        )}
       </div>
       <footer className="sticky bottom-0 flex items-center gap-3 border-t border-line bg-panel px-6 py-3.5">
         <p className={cx("min-w-0 flex-1 text-[12.5px]", error ? "text-bad-fg" : "text-faint")} role={error ? "alert" : undefined}>

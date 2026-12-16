@@ -1,6 +1,6 @@
 {
   "name": "spark-cli",
-  "version": "7.3.1",
+  "version": "7.4.0",
   "private": true,
   "description": "Spark Studio in the terminal.",
   "type": "module",

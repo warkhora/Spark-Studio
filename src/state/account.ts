@@ -9,6 +9,8 @@ import { switchProfileTo, takeSwitchFailure } from "./profiles";
 export interface AccountUser {
   uid: string;
   email: string;
+  /** Google, or a confirmed address: the Marketplace's admin rights need it */
+  emailVerified?: boolean;
   name: string;
   photo: string;
   /** when the account was made */

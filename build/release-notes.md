@@ -1,22 +1,18 @@
-## Spark Studio 7.3.1: overlay polish, Liquid Glass dropdowns and a private workspace for every account
+## Spark Studio 7.4: Spark Mods, Addon Packs and Marketplace 2.0
 
-**The overlay opens and closes like water.** Ctrl+E (Cmd+E) no longer flashes the last frame before the droplet: the window stays invisible until the droplet's first frame. Closing it with the shortcut or Esc now plays a quick reverse animation: the glass draws back into a drop and dissolves before the window hides.
+**Spark Mods.** Ask Code mode to "make me a mod that…" and it builds one: an animated background behind the app (gradients, glows, particles), always-visible floating widgets (timers, clocks, status meters), theme tokens (colors, density, glass blur and tint), the sidebar on the left or right, and how much conversation history is sent. The Builder panel shows the mod running, with **Turn on in Spark** and **Publish**.
 
-**Liquid Glass dropdowns everywhere.** Every native dropdown is gone, so the system menu never appears. That covers the overlay's target, model and effort pickers, the Spark Cowork toolbars and inspectors (Docs, Slides, Sheets, Motion, Canvas) and Settings. In the overlay, the list opens below the glass and the window grows to fit it. Arrow keys, Enter and Esc work everywhere.
+**Sealed by design.** A mod runs only in sandboxed frames with no network at all. It can't reach Spark's page, Electron IPC, your files, keys, sign-in, other accounts' data, or the Marketplace's Verified and Official marks. Its one way out is SparkModAPI, a short list of checked calls: read a small amount of status, set allowlisted tokens, keep up to 64 KB of its own storage, show an occasional notification and resize its widget. A mod that tries to navigate away is stopped at once.
 
-**Separate co-creator chats in Spark Cowork.** The co-creator sidebar has a New chat button and a conversation switcher, so you can keep one thread for SpeedMail and another for Motion. Spark Cowork reopens the one you used last.
+**Mods manager and safe mode.** Settings → Mods lists every mod, with a switch for each, and lets you show hidden widgets or remove a mod. Safe mode turns all mods off at once. Ctrl+Alt+Shift+M switches it from anywhere, and after a crash Spark offers "Reload without mods".
 
-**The mode switcher follows your theme.** The Studio / Spark Cowork / SparkBuddy / Marketplace switcher no longer has a fixed dark background. It takes on the active theme and the sidebar's glass.
+**Addon packs.** Bundle mods, themes, skills and projects into one Addon. **Install addon** installs and turns on everything in it in one step, without adding what you already have twice. **Remove** takes it all out again.
 
-**A private workspace for every account.** On a shared computer, each Spark account now has its own chats, settings, themes, SparkBuddies, keys, Cowork files and checkpoints. When another account signs in, or you sign out, Spark puts the current account's data away and reloads into the other account's workspace, so nothing is shared, even in memory. Every new account gets the onboarding. If you already use Spark, your data stays with your account; nothing moves.
+**Marketplace 2.0.**
+- **Counters and likes.** Live counters for likes, installs and views. Each person counts once, and the database rules stop anyone inflating them.
+- **Comments.** Every item has a comment thread. A comment can be deleted by its writer and by Spark Studio.
+- **Order.** Sort by newest, most liked or most installed. Verified items rank first.
+- **Update and Remove.** Installed and published items now have a clear action bar with these buttons, instead of the cramped buttons in the corner.
+- **Mods and Addons sections.** Both are new, with one-click install.
 
-**Sturdier Google sign-in.** The sign-in page in your browser works whether it's reached as localhost or 127.0.0.1. Its local server answers with proper CORS headers for that page only, and the page allows its Google window, so the browser no longer logs cross-origin errors. The tab closes itself after you sign in.
-
-**One-color themes in the Marketplace.** Themes with one to four colors now publish.
-
-**Fixes.**
-- Selecting an element on a slide could freeze Slides.
-- A copy button, an unreadable pasted image, a failed "Save version" or a settings call while the window closed could pause a running agent. These now show a message or do nothing.
-- Restoring an older Cowork version works even when its safety copy can't be saved.
-
-Also in 7.3: the system-wide Liquid Glass overlay and DeskShare.
+**Official and Verified.** Spark Studio's own account publishes Official Spark creations, labelled Spark Theme, Spark Mod, Spark Skill, Spark Project or Spark Addon and shown first in an Official Spark section. That account alone can verify community items. The Firestore rules enforce both, so no app, mod or request can fake them. Publishing an update clears Verified until it's checked again. The name "Spark Studio" is reserved.

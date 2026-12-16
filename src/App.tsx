@@ -1,3 +1,4 @@
+import { ModHost } from "./ui/mods/ModHost";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { clearTick, tickInterval } from "./core/runtime/clock";
 import { NOTIF_PROMPTED_KEY, notificationsSupported, requestNotifications } from "./core/runtime/notify";
@@ -105,6 +106,7 @@ export default function App() {
     <div className="app-bg flex h-full flex-col overflow-hidden">
       <LayoutMotion />
       <LiquidGlass />
+      <ModHost />
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <Sidebar />
         <div className="flex min-w-0 flex-1 flex-col">

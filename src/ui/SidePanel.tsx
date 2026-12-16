@@ -1,3 +1,5 @@
+import { isModFiles } from "@/core/mods/mod";
+import { ModStudio } from "./mods/ModStudio";
 import JSZip from "jszip";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { Markdown } from "./chat/Markdown";
@@ -158,6 +160,8 @@ function SidePanel({ tab, open, children }: { tab: PanelTab; open: boolean; chil
   const openPanel = useStore((s) => s.openPanel);
   const artifacts = useStore((s) => s.artifacts);
   const full = useBuilder((s) => s.full) && tab === "preview";
+  // a Spark Mod has no page to build: the Builder shows the mod instead
+  const isMod = useStore((s) => isModFiles(s.files));
   return (
     <section data-open={open} data-full={full} data-flip className="side-panel flex min-w-0 flex-col overflow-hidden bg-surface">
       {children}
@@ -183,7 +187,7 @@ function SidePanel({ tab, open, children }: { tab: PanelTab; open: boolean; chil
       {/* keyed by tab: switching Files ↔ Preview ↔ Artifacts crossfades the content */}
       <div key={tab} className="tab-in min-h-0 flex-1">
         {tab === "files" && <FilesView />}
-        {tab === "preview" && <Builder />}
+        {tab === "preview" && (isMod ? <ModStudio /> : <Builder />)}
         {tab === "changes" && <ChangesPanel />}
         {tab === "browser" && <BrowserPanel />}
         {tab === "artifact" && <ArtifactView />}

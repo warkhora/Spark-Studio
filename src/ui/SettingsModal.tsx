@@ -17,6 +17,7 @@ import { ConnectorsTab } from "./settings/ConnectorsTab";
 import { Row } from "./settings/parts";
 import { RoutingTab } from "./settings/RoutingTab";
 import { ACCEL, GhosthandTab } from "./settings/GhosthandTab";
+import { ModsTab } from "./settings/ModsTab";
 import { SkillsTab } from "./settings/SkillsTab";
 import { TokensTab } from "./settings/TokensTab";
 import { UsageTab } from "./settings/UsageTab";
@@ -54,6 +55,7 @@ export function SettingsModal() {
             ["alerts", "Usage & Budget"],
             ["tokens", "Token & Context"],
             ["appearance", "Appearance"],
+            ["mods", "Mods"],
             ...(isDesktop ? ([["desktop", "General"]] as const) : []),
             ["memory", "Memory"],
             ["data", "Data"],
@@ -86,6 +88,7 @@ export function SettingsModal() {
         {tab === "alerts" && <UsageTab />}
         {tab === "tokens" && <TokensTab />}
         {tab === "appearance" && <AppearanceTab />}
+        {tab === "mods" && <ModsTab />}
         {tab === "desktop" && <DesktopTab />}
         {tab === "memory" && <MemoryTab />}
         {tab === "data" && <DataTab />}

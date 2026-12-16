@@ -172,3 +172,7 @@ export const IconCopy = make(
 export const IconStore = make(<path d="M4.5 9.5l1.3-5h12.4l1.3 5M4.5 9.5a2.5 2.5 0 0 0 5 0 2.5 2.5 0 0 0 5 0 2.5 2.5 0 0 0 5 0M5.5 12v7.5h13V12M10 19.5V15h4v4.5" />);
 export const IconStar = make(<path d="M12 4l2.5 5.1 5.5.8-4 3.9 1 5.5-5-2.6-5 2.6 1-5.5-4-3.9 5.5-.8z" />);
 export const IconUpload = make(<path d="M12 15.5V4.5M7.5 8.5L12 4l4.5 4.5M4.5 15.5v3a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5v-3" />);
+export const IconHeart = make(<path d="M12 19.5s-7-4.3-7-9.4A3.9 3.9 0 0 1 12 7.6a3.9 3.9 0 0 1 7 2.5c0 5.1-7 9.4-7 9.4z" />);
+export const IconShield = make(<path d="M12 3.5l6.5 2.6v5.2c0 4.1-2.8 7.6-6.5 9.2-3.7-1.6-6.5-5.1-6.5-9.2V6.1z M9 12l2.2 2.2L15.2 10" />);
+export const IconPuzzle = make(<path d="M9 4.5h3.2a1.8 1.8 0 1 1 3.6 0H19v4.2a1.8 1.8 0 1 1 0 3.6V19h-4.2a1.8 1.8 0 1 0-3.6 0H5v-6.7a1.8 1.8 0 1 0 0-3.6V4.5z" />);
+export const IconPackage = make(<path d="M4.5 7.5L12 3.8l7.5 3.7v9L12 20.2l-7.5-3.7z M4.5 7.5L12 11.2l7.5-3.7 M12 11.2v9" />);

@@ -10,7 +10,18 @@ service cloud.firestore {
 
     // The public Marketplace: anyone can look and take a copy, signed-in people can publish,
     // and only the person who published something can change or remove it.
+    // Spark Studio's admin (one Google-verified address) alone may verify items and publish as
+    // "Spark Studio"; counters move by one, together with a per-person marker, so nobody can inflate them.
     match /marketplace_items/{itemId} {
+      function isAdmin() {
+        return request.auth != null
+          && request.auth.token.email == 'joseffretland@gmail.com'
+          && request.auth.token.email_verified == true;
+      }
+      // nobody else can call themselves Spark
+      function honestName(n) {
+        return isAdmin() || !(n.lower().matches('.*spark ?studio.*') || n.lower().trim() == 'spark');
+      }
       function picture(v) {
         return v is string && (v == '' || v.matches('^data:image/(png|jpeg|webp);base64,.*'));
       }
@@ -32,33 +43,67 @@ service cloud.firestore {
       }
       function ok(d) {
         return d.keys().hasAll(['type', 'title', 'description', 'tags', 'version', 'authorUid', 'authorName', 'thumb', 'hasCover', 'files', 'bytes', 'chunks', 'createdAt', 'updatedAt'])
-          && d.keys().hasOnly(['type', 'kind', 'theme', 'title', 'description', 'tags', 'version', 'authorUid', 'authorName', 'thumb', 'hasCover', 'files', 'bytes', 'chunks', 'createdAt', 'updatedAt'])
-          && d.type in ['project', 'skill', 'theme']
+          && d.keys().hasOnly(['type', 'kind', 'theme', 'title', 'description', 'tags', 'version', 'authorUid', 'authorName', 'thumb', 'hasCover', 'files', 'bytes', 'chunks', 'createdAt', 'updatedAt',
+                               'includes', 'official', 'verified', 'verifiedAt', 'likes', 'views', 'downloads'])
+          && d.type in ['project', 'skill', 'theme', 'mod', 'addon']
           && (d.type == 'theme' ? ('theme' in d && theme(d.theme)) : !('theme' in d))
           && (!('kind' in d) || d.kind in ['website', 'app', '3d'])
+          && (!('includes' in d) || (d.includes is list && d.includes.size() <= 12))
           && d.title is string && d.title.size() > 0 && d.title.size() <= 80
           && d.description is string && d.description.size() <= 6000
           && d.tags is list && d.tags.size() <= 6
           && d.version is string && d.version.size() <= 20
-          && d.authorName is string && d.authorName.size() > 0 && d.authorName.size() <= 40
+          && d.authorName is string && d.authorName.size() > 0 && d.authorName.size() <= 40 && honestName(d.authorName)
           && picture(d.thumb) && d.thumb.size() <= 150000
           && d.hasCover is bool
           && d.files is int && d.bytes is int
           && d.chunks is int && d.chunks >= 1 && d.chunks <= 8
+          // official means: published by the admin, and only that
+          && d.get('official', false) == isAdmin()
           && d.updatedAt == request.time;
+      }
+      function same(k) {
+        return request.resource.data.get(k, 0) == resource.data.get(k, 0);
+      }
+      function only(keys) {
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
+      }
+      function marker(kind) {
+        return /databases/$(database)/documents/marketplace_items/$(itemId)/$(kind)/$(request.auth.uid);
+      }
+      // one more (or, for likes, one less) together with that person's marker
+      function counted(kind) {
+        return request.auth != null && only([kind])
+          && ((request.resource.data.get(kind, 0) == resource.data.get(kind, 0) + 1 && !exists(marker(kind)) && existsAfter(marker(kind)))
+            || (kind == 'likes' && request.resource.data.get(kind, 0) == resource.data.get(kind, 0) - 1 && exists(marker(kind)) && !existsAfter(marker(kind))));
       }
 
       allow read: if true;
       allow create: if request.auth != null
         && request.resource.data.authorUid == request.auth.uid
         && request.resource.data.createdAt == request.time
-        && ok(request.resource.data);
-      allow update: if request.auth != null
-        && resource.data.authorUid == request.auth.uid
-        && request.resource.data.authorUid == request.auth.uid
-        && request.resource.data.createdAt == resource.data.createdAt
-        && request.resource.data.type == resource.data.type
-        && ok(request.resource.data);
+        && ok(request.resource.data)
+        && (request.resource.data.get('verified', false) == false || isAdmin())
+        && (!('verifiedAt' in request.resource.data) || isAdmin())
+        && request.resource.data.get('likes', 0) == 0
+        && request.resource.data.get('views', 0) == 0
+        && request.resource.data.get('downloads', 0) == 0;
+      allow update: if
+        // the publisher changes it: counters stay, and a new version is no longer verified
+        (request.auth != null
+          && resource.data.authorUid == request.auth.uid
+          && request.resource.data.authorUid == request.auth.uid
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.type == resource.data.type
+          && ok(request.resource.data)
+          && same('likes') && same('views') && same('downloads')
+          && (isAdmin() || (request.resource.data.get('verified', false) == false && request.resource.data.get('verifiedAt', null) == resource.data.get('verifiedAt', null))))
+        // the admin verifies or unverifies it
+        || (isAdmin() && only(['verified', 'verifiedAt'])
+          && request.resource.data.verified is bool
+          && request.resource.data.verifiedAt == request.time)
+        // someone likes, unlikes, opens or installs it
+        || counted('likes') || counted('views') || counted('downloads');
       allow delete: if request.auth != null && resource.data.authorUid == request.auth.uid;
 
       // Its files, written together with it.
@@ -73,6 +118,47 @@ service cloud.firestore {
           && getAfter(/databases/$(database)/documents/marketplace_items/$(itemId)).data.authorUid == request.auth.uid;
         allow delete: if request.auth != null
           && get(/databases/$(database)/documents/marketplace_items/$(itemId)).data.authorUid == request.auth.uid;
+      }
+
+      // Who liked, opened and installed it: one marker each, written with the counter.
+      function item() {
+        return /databases/$(database)/documents/marketplace_items/$(itemId);
+      }
+      function marked(kind, uid, step) {
+        return request.auth != null && request.auth.uid == uid
+          && getAfter(item()).data.get(kind, 0) == get(item()).data.get(kind, 0) + step;
+      }
+      match /likes/{uid} {
+        allow read: if true;
+        allow create: if marked('likes', uid, 1)
+          && request.resource.data.keys().hasOnly(['at']) && request.resource.data.at == request.time;
+        allow delete: if marked('likes', uid, -1);
+      }
+      match /views/{uid} {
+        allow read: if request.auth != null && request.auth.uid == uid;
+        allow create: if marked('views', uid, 1)
+          && request.resource.data.keys().hasOnly(['at']) && request.resource.data.at == request.time;
+      }
+      match /downloads/{uid} {
+        allow read: if request.auth != null && request.auth.uid == uid;
+        allow create: if marked('downloads', uid, 1)
+          && request.resource.data.keys().hasOnly(['at']) && request.resource.data.at == request.time;
+      }
+
+      // Comments: anyone signed in may write one; its writer and the admin may delete it.
+      match /comments/{commentId} {
+        allow read: if true;
+        allow create: if request.auth != null
+          && exists(item())
+          && request.resource.data.keys().hasAll(['uid', 'name', 'text', 'createdAt', 'official'])
+          && request.resource.data.keys().hasOnly(['uid', 'name', 'text', 'createdAt', 'official'])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 40
+          && honestName(request.resource.data.name)
+          && request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 1000
+          && request.resource.data.official == isAdmin()
+          && request.resource.data.createdAt == request.time;
+        allow delete: if request.auth != null && (resource.data.uid == request.auth.uid || isAdmin());
       }
     }
   }
