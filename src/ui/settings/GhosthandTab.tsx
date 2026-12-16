@@ -8,7 +8,8 @@ import { Button, cx, DraftInput, inputCls, Segmented, Toggle } from "../primitiv
 import { Row } from "./parts";
 
 /** Electron accelerators: modifiers + one key */
-const ACCEL = /^((Ctrl|Control|Alt|Shift|Super|Meta|CommandOrControl|CmdOrCtrl)\+)+([A-Z0-9]|F([1-9]|1[0-9]|2[0-4])|Space|Tab|Enter|Backspace|Delete|Insert|Home|End|PageUp|PageDown|Up|Down|Left|Right|Plus|Minus|[`~!@#$%^&*()\-_=[\]{};:'",.<>/?\\|])$/i;
+/** an Electron accelerator: modifiers and one key */
+export const ACCEL = /^((Ctrl|Control|Alt|Shift|Super|Meta|CommandOrControl|CmdOrCtrl)\+)+([A-Z0-9]|F([1-9]|1[0-9]|2[0-4])|Space|Tab|Enter|Backspace|Delete|Insert|Home|End|PageUp|PageDown|Up|Down|Left|Right|Plus|Minus|[`~!@#$%^&*()\-_=[\]{};:'",.<>/?\\|])$/i;
 
 export function GhosthandTab() {
   const g = useStore((s) => s.settings.ghosthand);

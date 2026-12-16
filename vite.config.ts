@@ -139,7 +139,8 @@ export default defineConfig(({ mode }) => {
       sourcemap: false,
       chunkSizeWarningLimit: 900,
       outDir: desktop ? "dist-desktop" : "dist",
-      rollupOptions: { input: path.resolve(root, desktop ? "desktop.html" : "index.html") },
+      // the desktop build also has the Spark Overlay, a second window with its own small page
+      rollupOptions: { input: desktop ? { desktop: path.resolve(root, "desktop.html"), overlay: path.resolve(root, "overlay.html") } : path.resolve(root, "index.html") },
     },
   };
 });

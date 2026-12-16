@@ -1,17 +1,15 @@
-## What's new in Spark Studio 7.2: Ghosthand and 3-tier model routing
+## What's new in Spark Studio 7.3: the Spark Overlay and DeskShare
 
-**Ghosthand, an agent that works your computer (Windows).** Every message box (Chat, Code, Cowork and its partner sidebars, SparkBuddy, the 3D Sandbox and the Builder) has a ghost button. Turn it on and the session can use the apps on your PC: Ghosthand reads the window in front through Windows UI Automation, then sends clicks, typing, shortcuts and scrolling in fast batches through native input. It takes a screenshot only when a window can't be read, and skips the image when nothing changed. Click the button again to turn it off.
+**Spark, one shortcut away.** Press Ctrl+E (Cmd+E on a Mac) in any app and the Spark Overlay opens: a frameless Liquid Glass pill, centered a third of the way down the screen your mouse is on. Press the shortcut again, or Esc, to close it. Pick a different shortcut in Settings, General.
 
-**A floating HUD.** While Ghosthand is on, a small glass pill sits above the taskbar, always on top and visible with Spark minimized. It shows what Ghosthand is doing, a Stop button and a Permissions shortcut. Minimizing Spark keeps Ghosthand going; closing the window ends it and the HUD.
+**Liquid Glass.** The overlay opens like a drop of water that spreads into a squircle with a little wobble, then a beam in your theme's colors runs once around its edge from the top-left corner. New chat plays it again. Behind the text, the desktop under the overlay is bent and blurred, under a tint that is clearer at the top and denser at the bottom. The top edge stays put and the overlay grows downward as Spark works.
 
-**You stay in charge.** Press Esc twice within half a second anywhere in Windows, or Stop in the HUD, and Ghosthand stops at once. Deleting files, sending emails or messages, changing system settings, payments and terminal commands follow your rules in Settings, Permissions: when a step needs your OK, Ghosthand pauses and the HUD opens with what it wants to do, plus Accept and Deny. Payments always ask. Ghosthand never types passwords, card numbers or one-time codes.
+**See what Spark is doing.** Up to five live status lines (files read, terminal commands, searches) roll upward and fade out at the top. Answers grow to twenty lines and then scroll, with the prompt always docked at the bottom. Permission requests show Allow and Deny right in the overlay.
 
-**Talk to it.** Hold Alt+Space (or the shortcut you choose in Settings, Ghosthand), say what you need, and Ghosthand starts. Speech goes to a local Whisper server or to your own Groq, OpenAI or Gemini key.
+**Every control in the pill.** Send to an AI model that can run commands in your terminal, or to any SparkBuddy you've saved. Pick the model and the effort, turn on Ghosthand (Windows), or open the conversation in Spark Studio.
 
-**3-tier model routing.** Settings, Models & Routing gives each kind of work its own model: a planner (Opus-class) for plans, a builder (Sonnet-class) for code, and a fast model (Haiku-class or local) for file searches, Ghosthand steps, grammar checks and email triage. Auto-Optimize (Save ~50% Quota) picks the three from the keys you have.
+**Screenshot and DeskShare.** Screenshot hides the overlay for a moment and attaches what's behind it. DeskShare sends Spark a fresh look at your screen every couple of seconds while it's on, so you can ask about what you're looking at. It's read-only: unlike Ghosthand, it never clicks or types. On a Mac, allow Spark Studio under Screen Recording first.
 
-**Spark Docs on real pages.** Documents now sit on A4 sheets with three-line top and bottom margins. Text that reaches the bottom margin flows onto the next sheet, mid-paragraph when it has to, and flows back when you delete. Headers, footers and page numbers show on every sheet. The paper has its own Light or Dark theme, apart from the app theme: switch it in the Docs toolbar or in Settings, Appearance.
+**Always ready.** Spark Studio can launch at startup (Settings, General) and waits in the system tray on Windows and Linux, or the menu bar on a Mac. The overlay works with the main window closed.
 
-**Theme polish.** The Light theme moves to a soft #DDDDDD with matching glass and darker text. Custom themes can now use one to four colors. Installing a Marketplace theme you already have shows "Already in your themes", and duplicate saved themes are merged on startup.
-
-Also in 7.1: smart quotas with pace lines, local models and a free Cloud GPU.
+Also in 7.2: Ghosthand, 3-tier model routing and A4 pages in Spark Docs.

@@ -59,6 +59,7 @@ import { DEFAULT_ROUTING, normalizeRouting, PLANNER_SYSTEM, routeTable, type Rou
 import { DEFAULT_GHOST, normalizeGhost, type GhostSettings } from "@/core/ghosthand/voice";
 import { GHOST_TOOLS, GHOSTHAND_PROMPT, ghosthandTools } from "@/core/ghosthand/tools";
 import { ghostAsk, ghostBridge, ghostLabel, ghostResolved, useGhost } from "./ghost";
+import { DESKSHARE_PROMPT, DESKSHARE_TOOL, deskShare, deskShareTool } from "./deskshare";
 import { runJavaScript } from "@/core/runtime/sandbox";
 import type {
   Artifact,
@@ -1364,6 +1365,10 @@ ${reportOf(runs)}`;
       signal.addEventListener("abort", () => void ghost.stop("Stopped").catch(() => undefined));
     }
 
+    /* ---- DeskShare: the overlay shares the screen with this conversation, read-only ---- */
+    const sharing = deskShare.on && deskShare.sid === sid;
+    if (sharing) connectorTools.set(DESKSHARE_TOOL, deskShareTool(vision));
+
     /* ---- Spark Cowork: its tools exist in every run, but are sent only once loaded ---- */
     const cowork = await import("./coworkTools").catch(() => null);
     if (cowork) for (const t of cowork.coworkTools()) connectorTools.set(t.spec.name, t);
@@ -1381,6 +1386,7 @@ ${reportOf(runs)}`;
         // the Cowork partner works in the files from the start
         if (partner) for (const n of COWORK_TOOLS) on.add(n);
         if (ghost) for (const n of GHOST_TOOLS) on.add(n);
+        if (sharing) on.add(DESKSHARE_TOOL);
         return on;
       },
       enable: (names) => get().setTools(names, true, sid),
@@ -1552,7 +1558,7 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
         ...base,
         host,
         history: turns,
-        skillsPrompt: [buddy ? buddyPrompt(buddy) : "", canSplit ? ORCHESTRATOR_PROMPT : "", ghost ? GHOSTHAND_PROMPT : "", base.skillsPrompt].filter(Boolean).join("\n\n"),
+        skillsPrompt: [buddy ? buddyPrompt(buddy) : "", canSplit ? ORCHESTRATOR_PROMPT : "", ghost ? GHOSTHAND_PROMPT : "", sharing ? DESKSHARE_PROMPT : "", base.skillsPrompt].filter(Boolean).join("\n\n"),
         saveSkill: !!opts.saveSkill,
         planning: !!buddy,
         maxSteps: buddy ? Math.max(8, Math.min(120, buddy.maxSteps || 40)) : undefined,

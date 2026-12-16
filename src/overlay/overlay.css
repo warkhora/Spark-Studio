@@ -1,0 +1,156 @@
+/* The Spark Overlay: a Liquid Glass squircle over the desktop (see Overlay.tsx). */
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+body { font-family: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; user-select: none; }
+
+.ov {
+  --m: 26px;
+  --radius: 38px;
+  --fg: #f4f4f6; --muted: rgb(255 255 255 / 0.66); --faint: rgb(255 255 255 / 0.44); --line: rgb(255 255 255 / 0.08); --hover: rgb(255 255 255 / 0.09);
+  /* layer 1: 35% see-through at the top, 5% at the bottom */
+  --tint-top: rgb(20 20 25 / 0.65); --tint-bottom: rgb(12 12 16 / 0.95);
+  --accent: #a78bfa;
+  padding: var(--m);
+  color: var(--fg);
+  color-scheme: dark;
+}
+.ov[data-mode="light"] {
+  --fg: #14161b; --muted: rgb(20 22 27 / 0.68); --faint: rgb(20 22 27 / 0.46); --line: rgb(0 0 0 / 0.08); --hover: rgb(0 0 0 / 0.06);
+  --tint-top: rgb(246 246 248 / 0.65); --tint-bottom: rgb(236 236 240 / 0.95);
+  color-scheme: light;
+}
+
+/* ---------------- the glass ---------------- */
+
+.glass {
+  position: relative;
+  border-radius: var(--radius);
+  corner-shape: squircle;
+  overflow: hidden;
+  isolation: isolate;
+  transform-origin: 50% 50%;
+  transition: height 0.46s cubic-bezier(0.28, 1.3, 0.42, 1);
+  box-shadow: 0 18px 44px -20px rgb(0 0 0 / 0.6), 0 2px 8px -2px rgb(0 0 0 / 0.3);
+}
+.ov[data-mode="light"] .glass { box-shadow: 0 18px 44px -22px rgb(0 0 0 / 0.35), 0 2px 8px -3px rgb(0 0 0 / 0.18); }
+
+/* the desktop behind, bent by noise and blurred (the #liquid filter) */
+.bd { position: absolute; inset: 0; z-index: -3; overflow: hidden; border-radius: inherit; }
+.bd img { position: absolute; max-width: none; filter: url(#liquid); opacity: 0; transition: opacity 0.35s ease; will-change: transform; }
+.bd img[data-ready] { opacity: 1; }
+.tint { position: absolute; inset: 0; z-index: -2; background: linear-gradient(180deg, var(--tint-top), var(--tint-bottom)); }
+/* light caught on the curved edge */
+.rim {
+  position: absolute; inset: 0; z-index: 3; border-radius: inherit; pointer-events: none;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.24), inset 0 0 0 1px rgb(255 255 255 / 0.09), inset 0 -24px 40px -34px rgb(255 255 255 / 0.18);
+  background: radial-gradient(120% 60% at 12% -10%, rgb(255 255 255 / 0.12), transparent 55%);
+}
+.ov[data-mode="light"] .rim { box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.9), inset 0 0 0 1px rgb(0 0 0 / 0.08), inset 0 -24px 40px -34px rgb(255 255 255 / 0.5); }
+
+.inner { position: relative; z-index: 1; display: flex; flex-direction: column; }
+
+/* ---------------- the outline sweep ---------------- */
+
+.sweep { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 4; pointer-events: none; overflow: visible; animation: sweep-fade 1.7s ease forwards; }
+.sweep rect { x: 1px; y: 1px; width: calc(100% - 2px); height: calc(100% - 2px); rx: 32px; ry: 32px; fill: none; }
+.sweep .trail { stroke-width: 2; stroke-linecap: round; stroke-dasharray: 0 100; animation: sweep-trail 1.25s cubic-bezier(0.5, 0, 0.25, 1) forwards; }
+.sweep .head { stroke-width: 4; stroke-linecap: round; stroke-dasharray: 5 95; stroke-dashoffset: 5; animation: sweep-head 1.25s cubic-bezier(0.5, 0, 0.25, 1) forwards; }
+@keyframes sweep-trail { to { stroke-dasharray: 100 0; } }
+@keyframes sweep-head { to { stroke-dashoffset: -95; } }
+@keyframes sweep-fade { 0%, 74% { opacity: 1; } 100% { opacity: 0; } }
+
+/* ---------------- activity and answers ---------------- */
+
+/* layer 2: invisible at the very top, fully there through the middle, gone again just above the prompt */
+.view {
+  padding: 18px 24px 14px;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 calc(100% - 14px), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 calc(100% - 14px), transparent 100%);
+  user-select: text;
+}
+.you { font-size: 12.5px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 6px; }
+
+.feed { position: relative; overflow: hidden; transition: height 0.38s cubic-bezier(0.2, 0.9, 0.25, 1); }
+.feed[data-more] { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 26px); mask-image: linear-gradient(to bottom, transparent 0, #000 26px); }
+.feed-list { transition: transform 0.5s cubic-bezier(0.2, 0.9, 0.25, 1); }
+.line { display: flex; align-items: center; gap: 9px; height: 26px; font-size: 13px; color: var(--muted); white-space: nowrap; animation: line-in 0.4s cubic-bezier(0.2, 0.9, 0.25, 1); }
+.line span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.line[data-state="running"] { color: var(--fg); }
+@keyframes line-in { from { opacity: 0; transform: translateY(10px); } }
+.dot { flex: none; width: 14px; height: 14px; display: grid; place-items: center; }
+.spin { width: 12px; height: 12px; border-radius: 50%; border: 1.6px solid color-mix(in srgb, var(--accent) 30%, transparent); border-top-color: var(--accent); animation: spin 0.8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.ok { color: var(--faint); }
+.bad { color: #f87171; }
+
+.answer { font-size: 14.5px; line-height: 1.55; max-height: calc(20 * 1.55em); overflow-y: auto; overscroll-behavior: contain; padding-right: 6px; margin-top: 2px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.feed + .answer { margin-top: 8px; }
+.answer > :first-child { margin-top: 0; }
+.answer > :last-child { margin-bottom: 0; }
+.answer p { margin: 0 0 0.7em; }
+.answer h1, .answer h2, .answer h3 { font-size: 15.5px; margin: 0.9em 0 0.4em; }
+.answer ul, .answer ol { margin: 0 0 0.7em; padding-left: 1.3em; }
+.answer li { margin: 0.15em 0; }
+.answer a { color: var(--accent); }
+.answer code { font-family: "JetBrains Mono", ui-monospace, Consolas, monospace; font-size: 0.88em; padding: 1px 5px; border-radius: 5px; background: var(--hover); }
+.answer pre { position: relative; margin: 0 0 0.8em; padding: 10px 12px; border-radius: 12px; background: rgb(0 0 0 / 0.28); overflow-x: auto; }
+.ov[data-mode="light"] .answer pre { background: rgb(0 0 0 / 0.05); }
+.answer pre code { padding: 0; background: none; font-size: 12.5px; }
+.answer .copy-btn { position: absolute; top: 6px; right: 6px; font-family: inherit; font-size: 11px; color: var(--faint); background: var(--hover); border: 0; border-radius: 6px; padding: 2px 7px; cursor: pointer; }
+.answer table { border-collapse: collapse; margin: 0 0 0.8em; font-size: 13px; }
+.answer th, .answer td { border: 1px solid var(--line); padding: 4px 8px; }
+.answer blockquote { margin: 0 0 0.8em; padding-left: 10px; border-left: 2px solid var(--line); color: var(--muted); }
+.error { margin-top: 6px; font-size: 13px; color: #f87171; }
+
+.ask { margin-top: 8px; padding: 10px 12px; border-radius: 16px; corner-shape: squircle; border: 1px solid rgb(245 181 68 / 0.4); background: rgb(245 181 68 / 0.09); font-size: 13px; }
+.ask b { display: block; font-weight: 600; margin-bottom: 2px; }
+.ask p { margin: 0 0 8px; color: var(--muted); word-break: break-word; }
+.ask button { height: 28px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--line); background: var(--hover); color: var(--fg); font-family: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer; margin-right: 6px; }
+.ask button.yes { background: var(--fg); color: #111; border-color: transparent; }
+.ov[data-mode="light"] .ask button.yes { color: #fff; }
+
+/* ---------------- the prompt bar ---------------- */
+
+.bar { padding: 12px 14px 10px 20px; }
+.view + .bar { border-top: 1px solid var(--line); }
+.chips { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.chip { position: relative; width: 52px; height: 38px; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); animation: line-in 0.3s ease; }
+.chip img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.chip button { position: absolute; top: 2px; right: 2px; width: 16px; height: 16px; border-radius: 50%; border: 0; background: rgb(0 0 0 / 0.65); color: #fff; display: grid; place-items: center; cursor: pointer; padding: 0; }
+
+.prompt { display: block; width: 100%; resize: none; border: 0; outline: 0; background: transparent; color: var(--fg); font-family: inherit; font-size: 15.5px; line-height: 1.5; padding: 2px 0 6px; min-height: 30px; max-height: calc(6 * 1.5em + 8px); user-select: text; }
+.prompt::placeholder { color: var(--faint); }
+
+.controls { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.grow { flex: 1; }
+.ctl {
+  position: relative; display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 8px; border-radius: 10px; border: 0;
+  background: transparent; color: var(--muted); font-family: inherit; font-size: 12.5px; cursor: pointer; white-space: nowrap; transition: background 0.18s, color 0.18s;
+}
+.ctl:hover:not(:disabled) { background: var(--hover); color: var(--fg); }
+.ctl:disabled { opacity: 0.4; cursor: default; }
+.ctl[data-on] { color: var(--fg); background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.ctl.ghost[data-on] { background: rgb(139 92 246 / 0.24); color: #e9e3ff; box-shadow: inset 0 0 0 1px rgb(167 139 250 / 0.45); }
+.ov[data-mode="light"] .ctl.ghost[data-on] { color: #4c1d95; }
+.ctl.share[data-on] { background: rgb(239 68 68 / 0.16); }
+.live { width: 7px; height: 7px; border-radius: 50%; background: #ef4444; box-shadow: 0 0 0 0 rgb(239 68 68 / 0.6); animation: live 1.6s ease-out infinite; }
+@keyframes live { to { box-shadow: 0 0 0 7px rgb(239 68 68 / 0); } }
+.thumb { width: 30px; height: 18px; border-radius: 4px; object-fit: cover; border: 1px solid var(--line); }
+
+select.ctl { appearance: none; -webkit-appearance: none; field-sizing: content; max-width: 190px; padding-right: 20px; text-overflow: ellipsis; overflow: hidden;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%23999' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 6px center; outline: none; }
+select.ctl.target { max-width: 150px; }
+select.ctl.effort { max-width: 112px; }
+select.ctl option, select.ctl optgroup { background: #1e1e22; color: #eee; }
+.ov[data-mode="light"] select.ctl option, .ov[data-mode="light"] select.ctl optgroup { background: #fff; color: #111; }
+
+.send { flex: none; width: 34px; height: 34px; margin-left: 6px; border-radius: 50%; border: 0; display: grid; place-items: center; cursor: pointer; background: var(--fg); color: #111; transition: transform 0.2s cubic-bezier(0.3, 1.4, 0.5, 1), opacity 0.2s; }
+.ov[data-mode="light"] .send { color: #fff; }
+.send:hover { transform: scale(1.06); }
+.send:disabled { opacity: 0.35; cursor: default; transform: none; }
+.send[data-stop] { background: color-mix(in srgb, #ef4444 85%, var(--fg)); color: #fff; }
+
+.hint { margin-top: 4px; font-size: 11.5px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hint b { color: var(--muted); font-weight: 500; }

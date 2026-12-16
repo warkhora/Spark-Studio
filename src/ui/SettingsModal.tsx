@@ -16,7 +16,7 @@ import { CloudGpuDialog, LocalProviders } from "./settings/LocalModels";
 import { ConnectorsTab } from "./settings/ConnectorsTab";
 import { Row } from "./settings/parts";
 import { RoutingTab } from "./settings/RoutingTab";
-import { GhosthandTab } from "./settings/GhosthandTab";
+import { ACCEL, GhosthandTab } from "./settings/GhosthandTab";
 import { SkillsTab } from "./settings/SkillsTab";
 import { TokensTab } from "./settings/TokensTab";
 import { UsageTab } from "./settings/UsageTab";
@@ -54,7 +54,7 @@ export function SettingsModal() {
             ["alerts", "Usage & Budget"],
             ["tokens", "Token & Context"],
             ["appearance", "Appearance"],
-            ...(isDesktop ? ([["desktop", "Desktop app"]] as const) : []),
+            ...(isDesktop ? ([["desktop", "General"]] as const) : []),
             ["memory", "Memory"],
             ["data", "Data"],
             ["about", "About"],
@@ -607,8 +607,46 @@ function DesktopTab() {
       setSt(next);
       void useStore.getState().refreshBridge();
     });
+  const mac = d.platform === "darwin";
+  const shortcutLabel = (a: string) => a.replace(/CommandOrControl|CmdOrCtrl/g, mac ? "Cmd" : "Ctrl");
   return (
     <div className="p-6 space-y-6">
+      {st.canOpenAtLogin && (
+        <Row title="Launch at startup" desc="Spark Studio starts with your computer and waits in the system tray (the menu bar on a Mac), so the overlay shortcut, SparkBuddies and schedules are always ready.">
+          <Toggle checked={st.openAtLogin} onChange={(v) => apply(d.setPrefs({ openAtLogin: v }))} label="Launch at startup" />
+        </Row>
+      )}
+      {st.canOpenAtLogin && st.tray && st.openAtLogin && (
+        <Row title="Start hidden" desc="After you sign in, Spark waits in the system tray instead of opening its window.">
+          <Toggle checked={st.startHidden} onChange={(v) => apply(d.setPrefs({ startHidden: v }))} label="Start hidden" />
+        </Row>
+      )}
+      <Row
+        title="Spark Overlay"
+        desc={`A Liquid Glass prompt over any app. Press ${shortcutLabel(st.overlayShortcut)} anywhere to open or close it; it works while Spark Studio is in the tray.${st.overlay && !st.overlayRegistered ? " Another app is using this shortcut right now: pick a different one." : ""}`}
+      >
+        <Toggle checked={st.overlay} onChange={(v) => apply(d.setPrefs({ overlay: v }))} label="Spark Overlay" />
+      </Row>
+      <div className={cx("space-y-6", !st.overlay && "pointer-events-none opacity-50")}>
+        <Row title="Overlay shortcut" desc={`Like CommandOrControl+E (${mac ? "Cmd" : "Ctrl"}+E), Alt+Space or Ctrl+Shift+K. CommandOrControl is Cmd on a Mac and Ctrl elsewhere. Letter and number keys work the same on Norwegian, US and other layouts.`}>
+          <div className="flex items-center gap-2">
+            <DraftInput
+              value={st.overlayShortcut}
+              delay={600_000}
+              onCommit={(v) => {
+                const k = v.trim().replace(/\s*\+\s*/g, "+");
+                if (!ACCEL.test(k)) return useStore.getState().toast(`“${v}” isn't a shortcut Spark can use. Use modifiers and one key, like CommandOrControl+E.`, "error");
+                apply(d.setPrefs({ overlayShortcut: k }));
+              }}
+              className={cx(inputCls, "w-52 font-mono text-[12.5px]")}
+            />
+            {st.overlayShortcut !== "CommandOrControl+E" && <Button onClick={() => apply(d.setPrefs({ overlayShortcut: "CommandOrControl+E" }))}>Reset</Button>}
+          </div>
+        </Row>
+        <Row title="Open it now" desc="The overlay opens on the screen your mouse is on, a third of the way down.">
+          <Button onClick={() => void d.overlay?.toggle()}>Open the overlay</Button>
+        </Row>
+      </div>
       <CliSetup />
       {st.tray && (
         <Row title="Keep running when I close the window" desc="SparkBuddies, schedules and Telegram keep working from the system tray. Quit from the tray icon.">
@@ -618,16 +656,6 @@ function DesktopTab() {
       {st.tray && (
         <Row title="Minimize to the tray" desc="The minimize button hides the window in the system tray instead of the taskbar.">
           <Toggle checked={st.minimizeToTray} onChange={(v) => apply(d.setPrefs({ minimizeToTray: v }))} label="Minimize to the tray" />
-        </Row>
-      )}
-      {st.canOpenAtLogin && (
-        <Row title="Start when I sign in" desc="Scheduled work runs without you opening the app.">
-          <Toggle checked={st.openAtLogin} onChange={(v) => apply(d.setPrefs({ openAtLogin: v }))} label="Start when I sign in" />
-        </Row>
-      )}
-      {st.canOpenAtLogin && st.tray && st.openAtLogin && (
-        <Row title="Start hidden" desc="After you sign in, Spark waits in the system tray instead of opening its window.">
-          <Toggle checked={st.startHidden} onChange={(v) => apply(d.setPrefs({ startHidden: v }))} label="Start hidden" />
         </Row>
       )}
       <Row title="Projects folder" desc={st.projectsFolder || "Not set: terminal commands start in your home folder."}>

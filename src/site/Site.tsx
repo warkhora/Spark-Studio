@@ -12,6 +12,7 @@ import { DownloadLink, DownloadPanel, DownloadProvider, InstallSteps, OS, REPO, 
 import { Market } from "./Market";
 import { Showcase } from "./Showcase";
 import { Ghost } from "./Ghost";
+import { Overlay } from "./Overlay";
 import { Quota } from "./Quota";
 import { Suite } from "./Suite";
 import { Terminal } from "./Terminal";
@@ -28,6 +29,7 @@ export function Site() {
         <MoveBanner />
         <Hero />
         <Showcase />
+        <Overlay />
         <Ghost />
         <Quota />
         <Suite />
@@ -50,7 +52,7 @@ export function Site() {
 
 const LINKS = [
   ["#modes", "Modes"],
-  ["#ghosthand", "7.2"],
+  ["#overlay", "7.3"],
   ["#suite", "Suite"],
   ["#builder", "Builder"],
   ["#browser", "Browser"],
@@ -162,9 +164,9 @@ function Hero() {
   return (
     <section className="site-wrap grid items-end gap-x-16 gap-y-12 pb-20 pt-14 sm:pt-20 lg:grid-cols-[1.35fr_1fr]">
       <div>
-        <a href="#ghosthand" className="site-new mb-7 inline-flex items-center gap-2.5 rounded-full border border-line-strong py-1.5 pl-1.5 pr-4 text-[14px] text-muted transition-colors hover:text-fg">
-          <span className="rounded-full bg-fg px-2.5 py-0.5 text-[12.5px] font-semibold text-bg">v7.2</span>
-          Ghosthand and 3-tier model routing
+        <a href="#overlay" className="site-new mb-7 inline-flex items-center gap-2.5 rounded-full border border-line-strong py-1.5 pl-1.5 pr-4 text-[14px] text-muted transition-colors hover:text-fg">
+          <span className="rounded-full bg-fg px-2.5 py-0.5 text-[12.5px] font-semibold text-bg">v7.3</span>
+          System-wide Liquid Glass overlay and DeskShare
         </a>
         <h1 className="site-h1">The AI workspace you own</h1>
         <p className="mt-7 max-w-[46ch] text-[19px] leading-[1.55] text-muted">

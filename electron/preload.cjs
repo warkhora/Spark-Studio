@@ -87,6 +87,14 @@ if (init) {
       onEvent: (cb) => void ipcRenderer.on("ghosthand:event", (_e, ev) => cb(ev)),
     },
 
+    overlay: {
+      publish: (state) => ipcRenderer.invoke("overlay:publish", state),
+      frame: () => ipcRenderer.invoke("overlay:frame"),
+      toggle: () => ipcRenderer.invoke("overlay:toggle"),
+      yieldFocus: () => ipcRenderer.invoke("overlay:yield"),
+      onCommand: (cb) => void ipcRenderer.on("overlay:cmd", (_e, cmd) => cb(cmd)),
+    },
+
     updateState: () => ipcRenderer.invoke("update:state"),
     checkForUpdates: () => ipcRenderer.invoke("update:check"),
     downloadUpdate: () => ipcRenderer.invoke("update:download"),

@@ -1,0 +1,82 @@
+/* New in 7.3: the Spark Overlay, a Liquid Glass prompt over any app, and DeskShare. */
+
+const NEW: [string, string][] = [
+  ["Ctrl+E from anywhere", "Press Ctrl+E (Cmd+E on a Mac) in any app and a Liquid Glass pill opens a third of the way down your screen. Ask, and it grows downward as Spark works. Pick another shortcut in Settings → General."],
+  ["Always ready", "Spark Studio can launch at startup and wait in the system tray on Windows and Linux, or the menu bar on a Mac. The overlay works with the main window closed."],
+  ["The model with your terminal, or a SparkBuddy", "Send to an AI model that can run commands in your terminal, or to any SparkBuddy you've saved. Choose the model and effort and turn on Ghosthand right in the pill."],
+  ["Screenshot and DeskShare", "One click attaches what's behind the overlay. DeskShare goes further and sends Spark a fresh look at your screen every couple of seconds while you talk. It can see but never clicks or types."],
+];
+
+export const RELEASES: [string, string][] = [
+  ["7.3", "The Spark Overlay: a system-wide Liquid Glass prompt on Ctrl+E that opens like a water droplet, with Screenshot, DeskShare, Ghosthand and SparkBuddies built in. Launch at startup and a tray icon on every platform."],
+  ["7.2", "Ghosthand OS agent with a floating HUD and voice, 3-tier model routing, A4 pages and a light or dark paper in Spark Docs, a softer Light theme, one-color custom themes, no duplicate themes."],
+  ["7.1", "Smart quotas with pace lines, local models through Ollama and LM Studio, and a free Cloud GPU."],
+  ["7.0", "The Spark Cowork Suite: Docs, Slides, Sheets, Motion, SpeedMail and Canvas sharing one co-creator."],
+];
+
+const FEED = ["Reading package.json", "Running terminal: npm run build", "Looking at the shared screen"];
+
+/** a still of the overlay over a desktop: the feed, the answer and the prompt bar */
+function Still() {
+  return (
+    <div className="ov-demo" aria-label="Example: the Spark Overlay over a desktop, showing what Spark did and its answer, with the prompt bar below">
+      <div className="ov-demo-glass">
+        <div className="text-[12.5px] text-faint">Build the project and tell me if anything fails</div>
+        <ul className="mt-2.5 space-y-1.5">
+          {FEED.map((t, i) => (
+            <li key={t} className="flex items-center gap-2 text-[13.5px]" style={{ opacity: 0.55 + i * 0.22 }}>
+              <span className="ov-demo-tick" aria-hidden="true" />
+              {t}
+            </li>
+          ))}
+        </ul>
+        <p className="mt-3 text-[14.5px] leading-relaxed">
+          <b>The build passed</b> in 41 seconds, with no warnings.
+        </p>
+        <div className="mt-4 border-t border-white/10 pt-3">
+          <div className="text-[14px] text-white/45">Ask Spark, or tell it what to do…</div>
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[12px]">
+            <span className="ov-demo-chip">AI model + terminal</span>
+            <span className="ov-demo-chip">Sonnet</span>
+            <span className="ov-demo-chip">Ghosthand</span>
+            <span className="ov-demo-chip" data-on="">
+              <span className="ov-demo-live" aria-hidden="true" />
+              DeskShare
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function Overlay() {
+  return (
+    <section id="overlay" className="site-section">
+      <h2 className="site-h2 max-w-[20ch]">Spark, one shortcut away in every app</h2>
+      <p className="mt-6 max-w-[58ch] text-[18px] leading-[1.55] text-muted">Spark Studio 7.3 brings the Spark Overlay, a Liquid Glass prompt that floats over whatever you're doing, and DeskShare, so Spark can see your screen without touching it.</p>
+      <div className="mt-14 grid items-start gap-x-16 gap-y-12 lg:grid-cols-[1fr_minmax(0,460px)]">
+        <dl className="grid gap-x-12 gap-y-8 sm:grid-cols-2">
+          {NEW.map(([t, d]) => (
+            <div key={t}>
+              <dt className="text-[17px] font-semibold">{t}</dt>
+              <dd className="mt-1.5 text-[15.5px] leading-relaxed text-muted">{d}</dd>
+            </div>
+          ))}
+        </dl>
+        <Still />
+      </div>
+      <div className="mt-16 border-t border-line-strong pt-8">
+        <h3 className="text-[15px] font-semibold uppercase tracking-[0.08em] text-faint">Release notes</h3>
+        <dl className="mt-5 grid gap-y-4">
+          {RELEASES.map(([v, d]) => (
+            <div key={v} className="grid gap-x-6 sm:grid-cols-[64px_1fr]">
+              <dt className="text-[15.5px] font-semibold tabular-nums">v{v}</dt>
+              <dd className="text-[15.5px] leading-relaxed text-muted">{d}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+    </section>
+  );
+}

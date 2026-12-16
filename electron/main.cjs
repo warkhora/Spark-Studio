@@ -34,6 +34,7 @@ const { googleSignIn } = require("./google.cjs");
 const { createImap } = require("./imap.cjs");
 const { accountSignIn, cancelAccountSignIn } = require("./account.cjs");
 const { createGhosthand } = require("./ghosthand.cjs");
+const { createOverlay, DEFAULT_SHORTCUT } = require("./overlay.cjs");
 
 const ORIGIN = "app://spark";
 const DEV_URL = app.isPackaged ? "" : process.env.SPARK_DEV_URL || (process.argv.includes("--spark-dev") ? "http://localhost:5199" : "");
@@ -64,7 +65,7 @@ protocol.registerSchemesAsPrivileged([
 /* ---------------- preferences ---------------- */
 
 const PREFS_FILE = () => path.join(app.getPath("userData"), "desktop.json");
-let prefs = { closeToTray: true, minimizeToTray: false, startHidden: true, projectsFolder: "", folders: [], trayHintShown: false, cli: false, autoUpdate: true };
+let prefs = { closeToTray: true, minimizeToTray: false, startHidden: true, projectsFolder: "", folders: [], trayHintShown: false, cli: false, autoUpdate: true, overlay: true, overlayShortcut: DEFAULT_SHORTCUT };
 
 function loadPrefs() {
   try {
@@ -126,6 +127,19 @@ const updates = createUpdates({
 
 /** Ghosthand: the agent on this computer's mouse and keyboard, with its HUD */
 const ghosthand = createGhosthand({ app, send: (...a) => win?.webContents.send(...a), focusApp: () => showWindow() });
+
+/** the Liquid Glass overlay; its commands go to the app page, which runs the agent even from the tray */
+const overlay = createOverlay({
+  origin: ORIGIN,
+  preload: path.join(__dirname, "overlay-preload.cjs"),
+  focusApp: () => showWindow(),
+  relay: (cmd) => {
+    if (!win) createWindow({ hidden: true });
+    if (!win.webContents.isLoading()) win.webContents.send("overlay:cmd", cmd);
+  },
+});
+/** register the overlay's global shortcut from the preferences; false when another app holds it */
+const applyOverlayShortcut = () => overlay.setShortcut(prefs.overlay ? prefs.overlayShortcut || DEFAULT_SHORTCUT : "");
 
 /** conversations shared with it */
 const shared = createSessions({
@@ -264,8 +278,10 @@ function createWindow({ hidden = false } = {}) {
     openOutside(url);
   });
   wc.on("render-process-gone", (_e, d) => {
+    overlay.hostGone();
     if (d.reason !== "clean-exit" && !quitting) win?.reload();
   });
+  wc.on("did-start-loading", () => overlay.hostGone());
   wc.on("context-menu", (_e, p) => {
     if (!p.isEditable && !p.selectionText) return;
     Menu.buildFromTemplate([
@@ -294,6 +310,7 @@ function createWindow({ hidden = false } = {}) {
     watcher.stop();
     // it would keep the app running
     browser.close();
+    overlay.close();
     win = null;
   });
   void win.loadURL(`${ORIGIN}/`);
@@ -309,14 +326,27 @@ function showWindow() {
 /* ---------------- tray ---------------- */
 
 /* registered with --hidden either way; whether that hides the window is the startHidden preference */
-const loginItem = () => app.getLoginItemSettings({ args: ["--hidden"] }).openAtLogin;
-const setLoginItem = (on) => app.setLoginItemSettings({ openAtLogin: !!on, args: ["--hidden"] });
-const canLoginItem = () => app.isPackaged && process.platform !== "linux";
+/* Linux has no login items in Electron: a freedesktop autostart entry does the same */
+const AUTOSTART = () => path.join(app.getPath("appData"), "autostart", "spark-studio.desktop");
+const linuxExec = () => (process.env.APPIMAGE || process.execPath).replace(/(["\\`$])/g, "\\$1");
+const loginItem = () => (process.platform === "linux" ? fs.existsSync(AUTOSTART()) : app.getLoginItemSettings({ args: ["--hidden"] }).openAtLogin);
+const setLoginItem = (on) => {
+  if (process.platform !== "linux") return app.setLoginItemSettings({ openAtLogin: !!on, args: ["--hidden"] });
+  try {
+    if (!on) return fs.rmSync(AUTOSTART(), { force: true });
+    fs.mkdirSync(path.dirname(AUTOSTART()), { recursive: true });
+    fs.writeFileSync(AUTOSTART(), `[Desktop Entry]\nType=Application\nName=Spark Studio\nComment=Spark Studio in the system tray\nExec="${linuxExec()}" --hidden\nIcon=spark-studio\nTerminal=false\nX-GNOME-Autostart-enabled=true\n`);
+  } catch (e) {
+    console.error("could not change the autostart entry:", e.message);
+  }
+};
+const canLoginItem = () => app.isPackaged;
 
 function trayMenu() {
   tray?.setContextMenu(
     Menu.buildFromTemplate([
       { label: "Open Spark Studio", click: showWindow },
+      ...(prefs.overlay ? [{ label: "Spark Overlay", accelerator: overlay.shortcut() || undefined, registerAccelerator: false, click: () => overlay.show() }] : []),
       { type: "separator" },
       { label: "Keep running when the window is closed", type: "checkbox", checked: prefs.closeToTray, click: (i) => savePrefs({ closeToTray: i.checked }) },
       ...(canLoginItem() ? [{ label: "Start when I sign in", type: "checkbox", checked: loginItem(), click: (i) => setLoginItem(i.checked) }] : []),
@@ -401,6 +431,9 @@ function desktopState() {
     canOpenAtLogin: canLoginItem(),
     tray: !!tray,
     autoUpdate: prefs.autoUpdate,
+    overlay: prefs.overlay,
+    overlayShortcut: prefs.overlayShortcut || DEFAULT_SHORTCUT,
+    overlayRegistered: !!overlay.shortcut(),
     projectsFolder: prefs.projectsFolder,
     suggestedFolder: suggestedFolder(),
   };
@@ -423,7 +456,9 @@ function setupIpc() {
 
   handle("state", () => desktopState());
   handle("prefs", (patch) => {
-    for (const k of ["closeToTray", "minimizeToTray", "startHidden", "autoUpdate"]) if (typeof patch?.[k] === "boolean") savePrefs({ [k]: patch[k] });
+    for (const k of ["closeToTray", "minimizeToTray", "startHidden", "autoUpdate", "overlay"]) if (typeof patch?.[k] === "boolean") savePrefs({ [k]: patch[k] });
+    if (typeof patch?.overlayShortcut === "string" && patch.overlayShortcut.length < 60) savePrefs({ overlayShortcut: patch.overlayShortcut.trim() || DEFAULT_SHORTCUT });
+    if ("overlay" in (patch ?? {}) || "overlayShortcut" in (patch ?? {})) applyOverlayShortcut();
     if (typeof patch?.openAtLogin === "boolean" && canLoginItem()) setLoginItem(patch.openAtLogin);
     trayMenu();
     return desktopState();
@@ -535,6 +570,12 @@ function setupIpc() {
     if (win && !win.isMinimized()) win.minimize();
   });
 
+  /* Spark Overlay: the app page publishes, the overlay shows */
+  handle("overlay:publish", (s) => overlay.publish(s && typeof s === "object" ? s : null));
+  handle("overlay:frame", () => overlay.frame());
+  handle("overlay:toggle", () => overlay.toggle());
+  handle("overlay:yield", () => overlay.yieldFocus());
+
   handle("browser:open", () => browser.open());
   handle("browser:clear", () => browser.clear());
   handle("browser:send", (method, params) => browser.send(String(method), params));
@@ -622,6 +663,7 @@ else {
   });
   app.on("will-quit", () => {
     ghosthand.dispose();
+    overlay.dispose();
     bridge?.stop();
   });
   app.on("window-all-closed", () => {
@@ -639,6 +681,10 @@ else {
     createTray();
     const started = startBridge().catch((e) => console.error("Local Bridge failed to start:", e));
     createWindow({ hidden: process.argv.includes("--hidden") && prefs.startHidden && !!tray });
+    // the overlay shortcut works from anywhere; the window is built early so it opens at once
+    applyOverlayShortcut();
+    trayMenu();
+    setTimeout(() => prefs.overlay && overlay.prewarm(), 2500);
     void cli.refresh();
     updates.start();
     await started;

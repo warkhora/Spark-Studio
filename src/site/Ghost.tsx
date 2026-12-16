@@ -1,16 +1,10 @@
-/* New in 7.2: Ghosthand, an agent that works your computer, and 3-tier model routing. */
+/* 7.2: Ghosthand, an agent that works your computer, and 3-tier model routing. */
 
 const NEW: [string, string][] = [
   ["Ghosthand, in every message box", "Turn on the ghost button in Chat, Code, Cowork or SparkBuddy and Spark works your Windows apps for you: it reads each window through UI Automation and sends clicks, typing and shortcuts in fast batches, falling back to a screenshot only when it has to."],
   ["A floating HUD that keeps you in charge", "A small glass pill above the taskbar shows what Ghosthand is doing, even with Spark minimized. Press Esc twice, or Stop, to end it at once. Deleting files, sending messages, changing settings, paying or running commands pause for your Accept or Deny."],
   ["Talk to it", "Hold your hotkey (Alt+Space unless you pick another), say what you need, and Ghosthand starts. Speech goes to a local Whisper server or your own Groq, OpenAI or Gemini key."],
   ["3-tier model routing", "A planner model drafts the plan, a coding model builds it, and a fast model handles searches, UI steps, grammar checks and email triage. Auto-Optimize picks the three for you and saves about half your quota."],
-];
-
-const RELEASES: [string, string][] = [
-  ["7.2", "Ghosthand OS agent with a floating HUD and voice, 3-tier model routing, A4 pages and a light or dark paper in Spark Docs, a softer Light theme, one-color custom themes, no duplicate themes."],
-  ["7.1", "Smart quotas with pace lines, local models through Ollama and LM Studio, and a free Cloud GPU."],
-  ["7.0", "The Spark Cowork Suite: Docs, Slides, Sheets, Motion, SpeedMail and Canvas sharing one co-creator."],
 ];
 
 const TIERS = [
@@ -66,17 +60,6 @@ export function Ghost() {
           ))}
         </dl>
         <Still />
-      </div>
-      <div className="mt-16 border-t border-line-strong pt-8">
-        <h3 className="text-[15px] font-semibold uppercase tracking-[0.08em] text-faint">Release notes</h3>
-        <dl className="mt-5 grid gap-y-4">
-          {RELEASES.map(([v, d]) => (
-            <div key={v} className="grid gap-x-6 sm:grid-cols-[64px_1fr]">
-              <dt className="text-[15.5px] font-semibold tabular-nums">v{v}</dt>
-              <dd className="text-[15.5px] leading-relaxed text-muted">{d}</dd>
-            </div>
-          ))}
-        </dl>
       </div>
     </section>
   );

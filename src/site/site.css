@@ -689,5 +689,15 @@ body {
 }
 
 /* 7.2 Ghosthand still: the HUD orb, amber while it waits for you */
+/* 7.3: a still of the Spark Overlay over a desktop */
+.ov-demo { position: relative; padding: 34px 26px 30px; border-radius: 22px; overflow: hidden; background: radial-gradient(120% 80% at 15% 10%, #6d28d9 0%, transparent 55%), radial-gradient(90% 70% at 90% 85%, #0ea5e9 0%, transparent 60%), radial-gradient(70% 60% at 70% 20%, #f59e0b 0%, transparent 55%), #111827; }
+.ov-demo-glass { position: relative; padding: 18px 20px 16px; color: #f4f4f6; border-radius: 30px; corner-shape: squircle; background: linear-gradient(to bottom, rgb(20 20 25 / 0.65), rgb(12 12 16 / 0.95)); backdrop-filter: blur(22px) saturate(1.4); -webkit-backdrop-filter: blur(22px) saturate(1.4); box-shadow: 0 0 0 1px rgb(255 255 255 / 0.12) inset, 0 0 0 1.5px rgb(167 139 250 / 0.55), 0 0 26px rgb(167 139 250 / 0.35), 0 24px 60px rgb(0 0 0 / 0.45); }
+.ov-demo-glass .text-faint { color: rgb(255 255 255 / 0.5); }
+.ov-demo-tick { width: 7px; height: 7px; border-radius: 99px; background: #34d399; box-shadow: 0 0 8px #34d399; flex: none; }
+.ov-demo-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 99px; background: rgb(255 255 255 / 0.07); color: rgb(255 255 255 / 0.78); }
+.ov-demo-chip[data-on] { background: rgb(52 211 153 / 0.16); color: #a7f3d0; }
+.ov-demo-live { width: 6px; height: 6px; border-radius: 99px; background: #34d399; animation: ov-live 1.6s ease-in-out infinite; }
+@keyframes ov-live { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .ov-demo-live { animation: none; } }
 .ghost-demo { background: color-mix(in srgb, var(--color-fg) 3%, transparent); }
 .ghost-orb { width: 30px; height: 30px; flex: none; border-radius: 999px; background: radial-gradient(circle at 35% 30%, #fde68a, #f59e0b 55%, #b45309); box-shadow: 0 0 0 4px rgb(245 158 11 / 0.18), 0 0 22px rgb(245 158 11 / 0.45); }

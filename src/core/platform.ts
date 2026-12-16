@@ -16,6 +16,11 @@ export interface DesktopState {
   tray: boolean;
   /** look for new versions without being asked */
   autoUpdate: boolean;
+  /** the Spark Overlay and its global shortcut */
+  overlay: boolean;
+  overlayShortcut: string;
+  /** false when another app already holds the shortcut */
+  overlayRegistered: boolean;
   projectsFolder: string;
   suggestedFolder: string;
 }
@@ -71,7 +76,7 @@ export interface SparkDesktop {
   pageToken: string;
   bridge: (route: string, body?: unknown) => Promise<unknown>;
   state: () => Promise<DesktopState>;
-  setPrefs: (patch: { closeToTray?: boolean; minimizeToTray?: boolean; startHidden?: boolean; openAtLogin?: boolean; autoUpdate?: boolean }) => Promise<DesktopState>;
+  setPrefs: (patch: { closeToTray?: boolean; minimizeToTray?: boolean; startHidden?: boolean; openAtLogin?: boolean; autoUpdate?: boolean; overlay?: boolean; overlayShortcut?: string }) => Promise<DesktopState>;
   pickFolder: (title?: string) => Promise<{ path: string; name: string } | null>;
   chooseProjectsFolder: (choice: "suggested" | "other") => Promise<DesktopState>;
   folderOp: (root: string, op: FolderOp, parts: string[], data?: string) => Promise<FolderResult>;
@@ -135,6 +140,18 @@ export interface SparkDesktop {
   onUpdate: (cb: (s: UpdateState) => void) => void;
   /** Ghosthand (v7.2): the agent on this computer's mouse and keyboard. Older apps don't have it */
   ghosthand?: GhosthandBridge;
+  overlay?: OverlayHostBridge;
+}
+
+/** the app page's half of the Spark Overlay (electron/overlay.cjs) */
+export interface OverlayHostBridge {
+  publish(state: unknown): Promise<void>;
+  /** DeskShare: the freshest picture of the screen */
+  frame(): Promise<{ dataUrl: string; at: number; width: number; height: number } | null>;
+  toggle(): Promise<void>;
+  /** a Ghosthand run starts: the overlay hands the keyboard back to the app under it */
+  yieldFocus(): Promise<void>;
+  onCommand(cb: (cmd: { type: string } & Record<string, unknown>) => void): void;
 }
 
 export interface GhostElement {
