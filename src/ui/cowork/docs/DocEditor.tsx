@@ -1,7 +1,7 @@
 /* Spark Docs: a block editor with a "/" menu, tracked suggestions, comments, an outline,
    version history and AI quick actions on any selection. */
 
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent as RKeyboardEvent } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as RKeyboardEvent } from "react";
 import { blockText, replaceIn } from "@/core/cowork/markdown";
 import { countWords, inlineHtml, newId, textOf, type DocBlock, type DocData, type Suggestion } from "@/core/cowork/types";
 import { change, openFile, patchMeta, redo, saveVersion, setFocus, undo, useCowork, canUndo, canRedo } from "@/state/cowork";
@@ -14,6 +14,7 @@ import { Block, Ctx, TEXTY, type DocCtx } from "./Block";
 import { caretOffset, deleteBack, placeCaret, selectionBlock, textBeforeCaret, toggleInline } from "./caret";
 import { Comments, History, jumpTo, Outline } from "./DocPanels";
 import { blockOf, KINDS, matchKinds, type BlockKind } from "./slash";
+import { geometry, paginate } from "./paginate";
 
 type Panel = "comments" | "history" | null;
 const UI_KEY = "spark.v7.cowork.docui";
@@ -392,6 +393,41 @@ function DocInner({ id, d, title }: { id: string; d: DocData; title: string }) {
     }
   };
 
+  // A4 sheets: the scroller's width sets the sheet size, the flow's layout sets the page count
+  const paper = useStore((s) => s.settings.docPaper);
+  const flow = useRef<HTMLDivElement>(null);
+  const [avail, setAvail] = useState(900);
+  const [pages, setPages] = useState(1);
+  const geo = useMemo(() => geometry(avail), [avail]);
+  const relayout = useCallback(() => {
+    if (!flow.current) return;
+    const n = paginate(flow.current, geo);
+    setPages((p) => (p === n ? p : n));
+  }, [geo]);
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    setAvail(el.clientWidth);
+    const ro = new ResizeObserver(() => setAvail(el.clientWidth));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  useLayoutEffect(relayout); // every render: blocks, title, header changes
+  const relayoutRef = useRef(relayout);
+  relayoutRef.current = relayout;
+  useEffect(() => {
+    const el = flow.current;
+    if (!el) return;
+    let raf = 0;
+    // layout changes no render announces: images loading, fonts arriving, embeds sizing up
+    const ro = new ResizeObserver(() => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => relayoutRef.current());
+    });
+    ro.observe(el);
+    return () => (cancelAnimationFrame(raf), ro.disconnect());
+  }, []);
+
   const counts = useMemo(() => countWords(d.blocks.map(blockText).join("\n")), [d.blocks]);
   const selCount = bubble ? countWords(bubble.text).words : 0;
   const openComments = d.comments.filter((c) => !c.resolved).length;
@@ -433,9 +469,28 @@ function DocInner({ id, d, title }: { id: string; d: DocData; title: string }) {
         )}
         <div className="flex min-h-0 flex-1">
           {outline && <Outline d={d} scroller={scroller} />}
-          <div ref={scroller} className="cw-doc-scroll min-w-0 flex-1 overflow-y-auto" onClick={onClick} onScroll={() => (setBubble(null), setMenu(null), setSlash(null))}>
-            <div className="cw-page">
-              {d.header && <div className="cw-page-header">{d.header}</div>}
+          <div ref={scroller} data-paper={paper} className="cw-doc-scroll min-w-0 flex-1 overflow-y-auto" onClick={onClick} onScroll={() => (setBubble(null), setMenu(null), setSlash(null))}>
+            <div className="cw-sheets" style={{ width: geo.width, height: pages * (geo.height + geo.gap) - geo.gap }}>
+              {Array.from({ length: pages }, (_, i) => (
+                <div key={i} className="cw-sheet" style={{ top: i * (geo.height + geo.gap), height: geo.height }} aria-hidden="true">
+                  {d.header && (
+                    <div className="cw-sheet-header" style={{ height: geo.top, padding: `0 ${geo.side}px` }}>
+                      {d.header}
+                    </div>
+                  )}
+                  {(d.footer || d.pageNumbers) && (
+                    <div className="cw-sheet-footer" style={{ height: geo.bottom, padding: `0 ${geo.side}px` }}>
+                      <span>{d.footer}</span>
+                      {d.pageNumbers && (
+                        <span>
+                          {i + 1} / {pages}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))}
+              <div ref={flow} className="cw-flow" style={{ padding: `${geo.top}px ${geo.side}px 0` }}>
               <input
                 value={title}
                 onChange={(e) => patchMeta(id, { title: e.target.value })}
@@ -463,12 +518,7 @@ function DocInner({ id, d, title }: { id: string; d: DocData; title: string }) {
               >
                 {d.blocks.length === 0 && <span className="text-faint">Click to start writing, or type / for blocks.</span>}
               </div>
-              {(d.footer || d.pageNumbers) && (
-                <div className="cw-page-footer">
-                  <span>{d.footer}</span>
-                  {d.pageNumbers && <span>Page numbers when printed</span>}
-                </div>
-              )}
+              </div>
             </div>
           </div>
           {panel && (
@@ -716,6 +766,7 @@ function Toolbar(p: { id: string; d: DocData; cur?: DocBlock; outline: boolean; 
       <button className={cx("cw-tool px-2 text-[12.5px]", p.panel === "history" && "cw-tool-on")} onClick={() => p.setPanel(p.panel === "history" ? null : "history")} title="Version history">
         History
       </button>
+      <PaperToggle />
       <Menu label="Page" align="right">
         {() => <PageSetup id={id} d={d} />}
       </Menu>
@@ -752,6 +803,28 @@ function Toolbar(p: { id: string; d: DocData; cur?: DocBlock; outline: boolean; 
 
 const useCtx = () => useContext(Ctx);
 
+/** the document's own paper, independent of the app theme (also in Settings → Appearance) */
+function PaperToggle() {
+  const paper = useStore((s) => s.settings.docPaper);
+  const update = useStore((s) => s.updateSettings);
+  const next = paper === "dark" ? "light" : "dark";
+  return (
+    <button className="cw-tool cw-paper-toggle px-2 text-[12.5px]" onClick={() => update({ docPaper: next })} title={`Paper: ${paper}. Switch to ${next} paper`} aria-label={`Switch to ${next} paper`}>
+      {paper === "dark" ? (
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+          <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />
+        </svg>
+      ) : (
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+        </svg>
+      )}
+      {paper === "dark" ? "Dark paper" : "Light paper"}
+    </button>
+  );
+}
+
 function PageSetup({ id, d }: { id: string; d: DocData }) {
   const set = (patch: Partial<DocData>) => change<DocData>(id, (x) => ({ ...x, ...patch }), { coalesce: "page" });
   return (
@@ -768,7 +841,7 @@ function PageSetup({ id, d }: { id: string; d: DocData }) {
         <input type="checkbox" checked={!!d.pageNumbers} onChange={(e) => set({ pageNumbers: e.target.checked || undefined })} />
         Page numbers
       </label>
-      <p className="text-[11px] leading-relaxed text-faint">Insert a page break from the / menu. Headers, footers and page numbers appear in PDF and Word exports.</p>
+      <p className="text-[11px] leading-relaxed text-faint">Pages are A4 with three-line top and bottom margins, and text flows onto the next sheet by itself. Insert a page break from the / menu. Headers, footers and page numbers show on every sheet and in PDF and Word exports.</p>
     </div>
   );
 }

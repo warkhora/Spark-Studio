@@ -45,10 +45,16 @@ export const CAPABILITY_LABEL: Record<Capability, string> = {
   email_send: "Gmail: send email from your account",
   drive_write: "Google Drive: create files",
   browser: "AI browser: click and type on websites",
+  send_messages: "Ghosthand: send emails or messages from apps on this computer",
+  system_settings: "Ghosthand: change system settings",
+  payments: "Ghosthand: payments and purchases",
 };
 
+/** never "Allowed": always the user's call, every time */
+export const ALWAYS_ASK: Capability[] = ["payments"];
+
 /** capabilities that ask on EVERY call (never cached for the rest of the prompt) */
-export const PER_CALL_CAPABILITIES: Capability[] = ["database_write", "local_system", "email_send"];
+export const PER_CALL_CAPABILITIES: Capability[] = ["database_write", "local_system", "email_send", "send_messages", "system_settings", "payments"];
 
 export interface PreviewProbe {
   ok: boolean;

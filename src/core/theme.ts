@@ -1,4 +1,4 @@
-/* Custom themes: a 2–4 stop gradient plus saturation & surface-tint controls.
+/* Custom themes: one solid colour or a 2–4 stop gradient, plus saturation & surface-tint controls.
    Everything the app needs (CSS tokens, dark/light classification, swatch) is
    derived from those few numbers, so a saved theme is tiny and always valid. */
 
@@ -6,13 +6,14 @@ export type BuiltinThemeId = "ash" | "black" | "night" | "aurora" | "sunset" | "
 export type ThemeId = BuiltinThemeId | `custom:${string}`;
 export type ThemeMode = "dark" | "light";
 export type ThemeBase = "auto" | ThemeMode;
+export type StopCount = 1 | 2 | 3 | 4;
 
 export interface CustomTheme {
   id: `custom:${string}`;
   name: string;
-  /** always 4 colours (#rrggbb); only the first `stopCount` are used */
+  /** always 4 colours (#rrggbb); only the first `stopCount` are used (1 = a solid colour) */
   stops: string[];
-  stopCount: 2 | 3 | 4;
+  stopCount: StopCount;
   shape: "linear" | "radial";
   /** linear angle in degrees (0–360) */
   angle: number;
@@ -162,6 +163,8 @@ function paintStops(t: Colors): RGB[] {
 
 export function gradientCss(t: Colors & Pick<CustomTheme, "shape" | "angle">): string {
   const s = paintStops(t).map(rgbToHex);
+  // one colour: a gradient needs two stops
+  if (s.length === 1) s.push(s[0]);
   return t.shape === "radial" ? `radial-gradient(circle at 30% 20%, ${s.join(", ")})` : `linear-gradient(${Math.round(t.angle)}deg, ${s.join(", ")})`;
 }
 
@@ -235,7 +238,7 @@ export function normalizeCustomTheme(x: unknown): CustomTheme | null {
     id: t.id as CustomTheme["id"],
     name: String(t.name ?? "Custom theme").slice(0, 40) || "Custom theme",
     stops,
-    stopCount: n === 2 || n === 3 || n === 4 ? n : 3,
+    stopCount: n === 1 || n === 2 || n === 3 || n === 4 ? n : 3,
     shape: t.shape === "radial" ? "radial" : "linear",
     angle: clamp(Number(t.angle) || 0, 0, 360),
     saturation: clamp(Number(t.saturation ?? 100), 0, 200),
@@ -244,3 +247,37 @@ export function normalizeCustomTheme(x: unknown): CustomTheme | null {
     createdAt: Number(t.createdAt) || Date.now(),
   };
 }
+
+/* ---------------- one copy of each theme ---------------- */
+
+/** what a theme looks like, whatever it's called, whoever made it: two themes with the same signature are the same theme */
+export function themeSignature(t: Pick<CustomTheme, "stops" | "stopCount" | "shape" | "angle" | "saturation" | "intensity" | "base">): string {
+  const n = Math.min(4, Math.max(1, Math.round(Number(t.stopCount) || 3)));
+  const stops = t.stops.slice(0, n).map((c) => normHex(c));
+  // the direction doesn't matter for one colour, nor the angle for a radial gradient
+  const shape = n === 1 ? "solid" : t.shape === "radial" ? "radial" : `linear${Math.round((((Number(t.angle) || 0) % 360) + 360) % 360 / 5) * 5}`;
+  const r5 = (v: number) => Math.round((Number(v) || 0) / 5) * 5;
+  return [stops.join(","), shape, r5(t.saturation ?? 100), r5(t.intensity ?? 40), t.base === "dark" || t.base === "light" ? t.base : "auto"].join("|");
+}
+
+/** keeps the first copy of each theme (your own before a Marketplace copy); remap: removed id → the id kept */
+export function dedupeThemes(list: CustomTheme[]): { list: CustomTheme[]; remap: Map<string, string> } {
+  const own = (t: CustomTheme) => !t.id.startsWith("custom:market-");
+  const ordered = [...list.filter(own), ...list.filter((t) => !own(t))];
+  const kept = new Map<string, CustomTheme>();
+  const remap = new Map<string, string>();
+  for (const t of ordered) {
+    const sig = themeSignature(t);
+    const first = kept.get(sig);
+    if (first) remap.set(t.id, first.id);
+    else kept.set(sig, t);
+  }
+  const keep = new Set([...kept.values()].map((t) => t.id));
+  return { list: list.filter((t) => keep.has(t.id)).slice(0, 24), remap };
+}
+
+/** a theme of yours that looks just like this one */
+export const sameTheme = (all: CustomTheme[], t: Parameters<typeof themeSignature>[0]): CustomTheme | undefined => {
+  const sig = themeSignature(t);
+  return all.find((x) => themeSignature(x) === sig);
+};

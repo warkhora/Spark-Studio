@@ -6,6 +6,7 @@ import { useStore } from "@/state/store";
 import { IconPlay } from "../icons";
 import { Button, inputCls, cx } from "../primitives";
 import { askSpark } from "./ask";
+import { GhosthandToggle } from "../GhosthandToggle";
 
 const IDEAS: [label: string, prompt: string][] = [
   ["Landing page", "Build a landing page for a small coffee roastery called Nordlys: what they roast, how to order, opening hours and where to find them."],
@@ -122,6 +123,7 @@ export function StartSite({ framework, servers, onServer }: { framework: string 
           <Button type="button" variant="ghost" onClick={() => Object.entries(BLANK).forEach(([p, c]) => setFile(p, c))}>
             Start with a blank page
           </Button>
+          <GhosthandToggle className="ml-auto" />
         </div>
         <div className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[12.5px] text-faint">
           <span>Ideas:</span>

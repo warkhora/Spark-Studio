@@ -15,6 +15,7 @@ import { PlayersDock } from "./PlayersDock";
 import { SceneDock } from "./SceneDock";
 import { StudioDock } from "./StudioDock";
 import { TimelineDock } from "./TimelineDock";
+import { GhosthandToggle } from "../GhosthandToggle";
 
 export function Sandbox({ sid }: { sid: string }) {
   const has = useStore((s) => !!s.files[SCENE_FILE]);
@@ -363,6 +364,7 @@ function StartScene() {
           <Button type="submit" variant="primary" disabled={busy || !text.trim()}>
             {busy ? "Spark is working…" : "Build it"}
           </Button>
+          <GhosthandToggle />
           <span className="flex flex-wrap gap-x-3 gap-y-1 text-[12.5px]">
             {IDEAS.map(([label, prompt]) => (
               <button key={label} type="button" onClick={() => setText(prompt)} className="text-muted underline decoration-line-strong underline-offset-4 hover:text-fg">

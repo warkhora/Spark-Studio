@@ -3,7 +3,7 @@
    controls. Dark or light is chosen, or goes by how bright the colours are. */
 
 import { memo, useMemo, useState, type CSSProperties } from "react";
-import { classifyTheme, DIRECTION_PRESETS, gradientCss, newCustomTheme, themeVars, type CustomTheme, type ThemeBase } from "@/core/theme";
+import { classifyTheme, DIRECTION_PRESETS, gradientCss, newCustomTheme, themeVars, type CustomTheme, type StopCount, type ThemeBase } from "@/core/theme";
 import { SHARED_THEME } from "@/core/market/pack";
 import { useMarket } from "@/state/market";
 import { useStore } from "@/state/store";
@@ -80,12 +80,13 @@ function Generator({ draft, setDraft, onCancel, onSave }: { draft: Draft; setDra
           {/* stops */}
           <div>
             <div className="mb-2 flex items-center gap-3">
-              <span className="text-[12px] font-medium text-muted">Gradient stops</span>
+              <span className="text-[12px] font-medium text-muted">Colors</span>
               <Segmented
                 size="sm"
-                value={String(draft.stopCount) as "2" | "3" | "4"}
-                onChange={(v) => set({ stopCount: Number(v) as 2 | 3 | 4 })}
+                value={String(draft.stopCount) as "1" | "2" | "3" | "4"}
+                onChange={(v) => set({ stopCount: Number(v) as StopCount })}
                 options={[
+                  { value: "1", label: "1" },
                   { value: "2", label: "2" },
                   { value: "3", label: "3" },
                   { value: "4", label: "4" },
@@ -104,7 +105,7 @@ function Generator({ draft, setDraft, onCancel, onSave }: { draft: Draft; setDra
 
           {/* direction */}
           <div>
-            <div className="mb-2 text-[12px] font-medium text-muted">Direction</div>
+            <div className="mb-2 text-[12px] font-medium text-muted">Direction{draft.stopCount === 1 && <span className="ml-1.5 font-normal text-faint">(one color is solid)</span>}</div>
             <div className="flex flex-wrap gap-1.5">
               {DIRECTION_PRESETS.map((d) => (
                 <button

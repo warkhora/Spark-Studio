@@ -687,3 +687,7 @@ body {
   background: #2b2b2b;
   box-shadow: 0 0 0 1px rgb(255 255 255 / 0.7);
 }
+
+/* 7.2 Ghosthand still: the HUD orb, amber while it waits for you */
+.ghost-demo { background: color-mix(in srgb, var(--color-fg) 3%, transparent); }
+.ghost-orb { width: 30px; height: 30px; flex: none; border-radius: 999px; background: radial-gradient(circle at 35% 30%, #fde68a, #f59e0b 55%, #b45309); box-shadow: 0 0 0 4px rgb(245 158 11 / 0.18), 0 0 22px rgb(245 158 11 / 0.45); }

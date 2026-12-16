@@ -66,15 +66,38 @@
 .cw-outline-h3 { padding-left: 32px; font-size: 12px; }
 .cw-outline-on { color: var(--color-fg); box-shadow: inset 2px 0 0 var(--color-spark); }
 
-.cw-doc-scroll { background: var(--color-bg); }
-.cw-page { position: relative; max-width: 800px; margin: 28px auto 80px; padding: 56px 72px 40px; background: var(--color-surface); border: 1px solid var(--color-line); border-radius: 14px; box-shadow: 0 1px 0 var(--color-line), 0 24px 60px -30px rgb(0 0 0 / 0.45); font-size: 15.5px; line-height: 1.65; color: var(--color-fg); }
-@media (max-width: 900px) { .cw-page { padding: 40px 28px; margin: 12px; } }
-.cw-page-header, .cw-page-footer { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--color-faint); }
-.cw-page-header { margin: -32px 0 24px; justify-content: center; }
-.cw-page-footer { margin-top: 32px; padding-top: 10px; border-top: 1px dashed var(--color-line-strong); }
+/* Spark Docs paper: its own light/dark palette, independent of the app theme */
+.cw-doc-scroll { background: var(--paper-desk); }
+.cw-doc-scroll[data-paper="light"] {
+  color-scheme: light;
+  --paper-desk: #dcdee2; --paper-sheet: #ffffff; --paper-edge: rgb(15 23 42 / 0.1);
+  --color-bg: #f3f4f6; --color-surface: #ffffff; --color-raised: #eef0f3; --color-hover: #e7e9ed; --color-panel: #ffffff;
+  --color-line: rgb(15 23 42 / 0.1); --color-line-strong: rgb(15 23 42 / 0.2);
+  --color-fg: #1b1e24; --color-muted: #454b55; --color-faint: #69707b; --color-dim: #9ba0a8; --color-tint: #000000;
+  --color-code: #3b4250; --color-info: #1f6fd1;
+}
+.cw-doc-scroll[data-paper="dark"] {
+  color-scheme: dark;
+  --paper-desk: #131316; --paper-sheet: #1e1e22; --paper-edge: rgb(255 255 255 / 0.07);
+  --color-bg: #18181b; --color-surface: #1e1e22; --color-raised: #2a2a2f; --color-hover: #303036; --color-panel: #26262b;
+  --color-line: rgb(255 255 255 / 0.09); --color-line-strong: rgb(255 255 255 / 0.16);
+  --color-fg: #ececee; --color-muted: #b4b4bb; --color-faint: #8a8a93; --color-dim: #63636b; --color-tint: #ffffff;
+  --color-code: #d4d4d8; --color-info: #7dd3fc;
+}
+/* A4 sheets (210 × 297) stacked with a gap; the text flows over them in one layer */
+.cw-sheets { position: relative; margin: 28px auto 64px; }
+.cw-sheet { position: absolute; left: 0; right: 0; background: var(--paper-sheet); border-radius: 3px; box-shadow: 0 0 0 1px var(--paper-edge), 0 1px 2px rgb(0 0 0 / 0.12), 0 18px 40px -18px rgb(0 0 0 / 0.45); pointer-events: none; }
+.cw-sheet-header, .cw-sheet-footer { position: absolute; left: 0; right: 0; display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 11.5px; color: var(--color-faint); }
+.cw-sheet-header { top: 0; justify-content: center; }
+.cw-sheet-footer { bottom: 0; }
+.cw-flow { position: absolute; top: 0; left: 0; right: 0; font-size: 15.5px; line-height: 1.65; color: var(--color-fg); }
+/* pagination (paginate.ts): a block pushed to the next sheet, a paragraph split across sheets */
+.cw-flow:not([data-measure]) > [data-push] { margin-top: var(--push) !important; }
+.cw-flow:not([data-measure]) [data-brk]:not(:empty)::before { content: ""; float: left; width: 100%; height: var(--brk-h); shape-outside: var(--brk-shape); pointer-events: none; }
+.cw-paper-toggle { display: inline-flex; align-items: center; gap: 5px; }
 .cw-title { width: 100%; margin-bottom: 18px; background: none; border: 0; outline: none; font-size: 34px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.15; color: var(--color-fg); }
 .cw-title::placeholder { color: var(--color-dim); }
-.cw-page-end { min-height: 120px; cursor: text; padding-top: 12px; font-size: 14px; }
+.cw-page-end { cursor: text; padding-top: 12px; font-size: 14px; }
 
 .cw-block { position: relative; margin: 1px 0; border-radius: 6px; }
 .cw-gutter { position: absolute; left: -54px; top: 2px; display: flex; gap: 1px; opacity: 0; transition: opacity 0.12s; }

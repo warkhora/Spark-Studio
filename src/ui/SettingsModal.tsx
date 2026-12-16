@@ -2,11 +2,11 @@ import { memo, useCallback, useEffect, useState } from "react";
 import { EFFORT_LABEL, type Effort } from "@/core/effort";
 import type { ValidationResult } from "@/core/llm/validate";
 import { BUILTIN_ORDER, defOf, isProxyable, kindOf, labelOf, type ProviderKey } from "@/core/providers";
-import { CAPABILITY_LABEL, type Capability } from "@/core/agent/executor";
+import { ALWAYS_ASK, CAPABILITY_LABEL, type Capability } from "@/core/agent/executor";
 import { downloadBackup, restoreBackup } from "@/core/backup";
 import { desktop, HERE, isDesktop, type DesktopState } from "@/core/platform";
 import { signOut, useAccount } from "@/state/account";
-import { SETUP_KEY, useSessionDisk, useStore, type PermLevel, type ToolMode } from "@/state/store";
+import { SETUP_KEY, useSessionDisk, useStore, type DocPaper, type PermLevel, type ToolMode } from "@/state/store";
 import { IconCheck, IconKey, IconPlus, IconTrash } from "./icons";
 import { Button, cx, DraftInput, Field, inputCls, Modal, Segmented, Toggle } from "./primitives";
 import { AboutTab } from "./settings/AboutTab";
@@ -15,6 +15,8 @@ import { CliSetup } from "./settings/CliSetup";
 import { CloudGpuDialog, LocalProviders } from "./settings/LocalModels";
 import { ConnectorsTab } from "./settings/ConnectorsTab";
 import { Row } from "./settings/parts";
+import { RoutingTab } from "./settings/RoutingTab";
+import { GhosthandTab } from "./settings/GhosthandTab";
 import { SkillsTab } from "./settings/SkillsTab";
 import { TokensTab } from "./settings/TokensTab";
 import { UsageTab } from "./settings/UsageTab";
@@ -43,7 +45,9 @@ export function SettingsModal() {
           [
             ["account", "Account & sync"],
             ["providers", "Providers"],
+            ["routing", "Models & Routing"],
             ["agent", "Agent & search"],
+            ["ghosthand", "Ghosthand"],
             ["permissions", "Permissions"],
             ["connectors", "Connectors"],
             ["skills", "Skills & macros"],
@@ -73,7 +77,9 @@ export function SettingsModal() {
       <div key={tab} className="settings-body tab-in min-w-0 flex-1 overflow-y-auto">
         {tab === "account" && <AccountTab />}
         {tab === "providers" && <ProvidersTab />}
+        {tab === "routing" && <RoutingTab />}
         {tab === "agent" && <AgentTab />}
+        {tab === "ghosthand" && <GhosthandTab />}
         {tab === "permissions" && <PermissionsTab />}
         {tab === "connectors" && <ConnectorsTab />}
         {tab === "skills" && <SkillsTab />}
@@ -482,7 +488,7 @@ function AgentTab() {
 /* ---------------- local & sandbox permissions ---------------- */
 
 const PERM_HINT: Record<Capability, string> = {
-  delete: "delete_file, rm / mv in the sandbox shell — in the in-browser workspace or your connected folder.",
+  delete: "delete_file, rm / mv in the sandbox shell — in the in-browser workspace or your connected folder. Ghosthand: deleting files in apps and File Explorer.",
   overwrite: "Replacing or editing a non-empty file in your connected local folder. New files are always fine.",
   run_code: "run_javascript in an isolated, opaque-origin sandbox (it can't read your keys or files).",
   web: "web_search, fetch_webpage, inspect_webpage_design, inspect_image_url.",
@@ -490,10 +496,13 @@ const PERM_HINT: Record<Capability, string> = {
   github_write: "github_create_branch, github_commit_files, github_create_pull_request.",
   database_write: "supabase_mutate_table and supabase_run_sql. Asked on every call while set to Ask.",
   mcp: "Remote MCP server tools that can change things (read-only tools never ask).",
-  local_system: "Local Bridge: run_local_command, local file reads/writes, local MCP servers. Asked on every call while set to Ask.",
+  local_system: "Local Bridge: run_local_command, local file reads/writes, local MCP servers. Ghosthand: commands typed into a terminal, Run (Win+R) and programs it starts. Asked on every call while set to Ask.",
   email_send: "gmail_send_email. Asked on every call while set to Ask (drafts never ask).",
   drive_write: "gdrive_create_file.",
   browser: "Asked once for each website and task. Passwords, codes and card numbers are never typed by Spark, and pages on this computer (localhost) never ask.",
+  send_messages: "Ghosthand clicking Send, Reply or Post, or pressing Enter to send, in mail and chat apps. Asked on every call while set to Ask.",
+  system_settings: "Ghosthand changing Windows Settings, Control Panel, the registry or other system tools. Asked on every call while set to Ask.",
+  payments: "Ghosthand clicking Pay, Buy, Checkout, Place order, Subscribe or Transfer. Always asks, every time: this can't be set to Allowed.",
 };
 
 function PermissionsTab() {
@@ -510,9 +519,9 @@ function PermissionsTab() {
           <Row key={cap} title={CAPABILITY_LABEL[cap]} desc={PERM_HINT[cap]}>
             <Segmented<PermLevel>
               size="sm"
-              value={perms[cap]}
+              value={ALWAYS_ASK.includes(cap) ? "ask" : perms[cap]}
               onChange={(v) => setPermission(cap, v)}
-              options={[
+              options={ALWAYS_ASK.includes(cap) ? [{ value: "ask", label: "Always ask" }] : [
                 { value: "ask", label: "Ask" },
                 { value: "allow", label: "Allowed" },
               ]}
@@ -527,7 +536,7 @@ function PermissionsTab() {
 /* ---------------- appearance ---------------- */
 
 function AppearanceTab() {
-  const { liquidGlass: glass, motion, panelTransparency, glassBlur, refraction, refractionStrength, floatingSidebar } = useStore((s) => s.settings);
+  const { liquidGlass: glass, motion, panelTransparency, glassBlur, refraction, refractionStrength, floatingSidebar, docPaper } = useStore((s) => s.settings);
   const update = useStore((s) => s.updateSettings);
   return (
     <div className="p-6 space-y-6">
@@ -539,6 +548,16 @@ function AppearanceTab() {
           <ThemeStudio />
         </div>
       </div>
+      <Row title="Spark Docs paper" desc="The page and the desk around it in Spark Docs, whatever the app's theme: crisp white paper in a dark app, or a dark page for late writing. Also switchable on the Docs toolbar.">
+        <Segmented<DocPaper>
+          value={docPaper}
+          onChange={(v) => update({ docPaper: v })}
+          options={[
+            { value: "light", label: "Light paper" },
+            { value: "dark", label: "Dark paper" },
+          ]}
+        />
+      </Row>
       <Row title="Animations" desc="How much moves when you switch screens, open panels and dialogs. Reduced only fades; Off changes everything at once.">
         <Segmented<MotionLevel>
           value={motion}

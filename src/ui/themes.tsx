@@ -46,7 +46,7 @@ export const THEMES: ThemeInfo[] = [
   },
   { id: "forest", name: "Forest Moss", blurb: "Nordic pine with emerald moss", swatch: "radial-gradient(circle at 90% 100%,#1d3a2b,transparent 65%),linear-gradient(165deg,#0b1410,#13241c)", fg: "#e8efe9", mode: "dark" },
   { id: "ocean", name: "Ocean Abyss", blurb: "Midnight blue into pelagic teal", swatch: "radial-gradient(circle at 90% 100%,#124059,transparent 65%),linear-gradient(170deg,#07131f,#0c2433)", fg: "#e6f1f8", mode: "dark" },
-  { id: "light", name: "Light", blurb: "Crisp, low-glare daylight", swatch: "linear-gradient(135deg,#fafbfc,#dfe4ea)", fg: "#111827", mode: "light" },
+  { id: "light", name: "Light", blurb: "Soft #DDDDDD daylight, low glare", swatch: "linear-gradient(135deg,#e6e6e6,#d2d2d2)", fg: "#111827", mode: "light" },
 ];
 
 const THEME_COLOR: Record<BuiltinThemeId, string> = {
@@ -58,7 +58,7 @@ const THEME_COLOR: Record<BuiltinThemeId, string> = {
   cyber: "#090a14",
   forest: "#0b1410",
   ocean: "#07131f",
-  light: "#eaedf1",
+  light: "#dddddd",
 };
 
 export function customThemeInfo(t: CustomTheme): ThemeInfo {

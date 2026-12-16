@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { MarketItem } from "@/core/market/pack";
 import type { Files } from "@/core/workspace/vfs";
 import { useAccount } from "@/state/account";
-import { coverOf, importSkill, importTheme, projectFiles, remix, skillOf, useMarket } from "@/state/market";
+import { coverOf, importSkill, importTheme, ownedTheme, projectFiles, remix, skillOf, useMarket } from "@/state/market";
 import { useStore } from "@/state/store";
 import { IconChevron, IconPlay, IconStop } from "../icons";
 import { Button, ConfirmDialog, IconButton } from "../primitives";
@@ -16,7 +16,8 @@ const size = (n: number) => (n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.ma
 export function ItemPage({ item }: { item: MarketItem }) {
   const { show, publish, drop } = useMarket();
   const mine = useAccount((s) => s.user?.uid === item.authorUid);
-  const on = useStore((s) => s.settings.theme === item.theme?.id);
+  const have = useStore((s) => ownedTheme(s.settings.customThemes, item));
+  const on = useStore((s) => s.settings.theme === item.theme?.id || (!!have && s.settings.theme === have.id));
   const toast = useStore((s) => s.toast);
   const [cover, setCover] = useState("");
   const [files, setFiles] = useState<Files | null>(null);
@@ -95,9 +96,21 @@ export function ItemPage({ item }: { item: MarketItem }) {
                 Open and remix
               </Button>
             ) : item.type === "theme" ? (
-              <Button variant="primary" className="mt-5 w-full" disabled={on} onClick={() => importTheme(item)}>
-                {on ? "Applied" : "Apply theme"}
-              </Button>
+              have && !on ? (
+                <div className="mt-5">
+                  <div className="rounded-lg border border-line-strong bg-raised px-3 py-2.5 text-[13px]">
+                    <span className="font-medium">Already in your themes</span>
+                    <span className="text-faint">, as “{have.name}”.</span>
+                  </div>
+                  <Button className="mt-2 w-full" onClick={() => importTheme(item)}>
+                    Turn it on
+                  </Button>
+                </div>
+              ) : (
+                <Button variant="primary" className="mt-5 w-full" disabled={on} onClick={() => importTheme(item)}>
+                  {on ? (have && have.id !== item.theme?.id ? "Already in your themes · on" : "Applied") : "Apply theme"}
+                </Button>
+              )
             ) : imported ? (
               <p className="mt-5 rounded-lg bg-raised px-3 py-2.5 text-[13px]">
                 Imported. Type <span className="font-mono">/{imported}</span> to use it.

@@ -133,6 +133,74 @@ export interface SparkDesktop {
   downloadUpdate: () => Promise<UpdateState>;
   restartToUpdate: () => Promise<void>;
   onUpdate: (cb: (s: UpdateState) => void) => void;
+  /** Ghosthand (v7.2): the agent on this computer's mouse and keyboard. Older apps don't have it */
+  ghosthand?: GhosthandBridge;
+}
+
+export interface GhostElement {
+  type: string;
+  name: string;
+  value: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  enabled: boolean;
+  focused: boolean;
+}
+export interface GhostWindow {
+  title: string;
+  app: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  minimized?: boolean;
+  active?: boolean;
+}
+export interface GhostAction {
+  do: string;
+  x?: number;
+  y?: number;
+  to_x?: number;
+  to_y?: number;
+  text?: string;
+  keys?: string[];
+  key?: string;
+  button?: string;
+  double?: boolean;
+  amount?: number;
+  direction?: string;
+  ms?: number;
+  window?: string;
+  target?: string;
+  repeat?: number;
+}
+export interface GhostShot {
+  same: boolean;
+  changed: number;
+  screen: { width: number; height: number };
+  image: { width: number; height: number };
+  factor: number;
+  dataUrl: string | null;
+}
+export type GhostEvent = { type: "panic" | "stop" | "permissions" | "voice" | "closed" } | { type: "decide"; id: string; decision: "once" | "deny" };
+export interface GhosthandBridge {
+  arm(opts: { hotkey?: string; voice?: boolean }): Promise<{ supported: boolean; hotkey: boolean | null }>;
+  disarm(): Promise<void>;
+  stop(label?: string): Promise<void>;
+  status(s: { status: "ready" | "working" | "waiting" | "stopped" | "done"; label?: string; listening?: boolean; note?: string }): Promise<void>;
+  ask(req: { id: string; action: string; detail: string; kind?: string } | null): Promise<void>;
+  resolved(id: string): Promise<void>;
+  observe(what: "tree", args?: { max?: number; query?: string }): Promise<{ window: GhostWindow; elements: GhostElement[]; more: boolean }>;
+  observe(what: "windows"): Promise<GhostWindow[]>;
+  observe(what: "foreground"): Promise<GhostWindow>;
+  observe(what: "focused"): Promise<{ name: string; type: string } | null>;
+  observe(what: "at", args: { points: { x: number; y: number }[] }): Promise<({ element?: GhostElement; window?: string; app?: string; error?: string })[]>;
+  act(actions: GhostAction[], opts?: { pause?: number }): Promise<{ done: string[]; stopped: string | null; aborted: boolean }>;
+  screenshot(opts?: { width?: number; force?: boolean; region?: { x: number; y: number; w: number; h: number } }): Promise<GhostShot>;
+  minimize(): Promise<void>;
+  onEvent(cb: (ev: GhostEvent) => void): void;
 }
 
 export const desktop: SparkDesktop | null = (typeof window !== "undefined" && (window as unknown as { sparkDesktop?: SparkDesktop }).sparkDesktop) || null;

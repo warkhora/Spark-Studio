@@ -132,12 +132,16 @@ export function ComparePill() {
 }
 
 function CompareSlotPill({ slot }: { slot: "a" | "b" }) {
-  const providerCfgs = useStore((s) => s.settings.providers);
-  const compare = useStore((s) => s.settings.compare);
-  const settings = { providers: providerCfgs, compare };
+  const value = useStore((s) => s.settings.compare[slot]);
   const setSlot = useStore((s) => s.setCompareSlot);
   const running = useStore((s) => !!s.running);
-  const value: CompareSlot = settings.compare[slot];
+  return <ModelSlotPill label={`Model ${slot.toUpperCase()}`} tag={slot.toUpperCase()} value={value} onChange={(v) => setSlot(slot, v)} disabled={running} />;
+}
+
+/** a provider + model choice in a pill (compare slots, Settings → Models & Routing) */
+export function ModelSlotPill({ label, tag, value, onChange, disabled, below, wide }: { label: string; tag?: string; value: CompareSlot; onChange: (v: CompareSlot) => void; disabled?: boolean; below?: boolean; wide?: boolean }) {
+  const providerCfgs = useStore((s) => s.settings.providers);
+  const settings = { providers: providerCfgs };
   const [open, setOpen] = useState(false);
   const [prov, setProv] = useState<ProviderKey>(value.provider);
   const [q, setQ] = useState("");
@@ -156,26 +160,26 @@ function CompareSlotPill({ slot }: { slot: "a" | "b" }) {
   }, [prov, cfg, q]);
   const custom = q.trim() && !list.some((m) => m.id === q.trim()) ? q.trim() : null;
   const pick = (model: string) => {
-    setSlot(slot, { provider: prov, model });
+    onChange({ provider: prov, model });
     close();
   };
   return (
     <div className="relative min-w-0" ref={ref}>
       <button
-        disabled={running}
+        disabled={disabled}
         onClick={() => {
           setProv(value.provider);
           setOpen((o) => !o);
         }}
-        className={cx(pillCls(open), "max-w-[165px]")}
-        title={`Model ${slot.toUpperCase()}: ${value.model || "not set"}`}
+        className={cx(pillCls(open), wide ? "max-w-[260px]" : "max-w-[165px]", "disabled:opacity-60")}
+        title={`${label}: ${value.model || "not set"}`}
       >
-        <span className="font-semibold text-faint">{slot.toUpperCase()}</span>
+        {tag && <span className="font-semibold text-faint">{tag}</span>}
         <span className="min-w-0 truncate text-fg">{value.model ? formatModelDisplayName(value.model) : "Choose…"}</span>
         <IconChevronDown size={11} className={caretCls(open)} />
       </button>
-      <PopoverPanel open={open} role="listbox" className="bottom-9 left-0 w-[340px] max-w-[calc(100vw-2rem)]">
-        <div className="px-3 pt-2.5 text-[11px] text-faint">Model {slot.toUpperCase()}</div>
+      <PopoverPanel open={open} role="listbox" className={cx(below ? "top-9 right-0" : "bottom-9 left-0", "w-[340px] max-w-[calc(100vw-2rem)]")}>
+        <div className="px-3 pt-2.5 text-[11px] text-faint">{label}</div>
         {providers.length > 0 ? (
           <div className="flex flex-wrap gap-1 border-b border-line p-2">
             {providers.map((p) => (

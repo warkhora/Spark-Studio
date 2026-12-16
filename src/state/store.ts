@@ -8,7 +8,7 @@ import { create } from "zustand";
 import { runAgent, type StepGate, type ToolAccess } from "@/core/agent/engine";
 import { HISTORY_LEVELS, shapeHistory, workSoFar, type HistoryLevel } from "@/core/agent/context";
 import { addSpend, budgetStatus, monthKey, quotaName, quotaTitle, when, DEFAULT_BUDGET, handoffMessage, isAffordable, isExpensive, lowNote, NO_SPEND, normalizeBudget, normalizeSpend, overspent, runningLow, type BudgetSettings, type Handoff, type Spend } from "@/core/budget";
-import type { AgentHost, Capability } from "@/core/agent/executor";
+import { ALWAYS_ASK, type AgentHost, type Capability } from "@/core/agent/executor";
 import { buildSystem, COMPACT_PROMPT, SUBAGENT_SYSTEM } from "@/core/agent/prompts";
 import { runPlayers } from "@/core/agent/players";
 import { approved, ORCHESTRATOR_PROMPT, reportOf, REVIEW_PROMPT, runWorkers, subagentTool, TEAM_REPORTS, type WorkerContext, type WorkerModel, type WorkerSpec } from "@/core/agent/workers";
@@ -54,7 +54,11 @@ import { cliConfigOf } from "@/core/cliConfig";
 import { apiFetch, desktop } from "@/core/platform";
 import { nativePath, reviveNative } from "@/core/workspace/native";
 import { brandIconUrl, NOTIF_PROMPTED_KEY, osNotify, requestNotifications } from "@/core/runtime/notify";
-import { BUILTIN_THEMES, normalizeCustomTheme, type CustomTheme, type ThemeId } from "@/core/theme";
+import { BUILTIN_THEMES, dedupeThemes, normalizeCustomTheme, type CustomTheme, type ThemeId } from "@/core/theme";
+import { DEFAULT_ROUTING, normalizeRouting, PLANNER_SYSTEM, routeTable, type RoutingSettings, type Tier } from "@/core/routing";
+import { DEFAULT_GHOST, normalizeGhost, type GhostSettings } from "@/core/ghosthand/voice";
+import { GHOST_TOOLS, GHOSTHAND_PROMPT, ghosthandTools } from "@/core/ghosthand/tools";
+import { ghostAsk, ghostBridge, ghostLabel, ghostResolved, useGhost } from "./ghost";
 import { runJavaScript } from "@/core/runtime/sandbox";
 import type {
   Artifact,
@@ -196,7 +200,15 @@ export interface Settings {
   compare: { a: CompareSlot; b: CompareSlot };
   /** SparkBuddy → Remote Control (Telegram via the Local Bridge) */
   remote: RemoteConfig;
+  /** Settings → Models & Routing: planner, coder and fast-action models */
+  routing: RoutingSettings;
+  /** Settings → Ghosthand: voice prompts and how it starts */
+  ghosthand: GhostSettings;
+  /** Spark Docs' paper, whatever the app's theme */
+  docPaper: DocPaper;
 }
+
+export type DocPaper = "light" | "dark";
 
 export interface CompareSlot {
   provider: ProviderKey;
@@ -256,7 +268,7 @@ interface State {
   hidden: boolean;
   toasts: Toast[];
   modal: "settings" | "usage" | null;
-  settingsTab: "account" | "providers" | "agent" | "permissions" | "connectors" | "skills" | "tokens" | "alerts" | "appearance" | "desktop" | "memory" | "data" | "about";
+  settingsTab: "account" | "providers" | "routing" | "agent" | "ghosthand" | "permissions" | "connectors" | "skills" | "tokens" | "alerts" | "appearance" | "desktop" | "memory" | "data" | "about";
   /** Local Bridge connection status (polled while enabled) */
   bridge: BridgeStatus;
   /** composer Compare toggle: the next prompt goes to Model A and Model B side by side */
@@ -402,6 +414,9 @@ const IDLE_HUD: MeterSnapshot = {
   label: "",
 };
 
+/** marks the planner's blueprint in the builder's prompt */
+const BLUEPRINT = "[Blueprint from the planner model: follow it, and adapt where the files say otherwise]";
+
 /** desktop app: the guided setup has been completed (or skipped) */
 export const SETUP_KEY = "spark_desktop_setup_complete";
 
@@ -425,6 +440,9 @@ const DEFAULT_SETTINGS: Settings = {
     email_send: "ask",
     drive_write: "ask",
     browser: "ask",
+    send_messages: "ask",
+    system_settings: "ask",
+    payments: "ask",
   },
   alerts: { prompt: null, session: null, lifetime: null, lifetimeNotified: null },
   budget: DEFAULT_BUDGET,
@@ -450,6 +468,9 @@ const DEFAULT_SETTINGS: Settings = {
   skills: [],
   compare: { a: { provider: "openrouter", model: "" }, b: { provider: "openrouter", model: "" } },
   remote: DEFAULT_REMOTE,
+  routing: DEFAULT_ROUTING,
+  ghosthand: DEFAULT_GHOST,
+  docPaper: "light",
 };
 
 /* ---------------- per-session workspaces ----------------
@@ -499,7 +520,9 @@ function loadSettings(): Settings {
     if (provider === "custom") provider = "custom:default";
   }
   const migrated = (s.version ?? 1) < 2;
-  const customThemes = (Array.isArray(s.customThemes) ? s.customThemes : []).map(normalizeCustomTheme).filter((t): t is CustomTheme => !!t).slice(0, 24);
+  // one copy of each theme: Marketplace installs of a theme you already had (v7.1 and older) are merged
+  const { list: customThemes, remap } = dedupeThemes((Array.isArray(s.customThemes) ? s.customThemes : []).map(normalizeCustomTheme).filter((t): t is CustomTheme => !!t));
+  const savedTheme = remap.get(String(s.theme)) ?? s.theme;
   return {
     ...DEFAULT_SETTINGS,
     ...s,
@@ -509,14 +532,14 @@ function loadSettings(): Settings {
     // web tools became Spark's own and are on by default in v2
     webSearch: migrated ? true : (s.webSearch ?? true),
     customThemes,
-    theme: (BUILTIN_THEMES as string[]).includes(String(s.theme)) || customThemes.some((t) => t.id === s.theme) ? (s.theme as ThemeId) : "ash",
+    theme: (BUILTIN_THEMES as string[]).includes(String(savedTheme)) || customThemes.some((t) => t.id === savedTheme) ? (savedTheme as ThemeId) : "ash",
     panelTransparency: between(s.panelTransparency, 0, 100, DEFAULT_SETTINGS.panelTransparency),
     glassBlur: between(s.glassBlur, 2, 24, DEFAULT_SETTINGS.glassBlur),
     refraction: s.refraction !== false,
     refractionStrength: between(s.refractionStrength, 0, 100, DEFAULT_SETTINGS.refractionStrength),
     floatingSidebar: s.floatingSidebar === true,
     motion: MOTION_LEVELS.includes(s.motion as MotionLevel) ? s.motion! : DEFAULT_SETTINGS.motion,
-    permissions: { ...DEFAULT_SETTINGS.permissions, ...(s.permissions ?? {}) },
+    permissions: { ...DEFAULT_SETTINGS.permissions, ...(s.permissions ?? {}), payments: "ask" },
     alerts: { ...DEFAULT_SETTINGS.alerts, ...(s.alerts ?? {}) },
     budget: normalizeBudget(s.budget),
     historyLevel: HISTORY_LEVELS.includes(s.historyLevel as HistoryLevel) ? s.historyLevel! : "standard",
@@ -525,6 +548,9 @@ function loadSettings(): Settings {
     connectors: normalizeConnectors(s.connectors),
     skills: Array.isArray(s.skills) ? s.skills.filter((k) => k && typeof k.name === "string").map((k) => ({ ...k, source: "global" as const })) : [],
     remote: { ...DEFAULT_REMOTE, ...(s.remote ?? {}) },
+    routing: normalizeRouting(s.routing),
+    ghosthand: normalizeGhost(s.ghosthand),
+    docPaper: s.docPaper === "dark" ? "dark" : "light",
     compare: {
       a: { ...DEFAULT_SETTINGS.compare.a, ...(s.compare?.a ?? {}) },
       b: { ...DEFAULT_SETTINGS.compare.b, ...(s.compare?.b ?? {}) },
@@ -924,6 +950,15 @@ export const useStore = create<Store>()((set, get) => {
     };
   };
 
+  /** Settings → Models & Routing: the model for a tier, or null when routing is off */
+  const tierModel = (tier: Tier, effort?: Effort): (WorkerModel & { key: ProviderKey }) | null => {
+    const st = get();
+    if (!st.settings.routing.enabled) return null;
+    const t = routeTable(st.settings.routing, st.settings.providers, providerReady, { provider: st.settings.provider, model: currentModel() })[tier];
+    if (!t.model || !providerReady(t.provider)) return null;
+    return resolveModel(t.provider, t.model, effort);
+  };
+
   async function startRun(sid: string, mid: string, history: ChatMsg[], opts: RunOptions = {}) {
     if (get().settings.connectors.bridge.enabled || get().settings.connectors.mcp.some((m) => m.enabled && !m.tools)) {
       set({ running: sid });
@@ -933,8 +968,12 @@ export const useStore = create<Store>()((set, get) => {
     const st = get();
     const session = st.sessions.find((s) => s.id === sid)!;
     const buddy = session.buddy;
+    // Ghosthand is switched on in this conversation: it works the mouse and keyboard
+    const ghost = ghostBridge && useGhost.getState().armed === sid ? ghostBridge : null;
+    // routing: the builder does the work, the fast model drives Ghosthand. A SparkBuddy's own model wins
+    const routed = opts.takeover || buddy?.provider ? null : tierModel(ghost ? "tool" : "coder", session.effort);
     // a SparkBuddy may pin its own provider + model (falls back to the global choice)
-    const main = opts.takeover ? resolveModel(opts.takeover.provider, opts.takeover.model) : resolveModel(buddy?.provider, buddy?.model, buddy?.effort ?? session.effort);
+    const main = opts.takeover ? resolveModel(opts.takeover.provider, opts.takeover.model) : (routed ?? resolveModel(buddy?.provider, buddy?.model, buddy?.effort ?? session.effort));
     const { key: provider, provider: kind, config: cfg, model, price, vision } = main;
     const mode = session.mode;
     const runStarted = performance.now();
@@ -1143,21 +1182,26 @@ export const useStore = create<Store>()((set, get) => {
         }
         if (rule === "allow") return true;
         // per-call capabilities (local commands, database writes) are never cached for the prompt
-        if ((rule !== "ask" && get().settings.permissions[cap] === "allow") || (!perCall && grantedThisPrompt.has(cap))) return true;
+        if ((rule !== "ask" && get().settings.permissions[cap] === "allow" && !ALWAYS_ASK.includes(cap)) || (!perCall && grantedThisPrompt.has(cap))) return true;
         const decision = await new Promise<"once" | "forever" | "deny">((resolve) => {
           const id = uid();
           permissionWaiters.set(id, resolve);
           addBlockNow(sid, mid, { id, type: "permission", capability: cap, action, target });
           meter.label = "Waiting for permission…";
+          // Ghosthand pauses, and its HUD opens with Accept / Deny
+          ghostAsk(sid, id, action, target, cap.replace(/_/g, " "));
           notifyApprovalNeeded(sid, action, target);
           if (buddy?.remote) remoteAsk(id, `${buddyEmoji(buddy.icon)} ${buddy.name}: ${action}`, target, signal);
           signal.addEventListener("abort", () => {
-            if (permissionWaiters.delete(id)) resolve("deny");
+            if (permissionWaiters.delete(id)) {
+              ghostResolved(id);
+              resolve("deny");
+            }
           });
         });
         meter.label = "Working…";
         if (decision === "deny") return false;
-        if (decision === "forever" && cap !== "local_system" && cap !== "email_send") get().setPermission(cap, "allow");
+        if (decision === "forever" && cap !== "local_system" && cap !== "email_send" && !ALWAYS_ASK.includes(cap)) get().setPermission(cap, "allow");
         if (!perCall) grantedThisPrompt.add(cap);
         return true;
       },
@@ -1209,19 +1253,22 @@ export const useStore = create<Store>()((set, get) => {
       vision,
       signal,
       runSubagent: async (task) => {
-        const subModel = get().settings.subagentModel.trim() || model;
+        // routing: research and searches go to the fast model, unless a subagent model is set
+        const fast = get().settings.subagentModel.trim() ? null : tierModel("tool");
+        const subModel = fast?.model ?? (get().settings.subagentModel.trim() || model);
+        const subCfg = fast?.config ?? cfg;
         meter.label = "Sub-agent working…";
         const r = await completeOnce({
-          provider: kind,
-          providerName: labelOf(provider, cfg),
-          config: cfg,
+          provider: fast?.provider ?? kind,
+          providerName: fast?.providerName ?? labelOf(provider, cfg),
+          config: subCfg,
           model: subModel,
           system: SUBAGENT_SYSTEM,
           history: [{ role: "user", content: task }],
           vision: false,
           signal,
         });
-        const c = costOf(priceOf(cfg, subModel), r.usage);
+        const c = costOf(priceOf(subCfg, subModel), r.usage);
         alsoSpent(r.usage, c, subModel);
         return r;
       },
@@ -1303,6 +1350,20 @@ ${reportOf(runs)}`;
         });
     }
 
+    /* ---- Ghosthand: this computer's mouse and keyboard ---- */
+    if (ghost) {
+      const tools = ghosthandTools({
+        bridge: ghost,
+        vision,
+        permit: (cap, action, detail) => host.permit(cap, action, detail, true),
+        status: ghostLabel,
+        minimizeFirst: st.settings.ghosthand.minimize,
+      });
+      for (const t of tools) connectorTools.set(t.spec.name, t);
+      // Stop, a budget stop or a new prompt: the input ends at once
+      signal.addEventListener("abort", () => void ghost.stop("Stopped").catch(() => undefined));
+    }
+
     /* ---- Spark Cowork: its tools exist in every run, but are sent only once loaded ---- */
     const cowork = await import("./coworkTools").catch(() => null);
     if (cowork) for (const t of cowork.coworkTools()) connectorTools.set(t.spec.name, t);
@@ -1319,6 +1380,7 @@ ${reportOf(runs)}`;
         if (sandbox3d && sandboxMode(sid, filesOf(sid)) === "3d") for (const n of SCENE_TOOLS) on.add(n);
         // the Cowork partner works in the files from the start
         if (partner) for (const n of COWORK_TOOLS) on.add(n);
+        if (ghost) for (const n of GHOST_TOOLS) on.add(n);
         return on;
       },
       enable: (names) => get().setTools(names, true, sid),
@@ -1454,11 +1516,43 @@ ${log}
 Tell the user in a few sentences how it went. Don't start another game.` }];
         patchSession(sid, (s) => ({ ...s, history: turns }));
       }
+      /* routing: the planner writes the blueprint, the builder follows it */
+      const planner =
+        !ghost && !buddy && !opts.takeover && !opts.players && (mode === "code" || mode === "cowork") && st.settings.routing.plannerPass && lastUserText.trim().length >= 60 && !lastUserText.startsWith("/") && !lastUserText.includes(BLUEPRINT)
+          ? tierModel("planner")
+          : null;
+      if (planner && (planner.model !== model || planner.key !== provider) && (isFree(planner.price) || !budgetNow().full)) {
+        meter.label = `Planning with ${formatModelDisplayName(planner.model)}…`;
+        try {
+          const r = await completeOnce({
+            provider: planner.provider,
+            providerName: planner.providerName,
+            config: planner.config,
+            model: planner.model,
+            system: PLANNER_SYSTEM,
+            history: [{ role: "user", content: `${lastUserText}${base.workspaceSummary ? `\n\nThe project's files:\n${base.workspaceSummary}` : ""}` }],
+            vision: false,
+            signal,
+          });
+          alsoSpent(r.usage, costOf(planner.price, r.usage), planner.model);
+          const blueprint = r.text.trim();
+          const turn = turns[turns.length - 1];
+          if (blueprint && turn?.role === "user") {
+            addBlockNow(sid, mid, { id: uid(), type: "notice", tone: "info", text: `Planned by ${formatModelDisplayName(planner.model)}, built by ${formatModelDisplayName(model)}.` });
+            turns = [...turns.slice(0, -1), { ...turn, content: `${turn.content}\n\n${BLUEPRINT}\n${blueprint}` }];
+            patchSession(sid, (s) => ({ ...s, history: turns }));
+          }
+        } catch (e) {
+          // the plan is a help, not a must: the builder plans for itself
+          if (signal.aborted) throw e;
+        }
+        meter.label = "Working…";
+      }
       outcome = await runAgent({
         ...base,
         host,
         history: turns,
-        skillsPrompt: [buddy ? buddyPrompt(buddy) : "", canSplit ? ORCHESTRATOR_PROMPT : "", base.skillsPrompt].filter(Boolean).join("\n\n"),
+        skillsPrompt: [buddy ? buddyPrompt(buddy) : "", canSplit ? ORCHESTRATOR_PROMPT : "", ghost ? GHOSTHAND_PROMPT : "", base.skillsPrompt].filter(Boolean).join("\n\n"),
         saveSkill: !!opts.saveSkill,
         planning: !!buddy,
         maxSteps: buddy ? Math.max(8, Math.min(120, buddy.maxSteps || 40)) : undefined,
@@ -1814,7 +1908,8 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
   /** Spark Cowork's quick actions (rewrite, summarize, translate …): one answer, no tools */
   const quickAsk = async (system: string, prompt: string, signal?: AbortSignal): Promise<string> => {
     const s = activeSession();
-    const m = resolveModel(undefined, undefined, s?.effort);
+    // routing: grammar checks, rewrites and email summaries go to the fast model
+    const m = tierModel("tool", s?.effort) ?? resolveModel(undefined, undefined, s?.effort);
     if (!m.model || !providerReady(m.key)) throw new Error("Connect a provider and pick a model first.");
     if (!isFree(m.price) && budgetNow().full) throw new Error(`Not asked: ${limitText()}.`);
     try {
@@ -2304,6 +2399,7 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
     decidePermission: (blockId, decision) => {
       const resolve = permissionWaiters.get(blockId);
       permissionWaiters.delete(blockId);
+      ghostResolved(blockId);
       const rb = remoteReady();
       if (rb && resolve) void bridgeTelegramResolve(rb, blockId, decision).catch(() => {});
       for (const s of get().sessions) {
@@ -2332,7 +2428,7 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
       void startRun(session.id, messageId, session.history);
     },
 
-    setPermission: (cap, level) => set((s) => ({ settings: { ...s.settings, permissions: { ...s.settings.permissions, [cap]: level } } })),
+    setPermission: (cap, level) => set((s) => ({ settings: { ...s.settings, permissions: { ...s.settings.permissions, [cap]: ALWAYS_ASK.includes(cap) ? "ask" : level } } })),
 
     setAlerts: async (patch) => {
       const next = { ...get().settings.alerts, ...patch };

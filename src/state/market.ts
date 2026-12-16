@@ -3,7 +3,7 @@
 import { create } from "zustand";
 import { SHARED_THEME, safeFiles, skillText, type MarketItem, type MarketType } from "@/core/market/pack";
 import { parseSkillMd } from "@/core/skills/skills";
-import type { CustomTheme } from "@/core/theme";
+import { sameTheme, type CustomTheme } from "@/core/theme";
 import type { Files } from "@/core/workspace/vfs";
 import { useStore } from "./store";
 
@@ -101,11 +101,19 @@ export async function importSkill(item: MarketItem): Promise<string> {
 /** the themes you made yourself, which are the ones you can publish */
 export const ownThemes = (all: CustomTheme[]) => all.filter((t) => !t.id.startsWith(SHARED_THEME));
 
-/** into your themes, and on; importing it again updates it */
+/** the theme of yours that looks just like this Marketplace theme (yours, or one you installed before) */
+export const ownedTheme = (all: CustomTheme[], item: MarketItem): CustomTheme | undefined => (item.theme ? sameTheme(all, item.theme) : undefined);
+
+/** into your themes, and on; importing it again updates it. One that's already among your themes isn't added twice */
 export function importTheme(item: MarketItem): void {
   const st = useStore.getState();
   const t = item.theme!;
   const { customThemes } = st.settings;
+  const have = ownedTheme(customThemes, item);
+  if (have) {
+    st.setTheme(have.id);
+    return st.toast(`Already in your themes, as “${have.name}”. It's on.`, "info");
+  }
   if (customThemes.length >= 24 && !customThemes.some((x) => x.id === t.id)) return st.toast("You have 24 themes, which is the most that fit. Delete one in Settings, Appearance.", "error");
   st.saveCustomTheme(t);
   st.toast(`“${t.name}” is on. You'll find it with your themes.`, "success");

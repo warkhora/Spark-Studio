@@ -73,6 +73,20 @@ if (init) {
       },
     },
 
+    ghosthand: {
+      arm: (opts) => ipcRenderer.invoke("ghosthand:arm", opts),
+      disarm: () => ipcRenderer.invoke("ghosthand:disarm"),
+      stop: (label) => ipcRenderer.invoke("ghosthand:stop", label),
+      status: (s) => ipcRenderer.invoke("ghosthand:status", s),
+      ask: (req) => ipcRenderer.invoke("ghosthand:ask", req),
+      resolved: (id) => ipcRenderer.invoke("ghosthand:resolved", id),
+      observe: (what, args) => ipcRenderer.invoke("ghosthand:observe", what, args),
+      act: (actions, opts) => ipcRenderer.invoke("ghosthand:act", actions, opts),
+      screenshot: (opts) => ipcRenderer.invoke("ghosthand:screenshot", opts),
+      minimize: () => ipcRenderer.invoke("ghosthand:minimize"),
+      onEvent: (cb) => void ipcRenderer.on("ghosthand:event", (_e, ev) => cb(ev)),
+    },
+
     updateState: () => ipcRenderer.invoke("update:state"),
     checkForUpdates: () => ipcRenderer.invoke("update:check"),
     downloadUpdate: () => ipcRenderer.invoke("update:download"),

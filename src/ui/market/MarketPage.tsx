@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { TAGS, type MarketItem, type MarketType } from "@/core/market/pack";
 import { useAccount } from "@/state/account";
-import { importSkill, importTheme, useMarket } from "@/state/market";
+import { importSkill, importTheme, ownedTheme, useMarket } from "@/state/market";
 import { useStore } from "@/state/store";
 import { IconCode, IconCube, IconGlobe, IconSearch, IconUpload } from "../icons";
 import { Select } from "../pickers";
@@ -168,7 +168,8 @@ function ProjectTile({ item, onOpen }: { item: MarketItem; onOpen: () => void })
 }
 
 function ThemeTile({ item, onOpen }: { item: MarketItem; onOpen: () => void }) {
-  const on = useStore((s) => s.settings.theme === item.theme!.id);
+  const have = useStore((s) => ownedTheme(s.settings.customThemes, item));
+  const on = useStore((s) => s.settings.theme === item.theme!.id || (!!have && s.settings.theme === have.id));
   return (
     <div className="min-w-0">
       <button onClick={onOpen} aria-label={`Open ${item.title}`} className="block w-full text-left transition-transform duration-300 active:scale-[0.99]">
@@ -179,9 +180,15 @@ function ThemeTile({ item, onOpen }: { item: MarketItem; onOpen: () => void }) {
           <span className="block truncate text-[13.5px] font-medium text-fg">{item.title}</span>
           <span className="mt-0.5 block truncate text-[12.5px] text-faint">by {item.authorName}</span>
         </button>
-        <Button size="sm" disabled={on} onClick={() => importTheme(item)}>
-          {on ? "Applied" : "Apply theme"}
-        </Button>
+        {have && !on ? (
+          <button onClick={() => importTheme(item)} title={`It's in your themes as “${have.name}”. Click to turn it on.`} className="flex-none rounded-full border border-line-strong bg-raised px-2.5 py-1 text-[11.5px] font-medium text-muted hover:text-fg">
+            Already in your themes
+          </button>
+        ) : (
+          <Button size="sm" disabled={on} onClick={() => importTheme(item)}>
+            {on ? "Applied" : "Apply theme"}
+          </Button>
+        )}
       </div>
     </div>
   );

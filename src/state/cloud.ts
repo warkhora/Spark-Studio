@@ -33,7 +33,7 @@ import { clean, COWORK_MAX, docIdOf, withKeys, type Data, type Item, type Kind, 
 import { decide, GONE, hashOf } from "@/core/cloud/merge";
 import { auth, db, emulatorAuthUrl, firebaseConfig } from "@/core/firebase";
 import { desktop } from "@/core/platform";
-import { normalizeCustomTheme } from "@/core/theme";
+import { normalizeCustomTheme, themeSignature } from "@/core/theme";
 import { newBuddyConfig, type Session } from "@/core/types";
 import { setUser, useAccount, type AccountUser } from "./account";
 import { normalizeLifetime, totalRequests } from "@/core/lifetime";
@@ -372,6 +372,8 @@ function apply(kind: Kind, id: string, data: Data): boolean {
   if (kind === "theme") {
     const t = normalizeCustomTheme({ ...data, id });
     const exists = settings.customThemes.some((x) => x.id === id);
+    // a copy of a theme that's here under another id stays out: one copy of each
+    if (t && !exists && settings.customThemes.some((x) => x.id !== id && themeSignature(x) === themeSignature(t))) return true;
     if (!t || (!exists && settings.customThemes.length >= 24)) return false;
     patch({ customThemes: exists ? settings.customThemes.map((x) => (x.id === id ? t : x)) : [...settings.customThemes, t] });
   } else if (kind === "skill") {

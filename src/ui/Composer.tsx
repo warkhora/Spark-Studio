@@ -11,6 +11,7 @@ import { ComposerDock, MentionMenu } from "./ComposerDock";
 import { ComparePill, ContextMeter, SlashMenu, useSlashItems, type SlashItem } from "./ComposerExtras";
 import { IconColumns, IconDesktop, IconFile, IconImage, IconPlus, IconSend, IconStop, IconTerminal, IconUsers, IconX } from "./icons";
 import { EffortPill } from "./EffortPill";
+import { GhosthandToggle } from "./GhosthandToggle";
 import { ToolsMenu } from "./ToolsMenu";
 import { UsagePill } from "./UsagePill";
 import { ConfirmDialog, cx, PopoverPanel, useDismiss } from "./primitives";
@@ -369,6 +370,7 @@ ${pending.text}`));
             </PopoverPanel>
           </div>
 
+          <GhosthandToggle sid={session.id} />
           <div className={cx("flex flex-nowrap items-center gap-x-1", compareOn ? "min-w-0" : "flex-none")}>
             {!partner && <ModePill />}
             {!partner && <ComparePill />}

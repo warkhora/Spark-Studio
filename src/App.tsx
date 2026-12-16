@@ -29,6 +29,7 @@ import { startUpdates } from "./state/update";
 import { startCliSync } from "./state/cliSync";
 import { useStore } from "./state/store";
 import { startCowork } from "./state/cowork";
+import { initGhosthand } from "./state/ghostControl";
 
 const CoworkPage = lazy(() => import("./ui/cowork/CoworkPage"));
 
@@ -45,6 +46,8 @@ export default function App() {
   useEffect(startUpdates, []);
   // Spark Cowork's files (and their sync) load at start, the editors only when opened
   useEffect(startCowork, []);
+  // Ghosthand: the HUD, Esc Esc and the voice hotkey reach the page from here
+  useEffect(initGhosthand, []);
 
   // Local Bridge status pill: poll while enabled (cheap GET /info on 127.0.0.1)
   const bridgeOn = useStore((s) => s.settings.connectors.bridge.enabled && !!s.settings.connectors.bridge.token.trim());

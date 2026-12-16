@@ -25,6 +25,10 @@ const make =
 
 export const IconSpark = make(<path d="M13 2 4.5 14H11l-1 8 8.5-12H12l1-8z" fill="currentColor" stroke="none" />);
 export const IconPlus = make(<path d="M12 5v14M5 12h14" />);
+/** Ghosthand: a pointing hand */
+export const IconGhosthand = make(
+  <path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V12m0-.5v-2a1.5 1.5 0 0 1 3 0V12m0-1.5a1.5 1.5 0 0 1 3 0V12m0-.5a1.5 1.5 0 0 1 3 0V16a6 6 0 0 1-6 6h-2c-2.8 0-4.5-.9-6-2.4l-3.6-3.6a1.5 1.5 0 0 1 2.1-2.1L8 16" />
+);
 /** two things side by side */
 export const IconColumns = make(<path d="M5.5 5h13A1.5 1.5 0 0 1 20 6.5v11a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5v-11A1.5 1.5 0 0 1 5.5 5zM12 5v14" />);
 export const IconSend = make(<path d="M12 19V5M5.5 11.5 12 5l6.5 6.5" />);

@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:" />
+    <title>Ghosthand HUD</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --ease: cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: transparent;
+        overflow: hidden;
+        font: 13px/1.4 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+        color: #f2f2f5;
+        user-select: none;
+        -webkit-font-smoothing: antialiased;
+      }
+      .wrap {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        padding: 6px;
+      }
+      /* Liquid Glass: layered translucent fill, a specular rim and a soft sheen */
+      .pill {
+        position: relative;
+        border-radius: 22px;
+        background:
+          linear-gradient(160deg, rgb(255 255 255 / 0.13), rgb(255 255 255 / 0.03) 42%, rgb(255 255 255 / 0.06)),
+          rgb(24 24 30 / 0.84);
+        box-shadow:
+          inset 1px 1px 1.5px -0.5px rgb(255 255 255 / 0.5),
+          inset -1px -1px 1.5px -0.5px rgb(255 255 255 / 0.22),
+          inset 0 0 0 1px rgb(255 255 255 / 0.1),
+          0 10px 30px -12px rgb(0 0 0 / 0.7);
+        overflow: hidden;
+        transition: border-radius 0.3s var(--ease);
+      }
+      .pill.open {
+        border-radius: 18px;
+      }
+      .row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        height: 52px;
+        padding: 0 8px 0 12px;
+      }
+      .orb {
+        position: relative;
+        flex: none;
+        width: 28px;
+        height: 28px;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        background: radial-gradient(circle at 35% 30%, #c4b5fd, #7c3aed 55%, #3b0764);
+        box-shadow: 0 0 14px -2px rgb(167 139 250 / 0.8);
+      }
+      .orb svg {
+        width: 16px;
+        height: 16px;
+      }
+      .orb::after {
+        content: "";
+        position: absolute;
+        inset: -4px;
+        border-radius: 50%;
+        border: 1.5px solid rgb(196 181 253 / 0.55);
+        opacity: 0;
+      }
+      [data-status="working"] .orb::after,
+      [data-listening="true"] .orb::after {
+        animation: ring 1.4s var(--ease) infinite;
+      }
+      [data-status="waiting"] .orb {
+        background: radial-gradient(circle at 35% 30%, #fde68a, #f59e0b 55%, #78350f);
+        box-shadow: 0 0 14px -2px rgb(251 191 36 / 0.8);
+      }
+      [data-status="stopped"] .orb {
+        background: radial-gradient(circle at 35% 30%, #fca5a5, #dc2626 55%, #450a0a);
+        box-shadow: 0 0 12px -3px rgb(248 113 113 / 0.7);
+      }
+      [data-listening="true"] .orb {
+        background: radial-gradient(circle at 35% 30%, #a7f3d0, #10b981 55%, #064e3b);
+        box-shadow: 0 0 14px -2px rgb(52 211 153 / 0.8);
+      }
+      @keyframes ring {
+        from {
+          transform: scale(0.85);
+          opacity: 0.9;
+        }
+        to {
+          transform: scale(1.35);
+          opacity: 0;
+        }
+      }
+      .text {
+        min-width: 0;
+        flex: 1;
+      }
+      .title {
+        font-size: 12.5px;
+        font-weight: 600;
+        letter-spacing: 0.01em;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .label {
+        font-size: 11.5px;
+        color: rgb(235 235 245 / 0.62);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      button {
+        font: inherit;
+        color: inherit;
+        border: 0;
+        cursor: pointer;
+        outline: none;
+      }
+      .btn {
+        height: 30px;
+        padding: 0 11px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 600;
+        background: rgb(255 255 255 / 0.1);
+        box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12);
+        transition: background 0.15s;
+        white-space: nowrap;
+      }
+      .btn:hover {
+        background: rgb(255 255 255 / 0.18);
+      }
+      .icon {
+        width: 30px;
+        padding: 0;
+        display: grid;
+        place-items: center;
+      }
+      .stop {
+        background: rgb(239 68 68 / 0.9);
+        box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.25);
+      }
+      .stop:hover {
+        background: rgb(248 80 80);
+      }
+      /* the window grows from the bottom edge (main process), which reveals the card smoothly */
+      .ask {
+        display: none;
+      }
+      .open .ask {
+        display: block;
+        animation: rise 0.28s var(--ease);
+      }
+      @keyframes rise {
+        from {
+          opacity: 0;
+          transform: translateY(8px);
+        }
+      }
+      .card {
+        margin: 0 10px 10px;
+        padding: 10px 12px 12px;
+        border-radius: 14px;
+        background: rgb(0 0 0 / 0.28);
+        box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08);
+      }
+      .kicker {
+        font-size: 10.5px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #fbbf24;
+      }
+      .action {
+        margin-top: 3px;
+        font-size: 13px;
+        font-weight: 600;
+        line-height: 1.35;
+      }
+      .detail {
+        margin-top: 4px;
+        max-height: 92px;
+        overflow: auto;
+        font-size: 11.5px;
+        line-height: 1.45;
+        color: rgb(235 235 245 / 0.7);
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+      .choices {
+        display: flex;
+        gap: 8px;
+        margin-top: 10px;
+      }
+      .choices button {
+        flex: 1;
+        height: 34px;
+        border-radius: 11px;
+        font-size: 13px;
+        font-weight: 650;
+      }
+      .accept {
+        background: #f5f5f7;
+        color: #111;
+      }
+      .accept:hover {
+        background: #fff;
+      }
+      .deny {
+        background: rgb(255 255 255 / 0.1);
+        box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.16);
+      }
+      .deny:hover {
+        background: rgb(239 68 68 / 0.85);
+      }
+      .hint {
+        margin: -4px 12px 8px;
+        font-size: 10.5px;
+        color: rgb(235 235 245 / 0.45);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap" id="wrap">
+      <div class="pill" id="pill" data-status="ready" data-listening="false">
+        <div class="row">
+          <div class="orb" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V12" />
+              <path d="M11 11.5v-2a1.5 1.5 0 0 1 3 0V12" />
+              <path d="M14 10.5a1.5 1.5 0 0 1 3 0V12" />
+              <path d="M17 11.5a1.5 1.5 0 0 1 3 0V16a6 6 0 0 1-6 6h-2c-2.8 0-4.5-.9-6-2.4l-3.6-3.6a1.5 1.5 0 0 1 2.1-2.1L8 16" />
+            </svg>
+          </div>
+          <div class="text">
+            <div class="title" id="title">Ghosthand</div>
+            <div class="label" id="label">Ready</div>
+          </div>
+          <button class="btn icon" id="perm" title="Permissions" aria-label="Open Settings, Permissions">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></svg>
+          </button>
+          <button class="btn stop" id="stop" title="Stop (Esc Esc)">Stop</button>
+        </div>
+        <div class="ask">
+          <div>
+            <div class="card">
+              <div class="kicker" id="kicker">Needs your OK</div>
+              <div class="action" id="action"></div>
+              <div class="detail" id="detail"></div>
+              <div class="choices">
+                <button class="deny" id="deny">Deny</button>
+                <button class="accept" id="accept">Accept</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="hint" id="hint"></div>
+      </div>
+    </div>
+    <script>
+      const $ = (id) => document.getElementById(id);
+      const pill = $("pill");
+      let current = null;
+      const TITLES = { ready: "Ghosthand is on", working: "Ghosthand is working", waiting: "Ghosthand paused", stopped: "Ghosthand stopped", done: "Ghosthand is done" };
+
+      function measure() {
+        requestAnimationFrame(() => window.hud.size($("wrap").getBoundingClientRect().height));
+      }
+
+      window.hud.onState((s) => {
+        current = s;
+        const listening = !!s.listening;
+        pill.dataset.status = s.status;
+        pill.dataset.listening = String(listening);
+        pill.classList.toggle("open", !!s.ask);
+        $("title").textContent = listening ? "Listening…" : TITLES[s.status] || "Ghosthand";
+        $("label").textContent = listening
+          ? `Speak, then press ${s.hotkey} again`
+          : s.label || (s.status === "ready" ? (s.voice ? `Press ${s.hotkey} to speak · Esc Esc stops` : "Esc Esc stops it anywhere") : s.status === "waiting" ? "Waiting for your answer" : "");
+        $("stop").textContent = s.status === "stopped" ? "Stopped" : "Stop";
+        $("stop").disabled = s.status === "stopped";
+        $("hint").textContent = s.note || "";
+        $("hint").style.display = s.note ? "block" : "none";
+        if (s.ask) {
+          $("kicker").textContent = s.ask.kind ? `Needs your OK · ${s.ask.kind}` : "Needs your OK";
+          $("action").textContent = s.ask.action;
+          $("detail").textContent = s.ask.detail;
+          $("detail").style.display = s.ask.detail ? "block" : "none";
+        }
+        measure();
+      });
+
+      $("stop").addEventListener("click", () => window.hud.stop());
+      $("perm").addEventListener("click", () => window.hud.permissions());
+      $("accept").addEventListener("click", () => current?.ask && window.hud.decide(current.ask.id, "once"));
+      $("deny").addEventListener("click", () => current?.ask && window.hud.decide(current.ask.id, "deny"));
+      measure();
+    </script>
+  </body>

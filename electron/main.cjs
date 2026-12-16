@@ -33,6 +33,7 @@ const { createSessions } = require("./sessions.cjs");
 const { googleSignIn } = require("./google.cjs");
 const { createImap } = require("./imap.cjs");
 const { accountSignIn, cancelAccountSignIn } = require("./account.cjs");
+const { createGhosthand } = require("./ghosthand.cjs");
 
 const ORIGIN = "app://spark";
 const DEV_URL = app.isPackaged ? "" : process.env.SPARK_DEV_URL || (process.argv.includes("--spark-dev") ? "http://localhost:5199" : "");
@@ -122,6 +123,9 @@ const updates = createUpdates({
     app.releaseSingleInstanceLock();
   },
 });
+
+/** Ghosthand: the agent on this computer's mouse and keyboard, with its HUD */
+const ghosthand = createGhosthand({ app, send: (...a) => win?.webContents.send(...a), focusApp: () => showWindow() });
 
 /** conversations shared with it */
 const shared = createSessions({
@@ -273,6 +277,8 @@ function createWindow({ hidden = false } = {}) {
   });
 
   win.on("close", (e) => {
+    // closing the window ends Ghosthand at once (minimizing doesn't)
+    ghosthand.terminate();
     if (quitting || !prefs.closeToTray || !tray) return;
     e.preventDefault();
     win.hide();
@@ -337,7 +343,8 @@ function createTray() {
 
 /* ---------------- permissions ---------------- */
 
-const APP_PERMISSIONS = new Set(["notifications", "clipboard-read", "clipboard-sanitized-write", "fullscreen", "pointerLock", "screen-wake-lock", "fileSystem"]);
+// "media": the microphone, for Ghosthand's spoken prompts
+const APP_PERMISSIONS = new Set(["notifications", "clipboard-read", "clipboard-sanitized-write", "fullscreen", "pointerLock", "screen-wake-lock", "fileSystem", "media"]);
 const FRAME_PERMISSIONS = new Set(["fullscreen", "pointerLock"]);
 
 function setupPermissions() {
@@ -514,6 +521,20 @@ function setupIpc() {
   });
   handle("window:show", () => showWindow());
 
+  /* Ghosthand */
+  handle("ghosthand:arm", (opts) => ghosthand.arm(opts));
+  handle("ghosthand:disarm", () => ghosthand.disarm());
+  handle("ghosthand:stop", (label) => ghosthand.stop(typeof label === "string" ? label : "Stopped"));
+  handle("ghosthand:status", (s) => ghosthand.status(s));
+  handle("ghosthand:ask", (req) => ghosthand.ask(req));
+  handle("ghosthand:resolved", (id) => ghosthand.resolved(String(id)));
+  handle("ghosthand:observe", (what, args) => ghosthand.observe(String(what), args));
+  handle("ghosthand:act", (actions, opts) => ghosthand.act(actions, opts));
+  handle("ghosthand:screenshot", (opts) => ghosthand.screenshot(opts));
+  handle("ghosthand:minimize", () => {
+    if (win && !win.isMinimized()) win.minimize();
+  });
+
   handle("browser:open", () => browser.open());
   handle("browser:clear", () => browser.clear());
   handle("browser:send", (method, params) => browser.send(String(method), params));
@@ -599,7 +620,10 @@ else {
   app.on("before-quit", () => {
     quitting = true;
   });
-  app.on("will-quit", () => bridge?.stop());
+  app.on("will-quit", () => {
+    ghosthand.dispose();
+    bridge?.stop();
+  });
   app.on("window-all-closed", () => {
     if (process.platform !== "darwin") app.quit();
   });

@@ -76,7 +76,23 @@ export interface Source {
 export type StepStatus = "pending" | "in_progress" | "completed" | "failed";
 
 /** permission capabilities (Settings → Permissions) */
-export type CapabilityId = "delete" | "overwrite" | "run_code" | "web" | "clipboard" | "github_write" | "database_write" | "mcp" | "local_system" | "email_send" | "drive_write" | "browser";
+export type CapabilityId =
+  | "delete"
+  | "overwrite"
+  | "run_code"
+  | "web"
+  | "clipboard"
+  | "github_write"
+  | "database_write"
+  | "mcp"
+  | "local_system"
+  | "email_send"
+  | "drive_write"
+  | "browser"
+  // Ghosthand (v7.2)
+  | "send_messages"
+  | "system_settings"
+  | "payments";
 
 /* ---------------- ask_user_question ---------------- */
 

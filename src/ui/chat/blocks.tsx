@@ -386,6 +386,9 @@ const CAP_TITLE: Record<Extract<Block, { type: "permission" }>["capability"], st
   email_send: "Send an email from your Gmail account",
   drive_write: "Create a file in your Google Drive",
   browser: "Use a website in the AI browser",
+  send_messages: "Send an email or message from an app on this computer",
+  system_settings: "Change a system setting on this computer",
+  payments: "Make a payment or purchase",
 };
 
 export function PermissionCard({ block }: { block: Extract<Block, { type: "permission" }> }) {

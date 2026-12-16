@@ -16,6 +16,7 @@ import { UsagePill } from "../UsagePill";
 import { BuddyConfigPanel } from "./BuddyConfig";
 import { BUDDY_TEMPLATES, SCHEDULE_LABEL, StatusBadge, when } from "./common";
 import { TEAM_TEMPLATES } from "./TeamTab";
+import { GhosthandToggle } from "../GhosthandToggle";
 
 export function BuddyPage() {
   const session = useActiveSession();
@@ -271,6 +272,7 @@ function BuddyComposer() {
           aria-label="Message this SparkBuddy"
           className="max-h-[200px] min-h-[24px] flex-1 resize-none bg-transparent py-1 text-[14px] leading-relaxed text-fg outline-none placeholder:text-dim"
         />
+        <GhosthandToggle sid={session.id} />
         <button
           onClick={submit}
           disabled={!text.trim() || busyElsewhere}
