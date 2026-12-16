@@ -6,7 +6,7 @@
 
 import { collection, doc, getDoc, getDocs, limit, orderBy, query, serverTimestamp, startAfter, writeBatch, type QueryDocumentSnapshot } from "firebase/firestore";
 import { auth, db } from "@/core/firebase";
-import type { CustomTheme } from "@/core/theme";
+import { normalizeCustomTheme, type CustomTheme } from "@/core/theme";
 import { pack, picture, readItem, unpack, type MarketItem, type MarketType, type ProjectKind } from "@/core/market/pack";
 
 const ITEMS = "marketplace_items";
@@ -80,10 +80,12 @@ export async function publish(d: Draft): Promise<MarketItem> {
   if (!user) throw new Error("Sign in to publish.");
   const chunks = await pack(d.value);
   const ref = d.item ? doc(db, ITEMS, d.item.id) : doc(collection(db, ITEMS));
-  const { stops, stopCount, shape, angle, saturation, intensity, base } = d.theme ?? ({} as CustomTheme);
+  // the same shape the rules check: four lowercase #rrggbb colours, 1 to 4 of them in use
+  const clean = d.theme ? normalizeCustomTheme({ ...d.theme, id: d.theme.id?.startsWith("custom:") ? d.theme.id : "custom:publish" }) : null;
+  const { stops, stopCount, shape, angle, saturation, intensity, base } = clean ?? ({} as CustomTheme);
   const fields = {
     type: d.type,
-    ...(d.theme ? { theme: { stops, stopCount, shape, angle, saturation, intensity, base } } : {}),
+    ...(clean ? { theme: { stops, stopCount, shape, angle, saturation, intensity, base } } : {}),
     ...(d.kind ? { kind: d.kind } : {}),
     title: d.title,
     description: d.description,

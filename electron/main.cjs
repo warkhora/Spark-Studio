@@ -310,7 +310,7 @@ function createWindow({ hidden = false } = {}) {
     watcher.stop();
     // it would keep the app running
     browser.close();
-    overlay.close();
+    overlay.destroy();
     win = null;
   });
   void win.loadURL(`${ORIGIN}/`);

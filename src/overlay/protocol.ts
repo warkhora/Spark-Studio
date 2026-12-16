@@ -70,9 +70,13 @@ export interface OverlayBridge {
   cmd(c: OverlayCmd): void;
   size(h: number): void;
   hide(): void;
+  /** the droplet has started: show the window (it opens at zero opacity) */
+  reveal(): void;
   screenshot(): Promise<{ dataUrl: string; width: number; height: number }>;
   onState(cb: (s: OverlayState) => void): () => void;
   onOpen(cb: () => void): () => void;
+  /** the shortcut asks to close: play the exit, then hide() */
+  onClose(cb: () => void): () => void;
   onClosed(cb: () => void): () => void;
   onBackdrop(cb: (b: { dataUrl: string; width: number; height: number }) => void): () => void;
   onShare(cb: (s: { thumb: string; at: number }) => void): () => void;

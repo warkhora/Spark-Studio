@@ -4,6 +4,7 @@ import { create } from "zustand";
 import { recordChange, without, type Checkpoint, type FileChange } from "@/core/workspace/checkpoints";
 import type { ChatMsg, UiMessage } from "@/core/types";
 
+import { dbName } from "@/state/profiles";
 /** what the last undo took away */
 export interface Undone {
   files: Record<string, FileChange>;
@@ -24,7 +25,8 @@ export const checkpointsOf = (sid: string): Checkpoint[] => useCheckpoints.getSt
 
 /* ---------------- storage ---------------- */
 
-const DB = "spark-checkpoints";
+/** one database per account on this computer (./profiles) */
+const DB = dbName("spark-checkpoints");
 const STORE = "sessions";
 
 let db: Promise<IDBDatabase> | null = null;

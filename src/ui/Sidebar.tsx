@@ -50,7 +50,7 @@ export function Sidebar() {
       </div>
 
       {/* top-level views: the Studio (chat, code), Spark Cowork (docs, slides, sheets), SparkBuddy (agents), the Marketplace */}
-      <div data-view={view} className="view-switch mx-2.5 mb-2.5 grid grid-cols-2 rounded-lg border border-line bg-bg p-0.5" role="tablist" aria-label="View">
+      <div data-view={view} className="view-switch mx-2.5 mb-2.5 grid grid-cols-2 rounded-lg border border-line p-0.5" role="tablist" aria-label="View">
         {(
           [
             ["studio", "Studio"],

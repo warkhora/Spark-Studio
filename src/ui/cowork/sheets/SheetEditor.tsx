@@ -13,6 +13,7 @@ import { cx } from "../../primitives";
 import { Chart } from "../Chart";
 import { Menu } from "../Menu";
 
+import { GlassDropdown } from "../../pickers";
 const ROW_H = 26;
 const COL_W = 104;
 const HEAD_W = 46;
@@ -556,7 +557,7 @@ function SheetInner({ id, book, title }: { id: string; book: BookData; title: st
           <IconRedo size={14} />
         </button>
         <span className="cw-sep" />
-        <select
+        <GlassDropdown
           className="cw-select w-[118px]"
           value={cur?.f?.type ?? "auto"}
           onChange={(e) => {
@@ -571,13 +572,13 @@ function SheetInner({ id, book, title }: { id: string; book: BookData; title: st
           <option value="percent">Percent</option>
           <option value="date">Date</option>
           <option value="text">Plain text</option>
-        </select>
+        </GlassDropdown>
         {cur?.f?.type === "currency" && (
-          <select className="cw-select w-[58px]" value={cur.f.currency ?? "$"} onChange={(e) => setFormat({ ...cur.f!, currency: e.target.value })} aria-label="Currency">
+          <GlassDropdown className="cw-select w-[58px]" value={cur.f.currency ?? "$"} onChange={(e) => setFormat({ ...cur.f!, currency: e.target.value })} aria-label="Currency">
             {["$", "€", "£", "¥", "NOK", "SEK", "DKK", "CHF", "INR", "AUD", "CAD"].map((c) => (
               <option key={c}>{c}</option>
             ))}
-          </select>
+          </GlassDropdown>
         )}
         <button className="cw-tool text-[11px]" title="Fewer decimals" onClick={() => styleSel((c) => ({ ...c, f: { type: c.f?.type && c.f.type !== "auto" ? c.f.type : "number", ...c.f, dp: Math.max(0, (c.f?.dp ?? 2) - 1) } }))}>
           .0
@@ -973,11 +974,11 @@ function FloatingChart({ ch, book, sheet, spark, onChange, onRemove }: { ch: She
         <div className="space-y-2 p-3 text-[12px]" onMouseDown={(e) => e.stopPropagation()}>
           <label className="cw-field">
             <span>Type</span>
-            <select value={ch.type} onChange={(e) => onChange({ ...ch, type: e.target.value as ChartType }, "Changed a chart's type")} className="cw-select">
+            <GlassDropdown value={ch.type} onChange={(e) => onChange({ ...ch, type: e.target.value as ChartType }, "Changed a chart's type")} className="cw-select">
               {(["bar", "line", "area", "pie", "doughnut", "scatter"] as ChartType[]).map((t) => (
                 <option key={t}>{t}</option>
               ))}
-            </select>
+            </GlassDropdown>
           </label>
           <label className="cw-field">
             <span>Data range</span>
@@ -1073,13 +1074,13 @@ function RulesPanel({ sheet, sel, onClose, onChange }: { sheet: Sheet; sel: stri
           </label>
           <label className="cw-field">
             <span>When</span>
-            <select value={draft.op} onChange={(e) => setDraft({ ...draft, op: e.target.value as CondRule["op"] })} className="cw-select">
+            <GlassDropdown value={draft.op} onChange={(e) => setDraft({ ...draft, op: e.target.value as CondRule["op"] })} className="cw-select">
               {OPS.map(([v, l]) => (
                 <option key={v} value={v}>
                   {l}
                 </option>
               ))}
-            </select>
+            </GlassDropdown>
           </label>
           {needs && (
             <div className="flex gap-1.5">

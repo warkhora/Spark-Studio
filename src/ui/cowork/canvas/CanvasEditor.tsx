@@ -17,6 +17,7 @@ import { Menu } from "../Menu";
 import { safeHtml } from "../safe";
 import { inkOn, penPath, shapePath } from "./svg";
 
+import { GlassDropdown } from "../../pickers";
 type Tool = "select" | "hand" | "sticky" | "card" | "shape" | "text" | "frame" | "link" | "pen" | "marker";
 const TOOL_KEYS: Record<string, Tool> = { v: "select", h: "hand", s: "sticky", c: "card", r: "shape", t: "text", f: "frame", l: "link", p: "pen", m: "marker" };
 const views = new Map<string, { x: number; y: number; zoom: number }>();
@@ -518,11 +519,11 @@ function Board({ id, d, title }: { id: string; d: CanvasData; title: string }) {
               </>
             )}
           </Menu>
-          <select className="cw-select" value={d.bg ?? "dots"} onChange={(e) => edit((x) => ({ ...x, bg: e.target.value as CanvasData["bg"] }))} aria-label="Background">
+          <GlassDropdown className="cw-select" value={d.bg ?? "dots"} onChange={(e) => edit((x) => ({ ...x, bg: e.target.value as CanvasData["bg"] }))} aria-label="Background">
             <option value="dots">Dots</option>
             <option value="grid">Grid</option>
             <option value="none">Plain</option>
-          </select>
+          </GlassDropdown>
           <button className="cw-tool" onClick={() => zoomAt(view.zoom / 1.2)} title="Zoom out (Ctrl+-)" aria-label="Zoom out">
             −
           </button>
@@ -626,17 +627,17 @@ function Board({ id, d, title }: { id: string; d: CanvasData; title: string }) {
             {link ? (
               <>
                 <input className="cw-input w-40" placeholder="Label" value={link.label ?? ""} onChange={(e) => edit((x) => ({ ...x, links: x.links.map((l) => (l.id === link.id ? { ...l, label: e.target.value || undefined } : l)) }), { coalesce: `label-${link.id}` })} aria-label="Connector label" />
-                <select className="cw-select" value={link.style ?? "arrow"} onChange={(e) => edit((x) => ({ ...x, links: x.links.map((l) => (l.id === link.id ? { ...l, style: e.target.value as CanvasLink["style"] } : l)) }))} aria-label="Line style">
+                <GlassDropdown className="cw-select" value={link.style ?? "arrow"} onChange={(e) => edit((x) => ({ ...x, links: x.links.map((l) => (l.id === link.id ? { ...l, style: e.target.value as CanvasLink["style"] } : l)) }))} aria-label="Line style">
                   <option value="arrow">Arrow</option>
                   <option value="both">Both ends</option>
                   <option value="line">Line</option>
                   <option value="dashed">Dashed</option>
-                </select>
-                <select className="cw-select" value={link.route ?? "auto"} onChange={(e) => edit((x) => ({ ...x, links: x.links.map((l) => (l.id === link.id ? { ...l, route: e.target.value as CanvasLink["route"] } : l)) }))} aria-label="Routing">
+                </GlassDropdown>
+                <GlassDropdown className="cw-select" value={link.route ?? "auto"} onChange={(e) => edit((x) => ({ ...x, links: x.links.map((l) => (l.id === link.id ? { ...l, route: e.target.value as CanvasLink["route"] } : l)) }))} aria-label="Routing">
                   <option value="auto">Elbow (auto)</option>
                   <option value="curve">Curve</option>
                   <option value="straight">Straight</option>
-                </select>
+                </GlassDropdown>
               </>
             ) : (
               <>
@@ -644,22 +645,22 @@ function Board({ id, d, title }: { id: string; d: CanvasData; title: string }) {
                   <button key={c} className="cw-swatch" style={{ background: c }} onClick={() => editItems(sel, (i) => ({ ...i, color: c }))} aria-label={`Colour ${c}`} />
                 ))}
                 {one?.kind === "shape" && (
-                  <select className="cw-select" value={one.shape ?? "round"} onChange={(e) => editItems([one.id], (i) => ({ ...i, shape: e.target.value as CanvasItem["shape"] }))} aria-label="Shape">
+                  <GlassDropdown className="cw-select" value={one.shape ?? "round"} onChange={(e) => editItems([one.id], (i) => ({ ...i, shape: e.target.value as CanvasItem["shape"] }))} aria-label="Shape">
                     {(["round", "rect", "ellipse", "diamond", "triangle", "hexagon", "cylinder"] as const).map((s) => (
                       <option key={s} value={s}>
                         {s}
                       </option>
                     ))}
-                  </select>
+                  </GlassDropdown>
                 )}
                 {one && (one.kind === "text" || one.kind === "sticky" || one.kind === "shape") && (
-                  <select className="cw-select" value={one.size ?? (one.kind === "text" ? 28 : one.kind === "sticky" ? 18 : 16)} onChange={(e) => editItems([one.id], (i) => ({ ...i, size: Number(e.target.value) }))} aria-label="Text size">
+                  <GlassDropdown className="cw-select" value={one.size ?? (one.kind === "text" ? 28 : one.kind === "sticky" ? 18 : 16)} onChange={(e) => editItems([one.id], (i) => ({ ...i, size: Number(e.target.value) }))} aria-label="Text size">
                     {[12, 14, 16, 18, 22, 28, 36, 48, 64].map((n) => (
                       <option key={n} value={n}>
                         {n}
                       </option>
                     ))}
-                  </select>
+                  </GlassDropdown>
                 )}
                 {sel.length === 1 && one?.kind !== "frame" && (
                   <button className="cw-btn h-7 px-2 text-[11.5px]" onClick={() => addNext(sel[0])} title="Add a connected note (Tab)">

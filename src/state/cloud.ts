@@ -113,8 +113,8 @@ export function boot(): void {
   booted = true;
   onAuthStateChanged(auth, (u) => {
     stop();
-    setUser(u ? profile(u) : null);
-    if (!u) return;
+    // another account than the one whose data is here: the page reloads into its own workspace
+    if (setUser(u ? profile(u) : null) || !u) return;
     lifetimeOf(u.uid);
     start(u.uid);
   });
@@ -129,6 +129,19 @@ export async function signOut(forget: boolean): Promise<void> {
   savedState = "";
   await fbSignOut(auth).catch(() => undefined);
   setUser(null);
+}
+
+/** out of Firebase only: the local data stays as it is (a switch that couldn't be done) */
+export async function signOutQuietly(): Promise<void> {
+  stop();
+  await fbSignOut(auth).catch(() => undefined);
+}
+
+/** the onboarding was finished for this account (the local flag is per account already) */
+export function markOnboarded(): void {
+  const id = auth.currentUser?.uid;
+  if (!id) return;
+  void setDoc(doc(db, "users", id, "spark", "onboarding"), { kind: "onboarding", id: "onboarding", done: true, at: Date.now() }, { merge: true }).catch(() => undefined);
 }
 
 /* ---------------- sync state ---------------- */

@@ -12,6 +12,8 @@
       // apply the saved theme before first paint (no flash of the default theme)
       try {
         var r = document.documentElement;
+        // an account switch is pending: this account's look is applied once it's done (src/main.tsx)
+        if (localStorage.getItem("spark.switchTo") || localStorage.getItem("spark.switching")) throw 0;
         var t = localStorage.getItem("spark.v2.theme") || "ash";
         var m = localStorage.getItem("spark.v2.mode") || (t === "light" ? "light" : "dark");
         r.dataset.theme = t;

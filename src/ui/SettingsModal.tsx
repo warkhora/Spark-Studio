@@ -598,15 +598,17 @@ function AppearanceTab() {
 function DesktopTab() {
   const [st, setSt] = useState<DesktopState | null>(null);
   useEffect(() => {
-    void desktop?.state().then(setSt);
+    void desktop?.state().then(setSt).catch(() => undefined);
   }, []);
   if (!st || !desktop) return null;
   const d = desktop;
   const apply = (p: Promise<DesktopState>) =>
-    void p.then((next) => {
-      setSt(next);
-      void useStore.getState().refreshBridge();
-    });
+    void p
+      .then((next) => {
+        setSt(next);
+        void useStore.getState().refreshBridge();
+      })
+      .catch((e: unknown) => useStore.getState().toast(`That setting couldn't be changed: ${(e as Error)?.message ?? e}`, "error"));
   const mac = d.platform === "darwin";
   const shortcutLabel = (a: string) => a.replace(/CommandOrControl|CmdOrCtrl/g, mac ? "Cmd" : "Ctrl");
   return (

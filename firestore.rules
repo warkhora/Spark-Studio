@@ -24,7 +24,8 @@ service cloud.firestore {
           && t.keys().hasOnly(['stops', 'stopCount', 'shape', 'angle', 'saturation', 'intensity', 'base'])
           && t.stops is list && t.stops.size() == 4
           && color(t.stops[0]) && color(t.stops[1]) && color(t.stops[2]) && color(t.stops[3])
-          && t.stopCount in [2, 3, 4]
+          // 1 to 4 colours: a one-colour theme is a solid background
+          && t.stopCount in [1, 2, 3, 4]
           && t.shape in ['linear', 'radial']
           && t.base in ['auto', 'dark', 'light']
           && t.angle is number && t.saturation is number && t.intensity is number;

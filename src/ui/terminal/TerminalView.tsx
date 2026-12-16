@@ -108,7 +108,7 @@ const RunBlock = memo(function RunBlock({ r, folder }: { r: Run; folder: string 
           ) : (
             <span className="flex opacity-0 transition-opacity group-focus-within/run:opacity-100 group-hover/run:opacity-100">
               {r.text && (
-                <Act label="Copy the output" onClick={() => void navigator.clipboard.writeText(plainText(r.text))}>
+                <Act label="Copy the output" onClick={() => void navigator.clipboard.writeText(plainText(r.text)).catch(() => undefined)}>
                   <IconCopy size={13} />
                 </Act>
               )}

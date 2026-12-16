@@ -14,6 +14,7 @@ import { safeHtml } from "../safe";
 import { caretAtEnd, caretAtStart, caretOffset, caretOnEdgeLine, placeCaret, shrinkImage, splitAtCaret, textBeforeCaret } from "./caret";
 import { highlight, LANGS } from "./highlight";
 
+import { GlassDropdown } from "../../pickers";
 export const TEXTY: BlockType[] = ["p", "h1", "h2", "h3", "bullet", "number", "todo", "quote", "callout"];
 const LISTY: BlockType[] = ["bullet", "number", "todo"];
 
@@ -81,7 +82,9 @@ function Editable({ html, onHtml, className, placeholder, block, onKeyDown, onPa
         const img = [...e.clipboardData.files].find((f) => f.type.startsWith("image/"));
         if (img && onPasteBlocks) {
           e.preventDefault();
-          void shrinkImage(img).then((src) => onPasteBlocks([{ id: newId(), type: "image", src, alt: img.name }], ref.current!));
+          void shrinkImage(img)
+            .then((src) => ref.current && onPasteBlocks([{ id: newId(), type: "image", src, alt: img.name }], ref.current))
+            .catch(() => useStore.getState().toast("That image couldn't be read. Try a PNG or JPEG.", "error"));
           return;
         }
         const text = e.clipboardData.getData("text/plain");
@@ -486,19 +489,19 @@ function CodeBlock({ b }: { b: DocBlock }) {
   return (
     <div className="cw-code">
       <div className="cw-code-bar" contentEditable={false}>
-        <select value={b.lang ?? ""} onChange={(e) => ctx.update(b.id, { lang: e.target.value || undefined })} aria-label="Language" className="cw-code-lang">
+        <GlassDropdown value={b.lang ?? ""} onChange={(e) => ctx.update(b.id, { lang: e.target.value || undefined })} aria-label="Language" className="cw-code-lang">
           {LANGS.map((l) => (
             <option key={l} value={l}>
               {l || "plain text"}
             </option>
           ))}
-        </select>
+        </GlassDropdown>
         <button
           onClick={() => {
             void navigator.clipboard.writeText(b.text ?? "").then(() => {
               setCopied(true);
               setTimeout(() => setCopied(false), 1200);
-            });
+            }).catch(() => undefined);
           }}
           className="cw-code-copy"
         >
@@ -666,7 +669,7 @@ function EmbedBlock({ b }: { b: DocBlock }) {
   return (
     <div className="cw-embed" contentEditable={false}>
       <div className="cw-embed-bar">
-        <select value={e?.file ?? ""} onChange={(x) => set({ file: x.target.value, chart: undefined, range: "A1:D6" })} aria-label="Linked file" className="cw-code-lang">
+        <GlassDropdown value={e?.file ?? ""} onChange={(x) => set({ file: x.target.value, chart: undefined, range: "A1:D6" })} aria-label="Linked file" className="cw-code-lang">
           <option value="">Pick a spreadsheet or animation…</option>
           {(["sheet", "motion"] as const).map((k) =>
             files.some((f) => f.kind === k) ? (
@@ -681,16 +684,16 @@ function EmbedBlock({ b }: { b: DocBlock }) {
               </optgroup>
             ) : null
           )}
-        </select>
+        </GlassDropdown>
         {file?.kind === "sheet" && (
-          <select value={e?.chart ? `c:${e.chart}` : "range"} onChange={(x) => (x.target.value === "range" ? set({ chart: undefined, range: e?.range ?? "A1:D6" }) : set({ chart: x.target.value.slice(2) }))} aria-label="What to show" className="cw-code-lang">
+          <GlassDropdown value={e?.chart ? `c:${e.chart}` : "range"} onChange={(x) => (x.target.value === "range" ? set({ chart: undefined, range: e?.range ?? "A1:D6" }) : set({ chart: x.target.value.slice(2) }))} aria-label="What to show" className="cw-code-lang">
             <option value="range">A table of cells</option>
             {charts.map((c) => (
               <option key={c.id} value={`c:${c.id}`}>
                 Chart: {c.title || `${c.type} of ${c.range}`} ({c.sheet})
               </option>
             ))}
-          </select>
+          </GlassDropdown>
         )}
         {file?.kind === "sheet" && !e?.chart && <input defaultValue={e?.range ?? "A1:D6"} onBlur={(x) => set({ range: x.target.value.toUpperCase() })} className="cw-input w-24" aria-label="Range" />}
         <span className="ml-auto text-[11px] text-faint">{motion ? "Live Motion frame" : "Live from Spark Sheets"}</span>

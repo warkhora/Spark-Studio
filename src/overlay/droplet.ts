@@ -75,3 +75,20 @@ export function rise(el: HTMLElement): Animation | null {
     { duration: 440, delay: 330, easing: "cubic-bezier(.2,.9,.25,1)", fill: "backwards" }
   );
 }
+
+/** closing: the glass draws back into a drop and dissolves, top edge first, in under a quarter second */
+export function vanish(el: HTMLElement, radius: number): Animation | null {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, fill: "forwards" });
+  const w = el.offsetWidth || 1;
+  const h = el.offsetHeight || 1;
+  const sx = Math.max(0.12, 120 / w);
+  const sy = Math.max(0.18, 56 / h);
+  return el.animate(
+    [
+      { transform: "none", opacity: 1, filter: "blur(0px)", borderRadius: `${radius}px`, cornerShape: "superellipse(2)" },
+      { offset: 0.45, transform: `scale(${(1 + sx) / 2 + 0.02}, ${(1 + sy) / 2})`, opacity: 0.85, filter: "blur(1px)", borderRadius: `calc(25% + ${radius / 2}px)`, cornerShape: "superellipse(1.5)" },
+      { transform: `scale(${sx}, ${sy})`, opacity: 0, filter: "blur(6px)", borderRadius: "50%", cornerShape: "superellipse(1)" },
+    ],
+    { duration: 230, easing: "cubic-bezier(.55,0,.75,.2)", fill: "forwards" }
+  );
+}

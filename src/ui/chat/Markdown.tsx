@@ -23,10 +23,16 @@ function onClick(e: MouseEvent<HTMLDivElement>) {
   const btn = (e.target as HTMLElement).closest(".copy-btn");
   if (!btn) return;
   const code = btn.parentElement?.querySelector("code")?.textContent ?? "";
-  void navigator.clipboard?.writeText(code).then(() => {
-    btn.textContent = "Copied";
-    setTimeout(() => (btn.textContent = "Copy"), 1200);
-  });
+  void navigator.clipboard
+    ?.writeText(code)
+    .then(
+      () => {
+        btn.textContent = "Copied";
+        setTimeout(() => (btn.textContent = "Copy"), 1200);
+      },
+      // the window wasn't focused, or the clipboard is blocked: nothing to undo
+      () => undefined
+    );
 }
 
 export const Markdown = memo(function Markdown({ text, streaming }: { text: string; streaming?: boolean }) {

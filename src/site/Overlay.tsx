@@ -8,6 +8,7 @@ const NEW: [string, string][] = [
 ];
 
 export const RELEASES: [string, string][] = [
+  ["7.3.1", "A smoother overlay that opens without a flash and closes like a drop, Liquid Glass dropdowns everywhere, separate co-creator chats in Spark Cowork, a private workspace for every account on a shared computer, a sturdier Google sign-in, one-color Marketplace themes and many small fixes."],
   ["7.3", "The Spark Overlay: a system-wide Liquid Glass prompt on Ctrl+E that opens like a water droplet, with Screenshot, DeskShare, Ghosthand and SparkBuddies built in. Launch at startup and a tray icon on every platform."],
   ["7.2", "Ghosthand OS agent with a floating HUD and voice, 3-tier model routing, A4 pages and a light or dark paper in Spark Docs, a softer Light theme, one-color custom themes, no duplicate themes."],
   ["7.1", "Smart quotas with pace lines, local models through Ollama and LM Studio, and a free Cloud GPU."],
@@ -70,7 +71,7 @@ export function Overlay() {
         <h3 className="text-[15px] font-semibold uppercase tracking-[0.08em] text-faint">Release notes</h3>
         <dl className="mt-5 grid gap-y-4">
           {RELEASES.map(([v, d]) => (
-            <div key={v} className="grid gap-x-6 sm:grid-cols-[64px_1fr]">
+            <div key={v} className="grid gap-x-6 sm:grid-cols-[72px_1fr]">
               <dt className="text-[15.5px] font-semibold tabular-nums">v{v}</dt>
               <dd className="text-[15.5px] leading-relaxed text-muted">{d}</dd>
             </div>

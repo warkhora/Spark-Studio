@@ -1,5 +1,5 @@
-/* Desktop first launch: theme → AI provider → folder & permissions → start.
-   Shown until localStorage "spark_desktop_setup_complete" is set. */
+/* Desktop first launch for every account: theme → AI provider → folder & permissions → start.
+   Shown until localStorage "spark_desktop_setup_complete" is set in that account's workspace. */
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Capability } from "@/core/agent/executor";
@@ -8,6 +8,7 @@ import { weeklyOf, windowOf } from "@/core/budget";
 import { desktop, isDesktop, type DesktopState } from "@/core/platform";
 import { labelOf, PROVIDERS } from "@/core/providers";
 import type { Mode, ProviderId } from "@/core/types";
+import { useAccount } from "@/state/account";
 import { SETUP_KEY, useStore, type PermLevel } from "@/state/store";
 import { BrandLogo } from "./BrandLogo";
 import { IconBot, IconChat, IconCheck, IconCode, IconFolder, IconKey, IconUsers } from "./icons";
@@ -26,12 +27,15 @@ export function setupPending(): boolean {
     return false;
   }
 }
+/* The flag is per account: it lives in the signed-in account's own workspace (state/profiles),
+   so every new account on this computer gets the onboarding. The account remembers it too. */
 const markDone = () => {
   try {
     localStorage.setItem(SETUP_KEY, "true");
   } catch {
     /* optional */
   }
+  if (useAccount.getState().status === "signedIn") void import("@/state/cloud").then((c) => c.markOnboarded()).catch(() => undefined);
 };
 
 const STEPS = ["Welcome", "Connect an AI provider", "Monthly budget", "Folder and permissions", "Ready to build"] as const;
@@ -391,14 +395,17 @@ function WorkspaceStep() {
   const setPermission = useStore((s) => s.setPermission);
   const [st, setSt] = useState<DesktopState | null>(null);
   useEffect(() => {
-    void desktop?.state().then(setSt);
+    void desktop?.state().then(setSt).catch(() => undefined);
   }, []);
   const folder = st?.projectsFolder;
   const chooseFolder = (which: "suggested" | "other") =>
-    void desktop?.chooseProjectsFolder(which).then((next) => {
-      setSt(next);
-      void useStore.getState().refreshBridge();
-    });
+    void desktop
+      ?.chooseProjectsFolder(which)
+      .then((next) => {
+        setSt(next);
+        void useStore.getState().refreshBridge();
+      })
+      .catch((e: unknown) => useStore.getState().toast(`Couldn't use that folder: ${(e as Error)?.message ?? e}`, "error"));
 
   return (
     <>
@@ -503,7 +510,7 @@ function ReadyStep({ onStart }: { onStart: () => void }) {
   const newSession = useStore((s) => s.newSession);
   const [st, setSt] = useState<DesktopState | null>(null);
   useEffect(() => {
-    void desktop?.state().then(setSt);
+    void desktop?.state().then(setSt).catch(() => undefined);
   }, []);
 
   const rows: [string, string, boolean][] = [

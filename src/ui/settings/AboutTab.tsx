@@ -15,7 +15,7 @@ export function AboutTab() {
   const u = useUpdate((s) => s.update);
   const [st, setSt] = useState<DesktopState | null>(null);
   useEffect(() => {
-    void desktop?.state().then(setSt);
+    void desktop?.state().then(setSt).catch(() => undefined);
   }, []);
   if (!desktop) return null;
   const d = desktop;

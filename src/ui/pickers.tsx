@@ -1,11 +1,12 @@
 /* Spark-styled replacements for the OS widgets: <Select> (instead of native
-   <select> / <datalist>) and <ColorPicker> (instead of <input type="color">).
+   <select> / <datalist>), <GlassDropdown> (a drop-in for <select> with <option>
+   children) and <ColorPicker> (instead of <input type="color">).
    Both render a Liquid Glass popover in a portal, so scrolling containers
    (Settings, the SparkBuddy drawer, side panels) never clip them. Keyboard:
    ArrowUp/ArrowDown/Home/End move, Enter picks, Escape closes (without also
    closing the modal underneath), click-outside closes. */
 
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
+import { Children, isValidElement, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactElement, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { hexToRgb, hsvToRgb, isHex, normHex, rgbToHex, rgbToHsv } from "@/core/theme";
 import { IconCheck, IconChevronDown, IconSearch } from "./icons";
@@ -135,6 +136,8 @@ export interface SelectOption<T extends string = string> {
   hint?: ReactNode;
   icon?: ReactNode;
   disabled?: boolean;
+  /** a heading above the first option of each group (like <optgroup>) */
+  group?: string;
 }
 
 const textOf = <T extends string>(o: SelectOption<T>) => o.text ?? (typeof o.label === "string" ? o.label : String(o.value));
@@ -154,6 +157,11 @@ export function Select<T extends string>({
   width = "trigger",
   align = "start",
   footer,
+  bare,
+  title,
+  id,
+  style: triggerStyle,
+  onOpenChange,
 }: {
   value: T | "";
   options: SelectOption<T>[];
@@ -171,8 +179,17 @@ export function Select<T extends string>({
   width?: number | "trigger";
   align?: "start" | "end";
   footer?: ReactNode;
+  /** the trigger takes only `className` (plus layout), for places with their own control look */
+  bare?: boolean;
+  title?: string;
+  id?: string;
+  style?: CSSProperties;
+  onOpenChange?: (open: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const openChange = useRef(onOpenChange);
+  openChange.current = onOpenChange;
+  useEffect(() => openChange.current?.(open), [open]);
   const [q, setQ] = useState("");
   const [active, setActive] = useState(0);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -270,6 +287,9 @@ export function Select<T extends string>({
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
         aria-label={ariaLabel}
+        title={title}
+        id={id}
+        style={triggerStyle}
         onClick={() => (open ? close(false) : openMenu())}
         onKeyDown={(e) => {
           if (!open && (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Enter" || e.key === " ")) {
@@ -277,12 +297,16 @@ export function Select<T extends string>({
             openMenu();
           }
         }}
-        className={cx(
-          "spark-select flex w-full min-w-0 items-center gap-2 rounded-lg border border-line-strong bg-bg text-left text-fg outline-none transition-colors hover:border-tint/25 focus-visible:border-tint/40 disabled:cursor-not-allowed disabled:opacity-50",
-          size === "sm" ? "h-8 px-2.5 text-[12px]" : "h-9 px-3 text-[13px]",
-          open && "border-tint/30",
-          className
-        )}
+        className={
+          bare
+            ? cx("glass-dd", className)
+            : cx(
+                "spark-select flex w-full min-w-0 items-center gap-2 rounded-lg border border-line-strong bg-bg text-left text-fg outline-none transition-colors hover:border-tint/25 focus-visible:border-tint/40 disabled:cursor-not-allowed disabled:opacity-50",
+                size === "sm" ? "h-8 px-2.5 text-[12px]" : "h-9 px-3 text-[13px]",
+                open && "border-tint/30",
+                className
+              )
+        }
       >
         {current?.icon && <span className="flex-none">{current.icon}</span>}
         <span className={cx("min-w-0 flex-1 truncate", !current && !value && "text-dim")}>{current ? current.label : value || placeholder}</span>
@@ -318,9 +342,15 @@ export function Select<T extends string>({
           )}
           {filtered.map((o, i) => {
             const row = i + (custom ? 1 : 0);
+            const heading = o.group && o.group !== filtered[i - 1]?.group ? o.group : null;
             return (
+              <div key={o.value} role="presentation">
+              {heading && (
+                <div role="presentation" className="px-2.5 pb-1 pt-2 text-[10.5px] font-semibold uppercase tracking-[0.07em] text-faint">
+                  {heading}
+                </div>
+              )}
               <SelectRow
-                key={o.value}
                 id={optId(row)}
                 row={row}
                 active={active === row}
@@ -332,6 +362,7 @@ export function Select<T extends string>({
                 hint={o.hint}
                 icon={o.icon}
               />
+              </div>
             );
           })}
           {!rows.length && <div className="px-3 py-5 text-center text-[12px] text-faint">{q ? "No matches." : "Nothing to choose from."}</div>}
@@ -385,6 +416,84 @@ function SelectRow({
       </span>
       {selected && <IconCheck size={13} className="flex-none text-fg" />}
     </div>
+  );
+}
+
+/* ---------------- GlassDropdown: a drop-in for <select> ---------------- */
+
+type OptionProps = { value?: string | number; children?: ReactNode; disabled?: boolean; label?: string };
+
+/** <option> and <optgroup> children (in fragments and arrays too) as Select options */
+function optionsOf(children: ReactNode, group?: string): SelectOption[] {
+  const out: SelectOption[] = [];
+  Children.forEach(children, (c) => {
+    if (!isValidElement(c)) return;
+    const el = c as ReactElement<OptionProps & { children?: ReactNode }>;
+    if (el.type === "optgroup") out.push(...optionsOf(el.props.children, el.props.label));
+    else if (el.type === "option") {
+      const label = el.props.children;
+      const text = Children.toArray(label).filter((x) => typeof x === "string" || typeof x === "number").join("");
+      out.push({ value: String(el.props.value ?? text), label, text: text || undefined, disabled: el.props.disabled, group });
+    } else if (el.props && "children" in el.props) out.push(...optionsOf(el.props.children, group));
+  });
+  return out;
+}
+
+/** what a native onChange handler reads */
+export interface GlassChangeEvent {
+  target: { value: string };
+  currentTarget: { value: string };
+}
+
+/**
+ * The Liquid Glass dropdown, written like a native <select>: `value`, `onChange(e)` with
+ * e.target.value, and <option>/<optgroup> children. The OS menu never appears.
+ */
+export function GlassDropdown({
+  value,
+  onChange,
+  children,
+  className,
+  disabled,
+  title,
+  id,
+  style,
+  searchable,
+  width,
+  onOpenChange,
+  "aria-label": ariaLabel,
+}: {
+  value: string | number | undefined | null;
+  onChange?: (e: GlassChangeEvent) => void;
+  children?: ReactNode;
+  className?: string;
+  disabled?: boolean;
+  title?: string;
+  id?: string;
+  style?: CSSProperties;
+  searchable?: boolean;
+  width?: number | "trigger";
+  onOpenChange?: (open: boolean) => void;
+  "aria-label"?: string;
+}) {
+  const options = optionsOf(children);
+  const v = value == null ? "" : String(value);
+  return (
+    <Select
+      bare
+      value={v}
+      options={options}
+      onChange={(next) => onChange?.({ target: { value: next }, currentTarget: { value: next } })}
+      className={className}
+      disabled={disabled}
+      title={title}
+      id={id}
+      style={style}
+      ariaLabel={ariaLabel ?? title}
+      searchable={searchable ?? options.length > 14}
+      width={width ?? "trigger"}
+      onOpenChange={onOpenChange}
+    />
   );
 }
 

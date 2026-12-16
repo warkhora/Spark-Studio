@@ -4,11 +4,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { KIND_NAME } from "@/core/cowork/types";
 import { openFile, undoStep, useCowork, type FeedStep } from "@/state/cowork";
+import { useShallow } from "zustand/react/shallow";
 import { useStore } from "@/state/store";
 import { ChatArea } from "../chat/ChatArea";
 import { Thread } from "../chat/Thread";
 import { Composer } from "../Composer";
-import { IconUndo, IconX } from "../icons";
+import { IconPlus, IconUndo, IconX } from "../icons";
+import { Select } from "../pickers";
 import { cx } from "../primitives";
 import { KindIcon, timeAgo } from "./kind";
 
@@ -48,6 +50,7 @@ export function Partner() {
           <IconX size={14} />
         </button>
       </div>
+      {tab === "chat" && <Threads />}
       {tab === "chat" ? (
         <ChatArea dock={<Composer partner />}>
           <Thread empty={<Welcome />} />
@@ -56,6 +59,45 @@ export function Partner() {
         <Feed steps={steps} />
       )}
     </aside>
+  );
+}
+
+/** one conversation per task or app (a SpeedMail thread, a Motion thread…), each with its own history */
+function Threads() {
+  // zustand 5: a new array on every read would re-render forever, so compare item by item
+  const threads = useStore(useShallow((s) => s.sessions.filter((x) => x.partner && !x.buddy)));
+  const activeId = useStore((s) => s.activeId);
+  const runningId = useStore((s) => s.running);
+  const sorted = useMemo(() => [...threads].sort((a, b) => b.updatedAt - a.updatedAt), [threads]);
+  const current = threads.find((t) => t.id === activeId);
+  const blank = !!current && !current.messages.length;
+  return (
+    <div className="flex flex-none items-center gap-1.5 border-b border-line px-3 py-2">
+      <div className="min-w-0 flex-1">
+        <Select
+          size="sm"
+          value={activeId}
+          ariaLabel="Co-creator conversation"
+          searchable={sorted.length > 8}
+          onChange={(id) => useStore.getState().selectSession(id)}
+          options={sorted.map((t) => ({
+            value: t.id,
+            label: t.title === "Spark Cowork partner" ? "First chat" : t.title || "New chat",
+            text: t.title,
+            hint: `${t.id === runningId ? "Working · " : ""}${t.messages.length ? `${Math.ceil(t.messages.length / 2)} ${t.messages.length > 2 ? "messages" : "message"} · ` : ""}${timeAgo(t.updatedAt)}`,
+          }))}
+        />
+      </div>
+      <button
+        onClick={() => useStore.getState().newPartnerChat()}
+        disabled={blank}
+        className="flex h-8 flex-none items-center gap-1 rounded-lg border border-line-strong px-2.5 text-[12px] text-muted transition-colors hover:border-tint/25 hover:text-fg disabled:cursor-default disabled:opacity-45"
+        title={blank ? "This chat is still empty" : "Start a separate conversation, for another task or app"}
+      >
+        <IconPlus size={13} />
+        New chat
+      </button>
+    </div>
   );
 }
 

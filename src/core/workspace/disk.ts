@@ -16,6 +16,7 @@ import { sleep } from "../runtime/clock";
 import { pickNativeFolder, reviveNative, storeNative } from "./native";
 import type { Files } from "./vfs";
 
+import { dbName } from "@/state/profiles";
 type Perm = "granted" | "denied" | "prompt";
 export type DirHandle = FileSystemDirectoryHandle & {
   queryPermission?: (d: { mode: "read" | "readwrite" }) => Promise<Perm>;
@@ -207,7 +208,8 @@ async function drain(): Promise<void> {
 
 /* ---------------- handle persistence (IndexedDB) ---------------- */
 
-const DB = "spark-studio";
+/** one database per account on this computer (./profiles) */
+const DB = dbName("spark-studio");
 const STORE = "handles";
 
 function idb(): Promise<IDBDatabase> {

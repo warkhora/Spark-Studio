@@ -34,10 +34,11 @@ async function main() {
       if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") return fail("The Google window was closed before you finished.");
       if (code === "auth/popup-blocked") return fail("Your browser blocked the Google window. Allow pop-ups for this page and try again.");
       if (code === "auth/network-request-failed") return fail("Couldn't reach Google. Check your internet connection.");
+      if (code === "auth/unauthorized-domain") return fail("Google sign-in isn't allowed from this address. In Firebase → Authentication → Settings → Authorized domains, make sure localhost is listed.");
       return fail((e as Error).message);
     }
     try {
-      const res = await fetch("done", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ idToken: credential?.idToken, accessToken: credential?.accessToken }) });
+      const res = await fetch("done", { method: "POST", mode: "same-origin", credentials: "omit", headers: { "content-type": "application/json" }, body: JSON.stringify({ idToken: credential?.idToken, accessToken: credential?.accessToken }) });
       if (!res.ok) throw new Error();
     } catch {
       go.hidden = true;
@@ -45,7 +46,9 @@ async function main() {
     }
     go.hidden = true;
     el("title").textContent = "You're signed in";
-    el("text").textContent = "Spark Studio has taken over. You can close this tab.";
+    el("text").textContent = "Spark Studio has taken over. This tab closes by itself; if it doesn't, you can close it.";
+    // a tab the browser opened for an app may close itself; one it doesn't allow simply stays
+    setTimeout(() => window.close(), 1200);
   };
 }
 

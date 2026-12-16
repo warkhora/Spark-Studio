@@ -8,6 +8,7 @@ import { TEMPLATES } from "@/core/cowork/templates";
 import { KIND_NAME, newId, type CoworkData, type CoworkFile, type CoworkFolder, type CoworkKind, type CoworkMeta } from "@/core/cowork/types";
 import { load, save } from "./persist";
 
+import { dbName } from "@/state/profiles";
 /** one change in the action feed */
 export interface FeedStep {
   id: string;
@@ -76,7 +77,8 @@ const get = useCowork.getState;
 
 /* ---------------- storage (IndexedDB) ---------------- */
 
-const DB = "spark-cowork";
+/** one database per account on this computer (./profiles) */
+const DB = dbName("spark-cowork");
 let db: Promise<IDBDatabase> | null = null;
 const open = () =>
   (db ??= new Promise<IDBDatabase>((resolve, reject) => {
@@ -431,9 +433,9 @@ useCowork.subscribe((s, p) => {
 export function restoreVersion(v: Version): void {
   const f = fileOf(v.file);
   if (!f) return;
-  void saveVersion(f.id, "Before restoring an older version", true).then(() =>
-    change(f.id, () => v.data, { label: `Restored the version from ${new Date(v.at).toLocaleString()}`, by: "you" })
-  );
+  const restore = () => change(f.id, () => v.data, { label: `Restored the version from ${new Date(v.at).toLocaleString()}`, by: "you" });
+  // the restore is undoable either way: a failed safety copy doesn't block it
+  void saveVersion(f.id, "Before restoring an older version", true).then(restore, restore);
 }
 
 /* ---------------- the account (./cloud) ---------------- */

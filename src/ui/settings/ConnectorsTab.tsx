@@ -439,7 +439,7 @@ function SupabaseSection() {
                 void navigator.clipboard.writeText(SQL_FUNCTION_TEMPLATE(fn)).then(() => {
                   setCopied(true);
                   setTimeout(() => setCopied(false), 1500);
-                });
+                }).catch(() => undefined);
               }}
               className="absolute right-2 top-2 rounded-md border border-line bg-panel px-2 py-0.5 text-[11px] text-muted hover:text-fg"
             >

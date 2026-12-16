@@ -1,15 +1,22 @@
-## What's new in Spark Studio 7.3: the Spark Overlay and DeskShare
+## Spark Studio 7.3.1: overlay polish, Liquid Glass dropdowns and a private workspace for every account
 
-**Spark, one shortcut away.** Press Ctrl+E (Cmd+E on a Mac) in any app and the Spark Overlay opens: a frameless Liquid Glass pill, centered a third of the way down the screen your mouse is on. Press the shortcut again, or Esc, to close it. Pick a different shortcut in Settings, General.
+**The overlay opens and closes like water.** Ctrl+E (Cmd+E) no longer flashes the last frame before the droplet: the window stays invisible until the droplet's first frame. Closing it with the shortcut or Esc now plays a quick reverse animation: the glass draws back into a drop and dissolves before the window hides.
 
-**Liquid Glass.** The overlay opens like a drop of water that spreads into a squircle with a little wobble, then a beam in your theme's colors runs once around its edge from the top-left corner. New chat plays it again. Behind the text, the desktop under the overlay is bent and blurred, under a tint that is clearer at the top and denser at the bottom. The top edge stays put and the overlay grows downward as Spark works.
+**Liquid Glass dropdowns everywhere.** Every native dropdown is gone, so the system menu never appears. That covers the overlay's target, model and effort pickers, the Spark Cowork toolbars and inspectors (Docs, Slides, Sheets, Motion, Canvas) and Settings. In the overlay, the list opens below the glass and the window grows to fit it. Arrow keys, Enter and Esc work everywhere.
 
-**See what Spark is doing.** Up to five live status lines (files read, terminal commands, searches) roll upward and fade out at the top. Answers grow to twenty lines and then scroll, with the prompt always docked at the bottom. Permission requests show Allow and Deny right in the overlay.
+**Separate co-creator chats in Spark Cowork.** The co-creator sidebar has a New chat button and a conversation switcher, so you can keep one thread for SpeedMail and another for Motion. Spark Cowork reopens the one you used last.
 
-**Every control in the pill.** Send to an AI model that can run commands in your terminal, or to any SparkBuddy you've saved. Pick the model and the effort, turn on Ghosthand (Windows), or open the conversation in Spark Studio.
+**The mode switcher follows your theme.** The Studio / Spark Cowork / SparkBuddy / Marketplace switcher no longer has a fixed dark background. It takes on the active theme and the sidebar's glass.
 
-**Screenshot and DeskShare.** Screenshot hides the overlay for a moment and attaches what's behind it. DeskShare sends Spark a fresh look at your screen every couple of seconds while it's on, so you can ask about what you're looking at. It's read-only: unlike Ghosthand, it never clicks or types. On a Mac, allow Spark Studio under Screen Recording first.
+**A private workspace for every account.** On a shared computer, each Spark account now has its own chats, settings, themes, SparkBuddies, keys, Cowork files and checkpoints. When another account signs in, or you sign out, Spark puts the current account's data away and reloads into the other account's workspace, so nothing is shared, even in memory. Every new account gets the onboarding. If you already use Spark, your data stays with your account; nothing moves.
 
-**Always ready.** Spark Studio can launch at startup (Settings, General) and waits in the system tray on Windows and Linux, or the menu bar on a Mac. The overlay works with the main window closed.
+**Sturdier Google sign-in.** The sign-in page in your browser works whether it's reached as localhost or 127.0.0.1. Its local server answers with proper CORS headers for that page only, and the page allows its Google window, so the browser no longer logs cross-origin errors. The tab closes itself after you sign in.
 
-Also in 7.2: Ghosthand, 3-tier model routing and A4 pages in Spark Docs.
+**One-color themes in the Marketplace.** Themes with one to four colors now publish.
+
+**Fixes.**
+- Selecting an element on a slide could freeze Slides.
+- A copy button, an unreadable pasted image, a failed "Save version" or a settings call while the window closed could pause a running agent. These now show a message or do nothing.
+- Restoring an older Cowork version works even when its safety copy can't be saved.
+
+Also in 7.3: the system-wide Liquid Glass overlay and DeskShare.

@@ -36,6 +36,10 @@ function createOverlay({ origin, relay, focusApp, preload }) {
   let shareTimer = null;
   let frame = null; // DeskShare: { dataUrl, at, tiny }
   let backdropAt = 0;
+  /** opening: the window is shown at zero opacity until the renderer's droplet starts */
+  let revealTimer = null;
+  /** closing: the renderer plays its exit, then says hide; this is the fallback */
+  let closeTimer = null;
 
   /* ---------------- geometry ---------------- */
 
@@ -102,19 +106,30 @@ function createOverlay({ origin, relay, focusApp, preload }) {
 
   const visible = () => !!ov && !ov.isDestroyed() && ov.isVisible();
 
+  function reveal() {
+    clearTimeout(revealTimer);
+    revealTimer = null;
+    if (visible()) ov.setOpacity(1);
+  }
+
   function show() {
+    clearTimeout(closeTimer);
+    closeTimer = null;
     const next = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
     const moved = !display || next.id !== display.id;
     display = next;
     const w = create();
     if (moved) height = COMPACT;
     w.setIgnoreMouseEvents(false);
-    w.setOpacity(1);
+    // nothing is drawn until the droplet's first frame: the renderer says reveal
+    w.setOpacity(0);
     w.setBounds(bounds());
     const go = () => {
       w.show();
       w.focus();
       w.webContents.send("overlay:open");
+      clearTimeout(revealTimer);
+      revealTimer = setTimeout(reveal, 180);
       // the glass blurs what's behind it: a fresh picture of that part of the desktop
       void backdrop();
     };
@@ -122,16 +137,29 @@ function createOverlay({ origin, relay, focusApp, preload }) {
     else go();
   }
 
+  /** hide at once (the renderer has played its exit, or there's no time for one) */
   function hide() {
+    clearTimeout(closeTimer);
+    closeTimer = null;
+    clearTimeout(revealTimer);
+    revealTimer = null;
     if (!visible()) return;
+    ov.setOpacity(0);
     ov.hide();
     ov.webContents.send("overlay:closed");
   }
 
+  /** the shortcut: the glass shrinks away, then the window hides */
+  function close() {
+    if (!visible() || closeTimer) return;
+    ov.webContents.send("overlay:close");
+    closeTimer = setTimeout(hide, 420);
+  }
+
   function toggle() {
-    if (!visible()) return show();
+    if (!visible() || closeTimer) return show();
     if (!ov.isFocused()) return ov.focus();
-    hide();
+    close();
   }
 
   /* ---------------- pictures of the desktop ---------------- */
@@ -276,6 +304,9 @@ function createOverlay({ origin, relay, focusApp, preload }) {
   ipcMain.on("overlay:hide", (e) => {
     if (fromOverlay(e)) hide();
   });
+  ipcMain.on("overlay:reveal", (e) => {
+    if (fromOverlay(e)) reveal();
+  });
   ipcMain.handle("overlay:screenshot", (e) => {
     if (!fromOverlay(e)) throw new Error("forbidden");
     return screenshot();
@@ -319,11 +350,13 @@ function createOverlay({ origin, relay, focusApp, preload }) {
     },
     prewarm: () => create(),
     /** the main window is really closing: don't let the hidden overlay keep the app running */
-    close: () => {
+    destroy: () => {
       stopShare();
       if (ov && !ov.isDestroyed()) ov.destroy();
     },
     dispose: () => {
+      clearTimeout(closeTimer);
+      clearTimeout(revealTimer);
       stopShare();
       setShortcut("");
       if (ov && !ov.isDestroyed()) ov.destroy();

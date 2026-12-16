@@ -26,7 +26,7 @@ export function startUpdates(): void {
   if (!desktop || started) return;
   started = true;
   desktop.onUpdate(take);
-  void desktop.updateState().then(take);
+  void desktop.updateState().then(take).catch(() => undefined);
 }
 
 export const openUpdate = (open = true) => useUpdate.setState({ open });

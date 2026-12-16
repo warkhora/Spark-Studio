@@ -12,6 +12,7 @@ import { Menu } from "../Menu";
 import { layerBox } from "./paint";
 import { MotionPlayer, recordWebm, renderGif } from "./Player";
 
+import { GlassDropdown } from "../../pickers";
 const UI_KEY = "spark.v7.cowork.motionui";
 const uiState = (() => {
   try {
@@ -379,13 +380,13 @@ function MotionInner({ id, m, title }: { id: string; m: MotionData; title: strin
           Length
           <input type="number" min={0.5} max={120} step={0.5} className="cw-input w-16" value={m.duration / 1000} onChange={(e) => edit((d) => ({ ...d, duration: Math.max(500, Math.min(120000, Math.round(Number(e.target.value) * 1000) || d.duration)) }), { coalesce: "duration" })} aria-label="Length in seconds" />
         </label>
-        <select className="cw-select" value={m.fps} onChange={(e) => edit((d) => ({ ...d, fps: Number(e.target.value) }))} aria-label="Frames per second">
+        <GlassDropdown className="cw-select" value={m.fps} onChange={(e) => edit((d) => ({ ...d, fps: Number(e.target.value) }))} aria-label="Frames per second">
           {[12, 24, 25, 30, 50, 60].map((x) => (
             <option key={x} value={x}>
               {x} fps
             </option>
           ))}
-        </select>
+        </GlassDropdown>
         <button className={cx("cw-tool px-2 text-[12.5px]", m.loop && "cw-tool-on")} onClick={() => edit((d) => ({ ...d, loop: !d.loop }))} aria-pressed={!!m.loop} title="Play again from the start">
           Loop
         </button>
@@ -599,13 +600,13 @@ function Inspector({
           <h3>Keyframe · {ANIMATABLE.find((a) => a.prop === selKey.prop)?.label} at {(selKey.t / 1000).toFixed(2)} s</h3>
           <label className="cw-field">
             Easing to the next key
-            <select className="cw-select" value={k.ease ?? "inOut"} onChange={(e) => editLayer(l.id, (x) => ({ ...x, tracks: { ...x.tracks, [selKey.prop]: x.tracks?.[selKey.prop]?.map((q) => (q.t === selKey.t ? { ...q, ease: e.target.value as Ease } : q)) } }), { label: "Changed the easing" })}>
+            <GlassDropdown className="cw-select" value={k.ease ?? "inOut"} onChange={(e) => editLayer(l.id, (x) => ({ ...x, tracks: { ...x.tracks, [selKey.prop]: x.tracks?.[selKey.prop]?.map((q) => (q.t === selKey.t ? { ...q, ease: e.target.value as Ease } : q)) } }), { label: "Changed the easing" })}>
               {EASES.map((e) => (
                 <option key={e.id} value={e.id}>
                   {e.label}
                 </option>
               ))}
-            </select>
+            </GlassDropdown>
           </label>
           <EaseCurve ease={k.ease ?? "inOut"} />
           <button className="cw-btn h-7 text-[11.5px] hover:text-bad" onClick={() => (editLayer(l.id, (x) => removeKey(x, selKey.prop, selKey.t), { label: "Removed a keyframe" }), setSelKey(null))}>
@@ -650,21 +651,21 @@ function Inspector({
             </label>
             <label className="cw-field">
               Weight
-              <select className="cw-select" value={l.weight ?? 700} onChange={(e) => set({ weight: Number(e.target.value) })}>
+              <GlassDropdown className="cw-select" value={l.weight ?? 700} onChange={(e) => set({ weight: Number(e.target.value) })}>
                 {[300, 400, 500, 600, 700, 800].map((w) => (
                   <option key={w} value={w}>
                     {w}
                   </option>
                 ))}
-              </select>
+              </GlassDropdown>
             </label>
             <label className="cw-field">
               Font
-              <select className="cw-select" value={l.font ?? "head"} onChange={(e) => set({ font: e.target.value as MotionLayer["font"] })}>
+              <GlassDropdown className="cw-select" value={l.font ?? "head"} onChange={(e) => set({ font: e.target.value as MotionLayer["font"] })}>
                 <option value="head">Heading</option>
                 <option value="body">Body</option>
                 <option value="mono">Mono</option>
-              </select>
+              </GlassDropdown>
             </label>
             <label className="cw-field">
               Colour
@@ -673,12 +674,12 @@ function Inspector({
             {l.shape === "text" && (
               <label className="cw-field col-span-2">
                 Kinetic reveal (with Draw keys)
-                <select className="cw-select" value={l.reveal ?? "none"} onChange={(e) => set({ reveal: e.target.value as MotionLayer["reveal"] })}>
+                <GlassDropdown className="cw-select" value={l.reveal ?? "none"} onChange={(e) => set({ reveal: e.target.value as MotionLayer["reveal"] })}>
                   <option value="none">All at once</option>
                   <option value="letters">Letter by letter (typing)</option>
                   <option value="words">Word by word</option>
                   <option value="lines">Line by line</option>
-                </select>
+                </GlassDropdown>
               </label>
             )}
           </div>

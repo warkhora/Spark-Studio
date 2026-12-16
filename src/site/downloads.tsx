@@ -260,7 +260,7 @@ function Command({ text }: { text: string }) {
           void navigator.clipboard.writeText(text).then(() => {
             setCopied(true);
             setTimeout(() => setCopied(false), 1600);
-          })
+          }).catch(() => undefined)
         }
       >
         {copied ? "Copied" : "Copy"}

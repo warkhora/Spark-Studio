@@ -16,7 +16,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
 import { Markdown } from "@/ui/chat/Markdown";
 import { IconCheck, IconDesktop, IconExpand, IconGhosthand, IconImage, IconPlus, IconSend, IconStop, IconX } from "@/ui/icons";
-import { droplet, rise } from "./droplet";
+import { droplet, rise, vanish } from "./droplet";
+import { OvSelect } from "./OvSelect";
 import type { OverlayBridge, OverlayImage, OverlayLine, OverlayState } from "./protocol";
 
 const api = (window as unknown as { sparkOverlay?: OverlayBridge }).sparkOverlay;
@@ -99,29 +100,69 @@ export function Overlay() {
   const [sweep, setSweep] = useState(0);
   const [shooting, setShooting] = useState(false);
   const [height, setHeight] = useState<number | null>(null);
+  const root = useRef<HTMLDivElement>(null);
   const glass = useRef<HTMLDivElement>(null);
+  const closing = useRef(false);
   const inner = useRef<HTMLDivElement>(null);
   const ta = useRef<HTMLTextAreaElement>(null);
   const answer = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const asked = useRef(0);
   const shrink = useRef(0);
+  /** an open dropdown's list hangs below the glass: the window grows to hold it */
+  const need = useCallback((h: number) => {
+    if (!api) return;
+    window.clearTimeout(shrink.current);
+    api.size(h ? Math.max(asked.current, h) : asked.current);
+  }, []);
   const epoch = useRef<number | null>(null);
   const mode = s?.theme.mode ?? (localStorage.getItem("spark.v2.mode") === "light" ? "light" : "dark");
 
   /** droplet, then the content, then the beam around the edge */
   const play = useCallback(() => {
-    if (glass.current) droplet(glass.current, RADIUS, MARGIN - 4);
+    closing.current = false;
+    if (glass.current) {
+      // whatever is left of the exit animation goes, or it would hold the glass at nothing
+      glass.current.getAnimations().forEach((a) => !(a instanceof CSSTransition) && a.cancel());
+      droplet(glass.current, RADIUS, MARGIN - 4);
+    }
+    // visible from the droplet's first frame; the window itself is at zero opacity until then
+    delete root.current?.dataset.gone;
     if (inner.current) rise(inner.current);
     window.setTimeout(() => setSweep((k) => k + 1), 300);
     window.setTimeout(() => ta.current?.focus(), 30);
+    requestAnimationFrame(() => requestAnimationFrame(() => api?.reveal()));
   }, []);
+
+  /** nothing is drawn while the window is hidden, so the next open starts from a clean frame */
+  const gone = useCallback(() => {
+    if (root.current) root.current.dataset.gone = "";
+  }, []);
+
+  /** Esc or the shortcut: the glass shrinks back into a drop and dissolves, then the window hides */
+  const close = useCallback(() => {
+    if (!api || closing.current) return;
+    closing.current = true;
+    const a = glass.current ? vanish(glass.current, RADIUS) : null;
+    const done = () => {
+      if (!closing.current) return; // opened again meanwhile
+      gone();
+      requestAnimationFrame(() => api.hide());
+    };
+    if (a) a.finished.then(done, done);
+    else done();
+  }, [gone]);
 
   useEffect(() => {
     if (!api) return;
     const offs = [
       api.onState(setS),
       api.onOpen(play),
+      api.onClose(close),
+      api.onClosed(() => {
+        closing.current = false;
+        gone();
+      }),
       api.onBackdrop((b) => {
         setBdReady(false);
         setBd(b);
@@ -129,7 +170,7 @@ export function Overlay() {
       api.onShare(setShare),
     ];
     return () => offs.forEach((off) => off());
-  }, [play]);
+  }, [play, close, gone]);
 
   // New chat (here or a new target): the droplet again, a clean prompt
   useEffect(() => {
@@ -210,7 +251,7 @@ export function Overlay() {
       send();
     } else if (e.key === "Escape") {
       e.preventDefault();
-      api?.hide();
+      close();
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
       e.preventDefault();
       api?.cmd({ type: "new" });
@@ -233,7 +274,8 @@ export function Overlay() {
   const modelValue = s ? `${s.provider}\u0001${s.model}` : "";
 
   return (
-    <div className="ov" data-mode={mode} style={{ ["--accent" as string]: s?.theme.beam[0] ?? "#a78bfa" }}>
+    // starts hidden in the app (the first open removes it); visible when tried outside it
+    <div ref={root} className="ov" data-gone={api ? "" : undefined} data-mode={mode} style={{ ["--accent" as string]: s?.theme.beam[0] ?? "#a78bfa" }}>
       <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true">
         <filter id="liquid" x="-5%" y="-5%" width="110%" height="110%" colorInterpolationFilters="sRGB">
           <feTurbulence type="fractalNoise" baseFrequency="0.0065 0.0095" numOctaves="2" seed="11" result="noise" />
@@ -319,7 +361,7 @@ export function Overlay() {
               autoFocus
             />
             <div className="controls">
-              <select className="ctl target" value={s?.target ?? "model"} onChange={(e) => api?.cmd({ type: "target", target: e.target.value })} disabled={busy} title="Who answers">
+              <OvSelect onNeed={need} className="target" value={s?.target ?? "model"} onChange={(e) => api?.cmd({ type: "target", target: e.target.value })} disabled={busy} title="Who answers">
                 <option value="model">AI model + terminal</option>
                 {s && s.buddies.length > 0 && (
                   <optgroup label="SparkBuddies">
@@ -330,10 +372,10 @@ export function Overlay() {
                     ))}
                   </optgroup>
                 )}
-              </select>
+              </OvSelect>
               {!buddy && s && (
-                <select
-                  className="ctl"
+                <OvSelect
+                  onNeed={need}
                   value={modelValue}
                   disabled={busy}
                   title="Model"
@@ -351,16 +393,16 @@ export function Overlay() {
                       ))}
                     </optgroup>
                   ))}
-                </select>
+                </OvSelect>
               )}
               {!buddy && s?.efforts && (
-                <select className="ctl effort" value={s.efforts.includes(s.effort) ? s.effort : "auto"} disabled={busy} title="Reasoning effort" onChange={(e) => api?.cmd({ type: "effort", effort: e.target.value })}>
+                <OvSelect onNeed={need} className="effort" value={s.efforts.includes(s.effort) ? s.effort : "auto"} disabled={busy} title="Reasoning effort" onChange={(e) => api?.cmd({ type: "effort", effort: e.target.value })}>
                   {s.efforts.map((x) => (
                     <option key={x} value={x}>
                       {EFFORT_LABEL[x] ?? x}
                     </option>
                   ))}
-                </select>
+                </OvSelect>
               )}
               <button
                 className="ctl ghost"

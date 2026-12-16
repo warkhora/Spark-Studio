@@ -12,6 +12,7 @@ import { BudgetPicker, exact, QuotaBar, quotaFocus, useBudget, when } from "../U
 import { Lifetime } from "./Lifetime";
 import { NumberInput, Row } from "./parts";
 
+import { GlassDropdown } from "../pickers";
 function Meter({ l }: { l: Limit }) {
   const over = l.reached && l.overridden;
   return (
@@ -174,7 +175,7 @@ export function UsageTab() {
           </div>
           <label className="block text-[12px] text-faint">
             <span className="mb-1.5 block">Who takes over</span>
-            <select
+            <GlassDropdown
               value={to}
               onChange={(e) => {
                 const [provider, model] = e.target.value.split("\n");
@@ -189,7 +190,7 @@ export function UsageTab() {
                   {c.label}
                 </option>
               ))}
-            </select>
+            </GlassDropdown>
           </label>
           {!cheap.length && <p className="text-[12px] text-faint">None of the models you've set up has a known price this low, so the model just wraps up.</p>}
         </div>

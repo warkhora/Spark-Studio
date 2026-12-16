@@ -146,7 +146,7 @@ function MessageTools({ m }: { m: UiMessage }) {
           title="Copy"
           aria-label="Copy"
           onClick={() => {
-            void navigator.clipboard.writeText(m.text ?? "");
+            void navigator.clipboard.writeText(m.text ?? "").catch(() => undefined);
             setCopied(true);
             window.setTimeout(() => setCopied(false), 1200);
           }}

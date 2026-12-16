@@ -3,7 +3,8 @@
 
 import { create } from "zustand";
 import { desktop } from "@/core/platform";
-import { load, remove, save } from "./persist";
+import { freezeStorage, load, remove, save } from "./persist";
+import { switchProfileTo, takeSwitchFailure } from "./profiles";
 
 export interface AccountUser {
   uid: string;
@@ -53,11 +54,33 @@ export const useAccount = create<AccountState>(() => ({
   keys: "off",
 }));
 
-/** called by ./cloud when Firebase says who is signed in */
-export function setUser(user: AccountUser | null) {
+/**
+ * called by ./cloud when Firebase says who is signed in. Every account has its own workspace on
+ * this computer (./profiles): when the account changes, this returns true and the app reloads into
+ * the other workspace; the caller must not start anything for the new account in this page.
+ */
+export function setUser(user: AccountUser | null): boolean {
   if (user) save(PROFILE, user);
   else remove(PROFILE);
+  const uid = user?.uid ?? null;
+  if (user && takeSwitchFailure(uid)) {
+    // the other account's data couldn't be put away: never show it to this one
+    remove(PROFILE);
+    useAccount.setState({ status: "signedOut", user: null, sync: "off", error: "Spark couldn't make room to keep this account's data apart from the other account on this computer. Free some disk space and sign in again." });
+    void cloud()
+      .then((c) => c.signOutQuietly())
+      .catch(() => undefined);
+    return true;
+  }
+  // the workspace before 7.3.1 belongs to the account it last synced with
+  const legacy = load<{ uid?: string } | null>("spark.v2.cloud", null)?.uid;
+  if (switchProfileTo(uid, legacy)) {
+    freezeStorage();
+    useAccount.setState({ status: "loading" });
+    return true;
+  }
   useAccount.setState(user ? { status: "signedIn", user } : { status: "signedOut", user: null, sync: "off", error: null, lastSynced: null, cloudKeys: false, keys: "off" });
+  return false;
 }
 
 const cloud = () => import("./cloud");

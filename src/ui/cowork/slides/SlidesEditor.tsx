@@ -1,6 +1,7 @@
 /* Spark Slides: a filmstrip, a 16:9 canvas with snapping, an inspector, themes and smart
    layouts, speaker notes, transitions and animations, and the slideshow. */
 
+import { useShallow } from "zustand/react/shallow";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { applyLayout, H, ICONS, LAYOUTS, paletteOf, slideFrom, THEMES, W } from "@/core/cowork/slides";
 import { cleanHtml, newId, type ChartType, type DeckData, type Palette, type ShapeKind, type Slide, type SlideElement } from "@/core/cowork/types";
@@ -14,6 +15,7 @@ import { safeHtml } from "../safe";
 import { Present } from "./Present";
 import { boxStyle, ElementBody, fontOf, SlideView } from "./SlideView";
 
+import { GlassDropdown } from "../../pickers";
 const UI_KEY = "spark.v7.cowork.slidesui";
 const ui = (() => {
   try {
@@ -991,7 +993,8 @@ function ElementInspector({ els, p, edit, onImage, onDelete }: { els: SlideEleme
   const many = els.length > 1;
   const set = (patch: Partial<SlideElement>, label?: string) => edit((x) => ({ ...x, ...patch }), label);
   const texty = els.every((x) => x.kind === "text" || x.kind === "shape");
-  const sheets = useCowork((s) => Object.values(s.files).filter((f) => f.kind === "sheet" && !f.trashed));
+  // useShallow: a fresh array on every read would re-render forever (zustand 5)
+  const sheets = useCowork(useShallow((s) => Object.values(s.files).filter((f) => f.kind === "sheet" && !f.trashed)));
   return (
     <div className="space-y-0">
       <div className="flex items-center gap-2 px-3 pb-2 pt-3">
@@ -1033,22 +1036,22 @@ function ElementInspector({ els, p, edit, onImage, onDelete }: { els: SlideEleme
             <Num label="Size" value={e.size ?? 24} min={6} onChange={(size) => set({ size })} />
             <label className="cw-field">
               <span>Weight</span>
-              <select value={e.weight ?? 400} onChange={(ev) => set({ weight: Number(ev.target.value) })} className="cw-select">
+              <GlassDropdown value={e.weight ?? 400} onChange={(ev) => set({ weight: Number(ev.target.value) })} className="cw-select">
                 {[300, 400, 500, 600, 700, 800].map((w) => (
                   <option key={w} value={w}>
                     {w}
                   </option>
                 ))}
-              </select>
+              </GlassDropdown>
             </label>
           </div>
           <label className="cw-field">
             <span>Font</span>
-            <select value={e.font ?? "body"} onChange={(ev) => set({ font: ev.target.value as SlideElement["font"] })} className="cw-select">
+            <GlassDropdown value={e.font ?? "body"} onChange={(ev) => set({ font: ev.target.value as SlideElement["font"] })} className="cw-select">
               <option value="head">Heading font</option>
               <option value="body">Body font</option>
               <option value="mono">Monospace</option>
-            </select>
+            </GlassDropdown>
           </label>
           <Color label="Colour" value={e.color} onChange={(color) => set({ color })} />
           <div className="flex gap-1">
@@ -1104,25 +1107,25 @@ function ElementInspector({ els, p, edit, onImage, onDelete }: { els: SlideEleme
       )}
       {!many && e.kind === "embed" && (
         <Section title="Live from Sheets">
-          <select value={e.embed?.file ?? ""} onChange={(ev) => set({ embed: { file: ev.target.value, range: "A1:D8" } })} className="cw-select w-full">
+          <GlassDropdown value={e.embed?.file ?? ""} onChange={(ev) => set({ embed: { file: ev.target.value, range: "A1:D8" } })} className="cw-select w-full">
             {sheets.map((f) => (
               <option key={f.id} value={f.id}>
                 {f.title}
               </option>
             ))}
-          </select>
+          </GlassDropdown>
           {(() => {
             const f = sheets.find((x) => x.id === e.embed?.file);
             const charts = f && f.kind === "sheet" ? f.data.sheets.flatMap((s) => s.charts ?? []) : [];
             return (
-              <select value={e.embed?.chart ? `c:${e.embed.chart}` : "range"} onChange={(ev) => set({ embed: { file: e.embed!.file, ...(ev.target.value === "range" ? { range: e.embed?.range ?? "A1:D8" } : { chart: ev.target.value.slice(2) }) } })} className="cw-select w-full">
+              <GlassDropdown value={e.embed?.chart ? `c:${e.embed.chart}` : "range"} onChange={(ev) => set({ embed: { file: e.embed!.file, ...(ev.target.value === "range" ? { range: e.embed?.range ?? "A1:D8" } : { chart: ev.target.value.slice(2) }) } })} className="cw-select w-full">
                 <option value="range">A table of cells</option>
                 {charts.map((c) => (
                   <option key={c.id} value={`c:${c.id}`}>
                     Chart: {c.title || `${c.type} of ${c.range}`}
                   </option>
                 ))}
-              </select>
+              </GlassDropdown>
             );
           })()}
           {!e.embed?.chart && <input defaultValue={e.embed?.range ?? "A1:D8"} onBlur={(ev) => e.embed && set({ embed: { ...e.embed, range: ev.target.value.toUpperCase() } })} className="cw-input w-full" aria-label="Range" />}
@@ -1131,22 +1134,22 @@ function ElementInspector({ els, p, edit, onImage, onDelete }: { els: SlideEleme
       <Section title="Animation">
         <label className="cw-field">
           <span>Entrance</span>
-          <select value={e.anim?.in ?? "none"} onChange={(ev) => edit((x) => ({ ...x, anim: { ...x.anim, in: ev.target.value as NonNullable<SlideElement["anim"]>["in"], order: x.anim?.order ?? 1 } }), "Changed an entrance animation")} className="cw-select">
+          <GlassDropdown value={e.anim?.in ?? "none"} onChange={(ev) => edit((x) => ({ ...x, anim: { ...x.anim, in: ev.target.value as NonNullable<SlideElement["anim"]>["in"], order: x.anim?.order ?? 1 } }), "Changed an entrance animation")} className="cw-select">
             <option value="none">None</option>
             <option value="fade">Fade in</option>
             <option value="fly">Fly in</option>
             <option value="scale">Scale up</option>
             <option value="stagger">Stagger (lines one by one)</option>
-          </select>
+          </GlassDropdown>
         </label>
         <label className="cw-field">
           <span>Emphasis</span>
-          <select value={e.anim?.emphasis ?? "none"} onChange={(ev) => edit((x) => ({ ...x, anim: { ...x.anim, emphasis: ev.target.value as NonNullable<SlideElement["anim"]>["emphasis"] } }), "Changed an emphasis animation")} className="cw-select">
+          <GlassDropdown value={e.anim?.emphasis ?? "none"} onChange={(ev) => edit((x) => ({ ...x, anim: { ...x.anim, emphasis: ev.target.value as NonNullable<SlideElement["anim"]>["emphasis"] } }), "Changed an emphasis animation")} className="cw-select">
             <option value="none">None</option>
             <option value="pulse">Pulse</option>
             <option value="wiggle">Wiggle</option>
             <option value="glow">Glow</option>
-          </select>
+          </GlassDropdown>
         </label>
         {e.anim?.in && e.anim.in !== "none" && (
           <div className="grid grid-cols-3 gap-1.5">
@@ -1166,13 +1169,13 @@ function ChartEditor({ el, set }: { el: SlideElement; set: (p: Partial<SlideElem
   const text = [["", ...c.series.map((s) => s.name)].join(", "), ...c.labels.map((l, i) => [l, ...c.series.map((s) => s.values[i] ?? 0)].join(", "))].join("\n");
   return (
     <Section title="Chart">
-      <select value={c.type} onChange={(e) => set({ chart: { ...c, type: e.target.value as ChartType } }, "Changed the chart type")} className="cw-select w-full">
+      <GlassDropdown value={c.type} onChange={(e) => set({ chart: { ...c, type: e.target.value as ChartType } }, "Changed the chart type")} className="cw-select w-full">
         {(["bar", "line", "area", "pie", "doughnut", "scatter"] as ChartType[]).map((t) => (
           <option key={t} value={t}>
             {t[0].toUpperCase() + t.slice(1)}
           </option>
         ))}
-      </select>
+      </GlassDropdown>
       <label className="flex items-center gap-2 text-[12px]">
         <input type="checkbox" checked={!!c.stacked} onChange={(e) => set({ chart: { ...c, stacked: e.target.checked || undefined } })} /> Stacked bars
       </label>
@@ -1211,14 +1214,14 @@ function SlideInspector({ deck, slide, p, edit, editSlide }: { deck: DeckData; s
         </div>
       </Section>
       <Section title="Transition">
-        <select value={slide.transition ?? "none"} onChange={(e) => editSlide((s) => ({ ...s, transition: e.target.value as Slide["transition"] }), { label: `Set the transition to ${e.target.value}` })} className="cw-select w-full">
+        <GlassDropdown value={slide.transition ?? "none"} onChange={(e) => editSlide((s) => ({ ...s, transition: e.target.value as Slide["transition"] }), { label: `Set the transition to ${e.target.value}` })} className="cw-select w-full">
           <option value="none">None</option>
           <option value="morph">Morph (magic move)</option>
           <option value="fade">Fade</option>
           <option value="slide">Slide</option>
           <option value="zoom">Zoom</option>
           <option value="flip">Flip</option>
-        </select>
+        </GlassDropdown>
         <Num label="Speed" value={slide.speed ?? 600} step={100} min={150} max={3000} suffix="ms" onChange={(speed) => editSlide((s) => ({ ...s, speed }), { coalesce: "speed" })} />
         <button className="cw-btn w-full" onClick={() => edit((d) => ({ ...d, slides: d.slides.map((s) => ({ ...s, transition: slide.transition, speed: slide.speed })) }), { label: "Used the same transition on every slide" })}>
           Use on every slide

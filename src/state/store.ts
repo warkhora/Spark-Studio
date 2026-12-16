@@ -123,6 +123,7 @@ import { COWORK_TOOLS } from "@/core/cowork/toolNames";
 import { buddyPlace, totalCost } from "@/core/lifetime";
 import { allOf, recordUse, seedLifetime, useLifetime } from "./lifetime";
 import { KEYS, load, remove, save } from "./persist";
+import { setProfileFlush } from "./profiles";
 
 /* ---------------- types ---------------- */
 
@@ -300,6 +301,8 @@ interface Actions {
   newSession(mode?: Mode): void;
   selectSession(id: string): void;
   deleteSession(id: string): void;
+  /** Spark Cowork: a new co-creator conversation, beside the others */
+  newPartnerChat(): void;
   /** a new conversation that starts with these files */
   openProject(title: string, files: Files): void;
   setMode(mode: Mode): void;
@@ -2080,6 +2083,13 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
       for (const id of drop) purgeSessionData(id);
       activate(s.id, { sessions: all.filter((x) => !drop.has(x.id)), view: "studio" });
     },
+    newPartnerChat: () => {
+      const cur = activeSession();
+      // a co-creator chat nobody has written in yet is already a new one
+      if (cur?.partner && !cur.messages.length) return;
+      const s: Session = { ...makeSession("chat"), title: "New chat", partner: true };
+      activate(s.id, { sessions: [...get().sessions, s], view: "cowork" });
+    },
     selectSession: (id) => {
       if (id !== get().activeId && get().sessions.some((s) => s.id === id)) activate(id);
       if (get().view === "market") set({ view: "studio" });
@@ -2724,7 +2734,8 @@ ${context}` : transcript }],
       if (v === "cowork") {
         // the partner's own conversation, made the first time
         if (cur?.partner) return set({ view: v });
-        const p = st.sessions.find((x) => x.partner && !x.buddy);
+        // the co-creator conversation used last
+        const p = st.sessions.filter((x) => x.partner && !x.buddy).sort((a, b) => b.updatedAt - a.updatedAt)[0];
         if (p) activate(p.id, { view: v });
         else {
           const s: Session = { ...makeSession("chat"), title: "Spark Cowork partner", partner: true };
@@ -3011,6 +3022,8 @@ export function persistNow(): void {
   }
   dirtyFiles.clear();
 }
+// an account switch saves what this account has in memory before the page reloads
+setProfileFlush(persistNow);
 
 function schedulePersist() {
   if (saveTimer != null) clearTick(saveTimer);

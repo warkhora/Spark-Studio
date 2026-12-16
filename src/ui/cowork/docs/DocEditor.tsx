@@ -16,6 +16,7 @@ import { Comments, History, jumpTo, Outline } from "./DocPanels";
 import { blockOf, KINDS, matchKinds, type BlockKind } from "./slash";
 import { geometry, paginate } from "./paginate";
 
+import { GlassDropdown } from "../../pickers";
 type Panel = "comments" | "history" | null;
 const UI_KEY = "spark.v7.cowork.docui";
 const savedUi = (() => {
@@ -358,7 +359,10 @@ function DocInner({ id, d, title }: { id: string; d: DocData; title: string }) {
     }
     if (mod && k === "s") {
       e.preventDefault();
-      void saveVersion(id, "Saved by you").then(() => toast("Version saved.", "success"));
+      void saveVersion(id, "Saved by you").then(
+        () => toast("Version saved.", "success"),
+        () => toast("The version couldn't be saved. Your document is unchanged.", "error")
+      );
       return;
     }
     if (mod && e.altKey && k === "m") {
@@ -658,7 +662,7 @@ function Toolbar(p: { id: string; d: DocData; cur?: DocBlock; outline: boolean; 
         <IconRedo size={14} />
       </button>
       <span className="cw-sep" />
-      <select
+      <GlassDropdown
         className="cw-select w-[130px]"
         value={TEXTY.includes(cur?.type ?? "p") ? styleOf : ""}
         disabled={!cur || !TEXTY.includes(cur.type)}
@@ -675,7 +679,7 @@ function Toolbar(p: { id: string; d: DocData; cur?: DocBlock; outline: boolean; 
             {l}
           </option>
         ))}
-      </select>
+      </GlassDropdown>
       <span className="cw-sep" />
       <button className="cw-tool font-bold" onMouseDown={fmt("b")} title="Bold (Ctrl+B)" aria-label="Bold">
         B
