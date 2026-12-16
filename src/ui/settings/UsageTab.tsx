@@ -1,101 +1,157 @@
-import { useMemo } from "react";
-import { isAffordable, type Limit } from "@/core/budget";
+import { useEffect, useMemo, useRef } from "react";
+import { isAffordable, weeklyOf, windowOf, type Limit } from "@/core/budget";
 import { totalCost } from "@/core/lifetime";
-import { formatPrice, formatUsd, money, priceFor } from "@/core/pricing";
+import { formatPrice, formatUsd, money, priceOf } from "@/core/pricing";
 import { kindOf, modelListFor, formatModelDisplayName, shortOf } from "@/core/providers";
 import { notificationPermission } from "@/core/runtime/notify";
 import { allOf, useLifetime } from "@/state/lifetime";
 import { useStore } from "@/state/store";
 import { connectedProviders } from "../ComposerExtras";
 import { Button, inputCls, Toggle, cx } from "../primitives";
-import { useBudget, when } from "../UsagePill";
+import { BudgetPicker, exact, QuotaBar, quotaFocus, useBudget, when } from "../UsagePill";
 import { Lifetime } from "./Lifetime";
 import { NumberInput, Row } from "./parts";
 
 function Meter({ l }: { l: Limit }) {
-  const level = l.percent < 75 ? "ok" : l.percent <= 90 ? "warn" : "high";
+  const over = l.reached && l.overridden;
   return (
-    <div data-level={level} className="usage-meter">
-      <div className="flex items-baseline justify-between text-[12.5px]">
-        <span>{l.label}</span>
-        <span className="tabular-nums text-muted">
-          {money(l.used)} of {money(l.limit)}
+    <div className="usage-meter">
+      <div className="flex items-baseline justify-between gap-3 text-[12.5px]">
+        <span className="font-medium">{l.id === "window" ? "12-hour quota" : l.id === "week" ? "Weekly quota" : "This month"}</span>
+        <span className={cx("tabular-nums", over ? "font-medium text-bad-fg" : "text-muted")}>
+          {Math.floor(l.percent)}% used
+          <span className="text-faint">
+            {" "}
+            · {exact(l.used)} of {money(l.limit)}
+          </span>
         </span>
       </div>
-      <div className="usage-track relative mt-1.5 h-1.5 overflow-hidden rounded-full" role="meter" aria-valuenow={Math.floor(l.percent)} aria-valuemin={0} aria-valuemax={100} aria-label={l.label}>
-        <span className="usage-fill absolute inset-y-0 left-0 rounded-full" style={{ width: `${l.percent}%` }} />
+      <QuotaBar l={l} className="mt-2" />
+      <div className="mt-1.5 flex justify-between gap-3 text-[11.5px] text-faint">
+        <span>{over ? "Past the target: continuing because you chose to" : l.full ? "Reached. Spark pauses before its next step" : `${money(l.left)} left`}</span>
+        <span>Resets {when(l.resets)}</span>
       </div>
-      {l.full && <div className="mt-1 text-[11.5px] text-faint">{l.eases ? `Used up. Frees up bit by bit from ${when(l.eases)}.` : "Used up. Spark pauses until you raise it or start over."}</div>}
     </div>
+  );
+}
+
+/** first thing on the page: the quotas, how the pace looks, and the monthly budget */
+function QuotaOverview() {
+  const budget = useStore((s) => s.settings.budget);
+  const spend = useStore((s) => s.spend);
+  const set = useStore((s) => s.setBudget);
+  const restart = useStore((s) => s.restartBudget);
+  const continueAnyway = useStore((s) => s.continueAnyway);
+  const status = useBudget();
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const focus = () => {
+      quotaFocus.pending = false;
+      const el = ref.current;
+      if (!el) return;
+      // the settings body scrolls, not the window
+      let p: HTMLElement | null = el.parentElement;
+      while (p && p.scrollHeight <= p.clientHeight) p = p.parentElement;
+      p?.scrollTo({ top: 0, behavior: "smooth" });
+      el.focus({ preventScroll: true });
+    };
+    if (quotaFocus.pending) requestAnimationFrame(focus);
+    window.addEventListener("spark:quota-focus", focus);
+    return () => window.removeEventListener("spark:quota-focus", focus);
+  }, []);
+  const m = budget.monthly;
+  const [w12, week, month] = status.limits;
+  const tone = status.pace?.state === "runs-out" || status.pace?.state === "reached" ? "text-bad-fg" : status.pace?.state === "ahead" || status.pace?.state === "over" ? "text-warn-fg" : "text-ok-fg";
+  return (
+    <section ref={ref} tabIndex={-1} aria-labelledby="quota-title" className="quota-overview space-y-5 rounded-xl border border-line bg-raised/40 p-5 outline-none focus-visible:ring-2 focus-visible:ring-tint/50">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h3 id="quota-title" className="text-[15px] font-semibold tracking-tight">
+            Quota & budget
+          </h3>
+          {m == null ? (
+            <p className="mt-1 max-w-md text-[12.5px] text-faint">Pick how much API credit you want to use a month. Spark counts what each request costs from the model's price; it never looks at your bank or provider account.</p>
+          ) : m === 0 ? (
+            <p className="mt-1 max-w-md text-[12.5px] text-faint">Free plan: $0 of API credit. Local models and free models run as much as you like; paid models pause first and ask.</p>
+          ) : (
+            <p className="mt-1 text-[12.5px] text-muted tabular-nums">
+              <b className="font-semibold text-fg">{money(month.left)} left this month</b> · spent {exact(month.used)} of {money(m)}
+            </p>
+          )}
+        </div>
+        {status.pace && m !== 0 && (
+          <p role="status" aria-live="polite" className={cx("pace-status text-[13px] font-medium", tone)}>
+            {status.pace.text}
+          </p>
+        )}
+      </div>
+
+      {m != null && m > 0 && (
+        <div className="space-y-4">
+          <Meter l={w12} />
+          <Meter l={week} />
+          {status.full && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-bad/30 bg-bad/[0.07] px-3.5 py-2.5">
+              <span className="text-[12.5px] text-bad-fg">
+                {status.limits
+                  .filter((l) => l.full)
+                  .map((l) => (l.id === "window" ? "The 12-hour quota" : l.id === "week" ? "The weekly quota" : "This month's budget"))
+                  .join(" and ")}{" "}
+                is reached. Spark pauses its work until it resets.
+              </span>
+              <button onClick={() => continueAnyway()} className="quota-continue h-8 rounded-lg bg-[#dc2626] px-3.5 text-[12.5px] font-semibold text-white hover:brightness-110">
+                Continue anyway
+              </button>
+            </div>
+          )}
+          <p className="text-[11.5px] text-faint">
+            The line on each bar is the pace: half of the 12 hours' share in their first six hours, then steadily to all of it at the reset; a seventh of the week for each day. You're told at 75%, and Spark pauses at 100% until you continue.
+          </p>
+        </div>
+      )}
+
+      <div className="border-t border-line pt-4">
+        <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+          <span className="text-[12.5px] font-medium">Monthly API credit</span>
+          {m != null && m > 0 && (
+            <span className="text-[11.5px] tabular-nums text-faint">
+              {money(weeklyOf(m))} a week ({money(m)} ÷ 4.33) · {money(windowOf(m))} each 12 hours
+            </span>
+          )}
+        </div>
+        <BudgetPicker value={m} onChange={(v) => set({ monthly: v })} />
+        {spend.since > 0 && m != null && (
+          <div className="mt-3 flex items-center justify-between gap-3">
+            <p className="text-[11.5px] text-dim">Counted since {new Date(spend.since).toLocaleDateString([], { day: "numeric", month: "long", year: "numeric" })}.</p>
+            <Button onClick={restart} title="Count spending from zero again, and start the 12-hour and weekly windows now">
+              Start over
+            </Button>
+          </div>
+        )}
+      </div>
+    </section>
   );
 }
 
 export function UsageTab() {
   const budget = useStore((s) => s.settings.budget);
   const providers = useStore((s) => s.settings.providers);
-  const spend = useStore((s) => s.spend);
   const set = useStore((s) => s.setBudget);
-  const restart = useStore((s) => s.restartBudget);
-  const status = useBudget();
-  const { pacing, handoff } = budget;
-  const weekly = pacing.weekly ?? budget.amount;
+  const { handoff } = budget;
   const cheap = useMemo(
     () =>
       connectedProviders(providers).flatMap((p) =>
         modelListFor(kindOf(p), providers[p])
-          .filter((m) => isAffordable(priceFor(m.id, providers[p]?.livePrices), budget))
-          .map((m) => ({ p, id: m.id, label: `${formatModelDisplayName(m.id)} (${shortOf(p, providers[p])}, ${formatPrice(priceFor(m.id, providers[p]?.livePrices))})` }))
+          .filter((m) => isAffordable(priceOf(providers[p], m.id), budget))
+          .map((m) => ({ p, id: m.id, label: `${formatModelDisplayName(m.id)} (${shortOf(p, providers[p])}, ${formatPrice(priceOf(providers[p], m.id))})` }))
       ),
     [providers, budget]
   );
   const to = handoff.to ? `${handoff.to.provider}\n${handoff.to.model}` : "";
   return (
     <div className="space-y-6 p-6">
+      <QuotaOverview />
       <Lifetime />
-      <Row title="Budget" desc="How much you want to spend on AI requests. Spark adds up what each one costs from the model's price; it never looks at your bank or provider account.">
-        <NumberInput label="Budget in dollars" prefix="$" value={budget.amount} placeholder="No limit" onCommit={(v) => set({ amount: v })} />
-      </Row>
-      {status.limits.length > 0 && (
-        <div className="!-mt-1 space-y-4 border-b border-line pb-5">
-          {status.limits.map((l) => (
-            <Meter key={l.id} l={l} />
-          ))}
-          <div className="flex items-center justify-between gap-4">
-            <p className="max-w-md text-[12px] text-faint">You're told at 75%. The last 1% is kept back, so that at 100% Spark can finish its step and pause instead of stopping mid-sentence.</p>
-            <Button onClick={restart} title="Count spending from zero again">
-              Start over
-            </Button>
-          </div>
-          {spend.since > 0 && <p className="!mt-1 text-[11.5px] text-dim">Counted since {new Date(spend.since).toLocaleDateString([], { day: "numeric", month: "long", year: "numeric" })}.</p>}
-        </div>
-      )}
-
-      <Row
-        title="Dynamic Usage Pacing"
-        desc={
-          weekly
-            ? `Spreads ${money(weekly)} over 7 days: at most ${money(pacing.perWindow ?? weekly / 7)} in any ${pacing.hours} hours, so a week's money can't go on the first day.`
-            : "Spreads a weekly amount over 7 days, so it can't all go on the first day. Enter a budget above, or a weekly amount below."
-        }
-      >
-        <Toggle checked={pacing.on} onChange={(on) => set({ pacing: { ...pacing, on } })} label="Dynamic Usage Pacing" />
-      </Row>
-      {pacing.on && (
-        <div className="!-mt-1 grid grid-cols-3 gap-4 border-b border-line pb-5">
-          <label className="text-[12px] text-faint">
-            <span className="mb-1.5 block">For 7 days</span>
-            <NumberInput label="Weekly amount in dollars" prefix="$" value={pacing.weekly} placeholder={budget.amount ? String(budget.amount) : "100"} onCommit={(v) => set({ pacing: { ...pacing, weekly: v } })} />
-          </label>
-          <label className="text-[12px] text-faint">
-            <span className="mb-1.5 block">Short window</span>
-            <NumberInput label="Short window in hours" suffix="hours" value={pacing.hours} onCommit={(v) => set({ pacing: { ...pacing, hours: v ?? 5 } })} />
-          </label>
-          <label className="text-[12px] text-faint">
-            <span className="mb-1.5 block">For one window</span>
-            <NumberInput label="Amount for one window in dollars" prefix="$" value={pacing.perWindow} placeholder={weekly ? (weekly / 7).toFixed(2) : "14.28"} onCommit={(v) => set({ pacing: { ...pacing, perWindow: v } })} />
-          </label>
-        </div>
-      )}
 
       <Row title="Hand over to a cheaper model" desc={`In Code, Cowork and SparkBuddy, when less than ${handoff.below}% is left, an expensive model wraps up its step and a cheaper one carries on with the task.`}>
         <Toggle checked={handoff.on} onChange={(on) => set({ handoff: { ...handoff, on } })} label="Hand over to a cheaper model" />

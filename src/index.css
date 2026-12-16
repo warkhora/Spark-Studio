@@ -1226,6 +1226,26 @@ body.is-resizing iframe {
   background: var(--usage);
   transition: width 0.5s var(--ease-out, ease-out);
 }
+/* the pacing marker: where use should be by now. White on dark themes, charcoal on light ones */
+.pace-mark {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.35);
+  pointer-events: none;
+  transition: left 0.5s var(--ease-out, ease-out);
+}
+:root[data-mode="light"] .pace-mark {
+  background: #2b2b2b;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.7);
+}
+.quota-over {
+  background: repeating-linear-gradient(135deg, var(--usage) 0 6px, color-mix(in oklab, var(--usage) 70%, black) 6px 12px);
+}
 
 .browser-loading {
   background: linear-gradient(90deg, transparent, #4f9dff, transparent);

@@ -11,7 +11,7 @@ import { changesSinceAny } from "@/core/workspace/checkpoints";
 import { ChangesLine } from "../ChangesPanel";
 import { Button, cx, formatDuration, formatTokens, PopoverPanel, useDismiss } from "../primitives";
 import { AgentsCard } from "./AgentsCard";
-import { ApprovalCard, ArtifactChip, AskCard, Citations, FileRow, NoticeRow, PermissionCard, PlanChecklist, QuestionCard, ReasoningRow, ToolRow } from "./blocks";
+import { ApprovalCard, ArtifactChip, AskCard, Citations, FileRow, NoticeRow, QuotaBanner, PermissionCard, PlanChecklist, QuestionCard, ReasoningRow, ToolRow } from "./blocks";
 import { Markdown } from "./Markdown";
 
 /** `empty`: what shows before the first message (the mode's welcome by default) */
@@ -258,6 +258,9 @@ const AssistantMessage = memo(function AssistantMessage({ m, isLast, prompt, sid
           case "notice":
             el = <NoticeRow block={b} />;
             break;
+          case "quota":
+            el = <QuotaBanner block={b} messageId={m.id} />;
+            break;
           default:
             el = null;
         }
@@ -276,7 +279,7 @@ const AssistantMessage = memo(function AssistantMessage({ m, isLast, prompt, sid
 
       {!live && m.status !== "awaiting" && !m.compare && <OpenPreviewCard m={m} isLast={isLast} />}
 
-      {m.status === "paused" && (
+      {m.status === "paused" && !m.blocks?.some((b) => b.type === "quota" && !b.resolved) && (
         <div className="mt-3 flex items-center gap-3 rounded-xl border border-warn/30 bg-panel px-4 py-3">
           <span className="size-2 flex-none rounded-full bg-warn pulse-dot" />
           <div className="flex-1 text-[13px]">

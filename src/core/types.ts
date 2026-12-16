@@ -172,7 +172,9 @@ export type Block =
     }
   | { id: string; type: "agents"; title: string; flow: AgentsFlow; agents: AgentRun[] }
   | { id: string; type: "artifact"; artifactId: string; title: string; kind: ArtifactKind }
-  | { id: string; type: "notice"; tone: "info" | "warn" | "error"; text: string };
+  | { id: string; type: "notice"; tone: "info" | "warn" | "error"; text: string }
+  /** the soft cap paused this answer: the banner with "Continue anyway" */
+  | { id: string; type: "quota"; text: string; resolved?: boolean };
 
 /* ---------------- subagents and teams ---------------- */
 

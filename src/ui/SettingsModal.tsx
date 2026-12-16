@@ -12,6 +12,7 @@ import { Button, cx, DraftInput, Field, inputCls, Modal, Segmented, Toggle } fro
 import { AboutTab } from "./settings/AboutTab";
 import { AccountTab } from "./settings/AccountTab";
 import { CliSetup } from "./settings/CliSetup";
+import { CloudGpuDialog, LocalProviders } from "./settings/LocalModels";
 import { ConnectorsTab } from "./settings/ConnectorsTab";
 import { Row } from "./settings/parts";
 import { SkillsTab } from "./settings/SkillsTab";
@@ -90,6 +91,8 @@ export function SettingsModal() {
 
 /* ---------------- providers ---------------- */
 
+const FREE_PANE = "__free";
+
 function ProvidersTab() {
   // narrow subscriptions: typing elsewhere in Settings doesn't re-render this list
   const providers = useStore((s) => s.settings.providers);
@@ -101,11 +104,21 @@ function ProvidersTab() {
   const customKeys = Object.keys(settings.providers).filter((k) => k.startsWith("custom:"));
   const rows: ProviderKey[] = [...BUILTIN_ORDER, ...customKeys];
   // a removed preset may still be selected
-  const current = rows.includes(sel) ? sel : BUILTIN_ORDER[0];
+  const current = sel === FREE_PANE ? FREE_PANE : rows.includes(sel) ? sel : BUILTIN_ORDER[0];
 
   return (
     <div className="flex h-full">
-      <div className="flex w-56 flex-none flex-col border-r border-line p-2">
+      <div className="flex w-56 flex-none flex-col overflow-y-auto border-r border-line p-2">
+        <button
+          onClick={() => setSel(FREE_PANE)}
+          className={cx("mb-1 flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left", current === FREE_PANE ? "bg-hover" : "hover:bg-hover/50")}
+        >
+          <span className="size-1.5 flex-none rounded-full bg-ok" />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[13px]">Local & Cloud GPU</span>
+            <span className="block text-[10.5px] text-faint">Ollama, LM Studio, Colab · $0</span>
+          </span>
+        </button>
         {rows.map((key) => {
           const cfg = settings.providers[key];
           const ready = kindOf(key) === "custom" ? !!cfg?.baseUrl : !!cfg?.apiKey;
@@ -119,7 +132,7 @@ function ProvidersTab() {
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[13px]">{labelOf(key, cfg)}</span>
                 <span className="block text-[10.5px] text-faint">
-                  {settings.provider === key ? "active" : kindOf(key) === "custom" ? "OpenAI-compatible" : ""}
+                  {settings.provider === key ? "active" : cfg?.local ? (cfg.local === "colab" ? "Cloud GPU · $0" : "local · $0") : kindOf(key) === "custom" ? "OpenAI-compatible" : ""}
                 </span>
               </span>
             </button>
@@ -132,7 +145,17 @@ function ProvidersTab() {
           <IconPlus size={14} /> Add custom endpoint
         </button>
       </div>
-      <ProviderDetail key={current} id={current} onRemoved={onRemoved} />
+      {current === FREE_PANE ? (
+        <div className="min-w-0 flex-1 space-y-4 overflow-y-auto p-6">
+          <div>
+            <h3 className="text-[15px] font-semibold">Local models & Cloud GPU</h3>
+            <p className="mt-0.5 max-w-lg text-[12.5px] text-faint">Models on this computer, or on a free Google Colab GPU. Spark counts them at $0, so they never use your budget, and they keep working on the Free plan.</p>
+          </div>
+          <LocalProviders onConnected={(k) => setSel(k)} />
+        </div>
+      ) : (
+        <ProviderDetail key={current} id={current} onRemoved={onRemoved} />
+      )}
     </div>
   );
 }
@@ -156,6 +179,7 @@ const ProviderDetail = memo(function ProviderDetail({ id, onRemoved }: { id: Pro
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<ValidationResult | null>(null);
+  const [gpu, setGpu] = useState(false);
 
   useEffect(() => setResult(null), [key, baseUrl]);
 
@@ -195,9 +219,20 @@ const ProviderDetail = memo(function ProviderDetail({ id, onRemoved }: { id: Pro
         <div className="flex items-center gap-2">
           <h3 className="text-[15px] font-semibold">{labelOf(id, cfg)}</h3>
           {cfg?.validatedAt && <span className="rounded-full border border-ok/25 px-2 text-[10.5px] text-ok">connected</span>}
+          {cfg?.local && <span className="rounded-full border border-ok/25 px-2 text-[10.5px] text-ok-fg">$0 · counted as free</span>}
         </div>
         <p className="mt-0.5 text-[12.5px] text-faint">{isCustom ? "Any endpoint that speaks the OpenAI /chat/completions API (Ollama, LM Studio, Together, DeepSeek, vLLM, a private proxy…)." : def.tagline}</p>
       </div>
+
+      {cfg?.local === "colab" && (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-line px-3.5 py-2.5 text-[12.5px] text-faint">
+          <span>A new Colab session prints a new URL and token. Paste them here, or run the setup again.</span>
+          <Button size="sm" variant="outline" onClick={() => setGpu(true)}>
+            Colab setup
+          </Button>
+          <CloudGpuDialog open={gpu} onClose={() => setGpu(false)} />
+        </div>
+      )}
 
       {isCustom && (
         <Field label="Display name">

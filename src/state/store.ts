@@ -7,7 +7,7 @@
 import { create } from "zustand";
 import { runAgent, type StepGate, type ToolAccess } from "@/core/agent/engine";
 import { HISTORY_LEVELS, shapeHistory, workSoFar, type HistoryLevel } from "@/core/agent/context";
-import { addSpend, budgetStatus, DEFAULT_BUDGET, handoffMessage, isAffordable, isExpensive, lowNote, NO_SPEND, normalizeBudget, normalizeSpend, overspent, runningLow, type BudgetSettings, type Handoff, type Spend } from "@/core/budget";
+import { addSpend, budgetStatus, monthKey, quotaName, quotaTitle, when, DEFAULT_BUDGET, handoffMessage, isAffordable, isExpensive, lowNote, NO_SPEND, normalizeBudget, normalizeSpend, overspent, runningLow, type BudgetSettings, type Handoff, type Spend } from "@/core/budget";
 import type { AgentHost, Capability } from "@/core/agent/executor";
 import { buildSystem, COMPACT_PROMPT, SUBAGENT_SYSTEM } from "@/core/agent/prompts";
 import { runPlayers } from "@/core/agent/players";
@@ -36,7 +36,7 @@ import { effortSupport, resolveEffort, type Effort } from "@/core/effort";
 import { LlmError } from "@/core/llm/errors";
 import { validateKey, type ValidationResult } from "@/core/llm/validate";
 import { prefersTextTools, supportsVision } from "@/core/models";
-import { cacheSavings, costOf, formatUsd, money, priceFor } from "@/core/pricing";
+import { cacheSavings, costOf, formatUsd, money, priceOf } from "@/core/pricing";
 import {
   defOf,
   isValidKey,
@@ -218,7 +218,7 @@ export interface Toast {
 
 /** something worth telling the user about (routed by notify: OS / in-app toast / nothing) */
 export interface NotifyEvent {
-  kind: "done" | "failed" | "paused" | "approval" | "question" | "spend" | "compare";
+  kind: "done" | "failed" | "paused" | "approval" | "question" | "spend" | "quota" | "compare";
   title: string;
   body: string;
   sessionId?: string | null;
@@ -309,6 +309,8 @@ interface Actions {
   decidePermission(blockId: string, decision: "once" | "forever" | "deny"): void;
   /** continue a paused run from where it stopped */
   resume(messageId: string): void;
+  /** "Continue anyway": lift the soft caps that are reached, until each window resets; resumes that message */
+  continueAnyway(messageId?: string): void;
   setPermission(cap: Capability, level: PermLevel): void;
   setAlerts(patch: Partial<SpendAlerts>): Promise<void>;
   setBudget(patch: Partial<BudgetSettings>): void;
@@ -729,22 +731,26 @@ export const useStore = create<Store>()((set, get) => {
     const st = get();
     const told = { ...st.spend.told };
     for (const l of budgetStatus(st.settings.budget, st.spend, Date.now()).limits) {
-      const name = l.id === "budget" ? "budget" : `${l.label} limit`;
-      if (l.percent < 75) delete told[l.id];
-      else if (l.full && told[l.id] !== 100) {
-        told[l.id] = 100;
-        spendAlert("Budget Limit Reached", `Your ${name} of ${money(l.limit)} is used up. Spark finishes the step it's on and pauses.`, null);
-      } else if (!l.full && !told[l.id]) {
-        told[l.id] = 75;
-        spendAlert(`${Math.floor(l.percent)}% of your ${name} is used`, `${money(l.left)} of ${money(l.limit)} is left.`, null);
+      if (l.limit <= 0 || l.overridden) continue;
+      const was = told[l.id]?.start === l.start ? told[l.id]!.at : 0;
+      if (l.reached && was !== 100) {
+        told[l.id] = { start: l.start, at: 100 };
+        get().notify({ kind: "quota", title: quotaTitle(l), body: `${money(l.used)} of ${money(l.limit)} used. Spark finishes the step it's on and pauses; you can continue anyway.`, sessionId: get().running });
+      } else if (!l.reached && l.percent >= 75 && !was) {
+        told[l.id] = { start: l.start, at: 75 };
+        spendAlert(`${Math.floor(l.percent)}% of your ${quotaName(l)} is used`, `${money(l.left)} of ${money(l.limit)} is left until ${when(l.resets)}.`, null);
       }
     }
     set((s) => ({ spend: { ...s.spend, told } }));
   };
+  /** local models and free ones never count against a quota */
+  const isFree = (p: { in: number; out: number } | null | undefined) => !!p && p.in === 0 && p.out === 0;
   const budgetNow = (live = 0) => budgetStatus(get().settings.budget, get().spend, Date.now(), live);
   const limitText = () => {
     const l = budgetNow().limits.find((x) => x.full);
-    return l ? `your ${l.id === "budget" ? "budget" : `${l.label} limit`} of ${money(l.limit)} is used up${l.eases ? `, until ${new Date(l.eases).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })} at the earliest` : ""}` : "your budget is used up";
+    if (!l) return "your quota is reached";
+    if (l.limit <= 0) return "you're on the Free plan ($0 of API credit), so only free and local models run";
+    return `your ${quotaName(l)} of ${money(l.limit)} is reached (it resets ${when(l.resets)})`;
   };
   /** the cheaper model that takes over when usage runs low */
   const cheaperModel = (key: ProviderKey, model: string): { provider: ProviderKey; model: string } | null => {
@@ -755,7 +761,7 @@ export const useStore = create<Store>()((set, get) => {
       if (!providerReady(k)) continue;
       const cfg = providerCfg(k);
       // newest and best first
-      const hit = modelListFor(kindOf(k), cfg).find((m) => m.id !== model && isAffordable(priceFor(m.id, cfg.livePrices), b) && !/embed|image|audio|tts|whisper|guard|rerank/i.test(m.id));
+      const hit = modelListFor(kindOf(k), cfg).find((m) => m.id !== model && isAffordable(priceOf(cfg, m.id), b) && !/embed|image|audio|tts|whisper|guard|rerank/i.test(m.id));
       if (hit) return { provider: k, model: hit.id };
     }
     return null;
@@ -911,7 +917,7 @@ export const useStore = create<Store>()((set, get) => {
       providerName: labelOf(key, config),
       config,
       model,
-      price: priceFor(model, config.livePrices),
+      price: priceOf(config, model),
       effort: resolveEffort(effort ?? st.settings.effort, effortSupport(kind, model, config)),
       textTools: st.settings.toolMode === "text" || (st.settings.toolMode === "auto" && prefersTextTools(model)),
       vision: supportsVision(model, config),
@@ -1215,7 +1221,7 @@ export const useStore = create<Store>()((set, get) => {
           vision: false,
           signal,
         });
-        const c = costOf(priceFor(subModel, cfg.livePrices), r.usage);
+        const c = costOf(priceOf(cfg, subModel), r.usage);
         alsoSpent(r.usage, c, subModel);
         return r;
       },
@@ -1513,7 +1519,12 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
       const blocks = [...(m.blocks ?? [])];
       if (outcome.status === "error" && outcome.error) blocks.push({ id: uid(), type: "notice", tone: "error", text: outcome.error });
       if (takeover) blocks.push({ id: uid(), type: "notice", tone: "info", text: `${formatModelDisplayName(model)} handed over to ${formatModelDisplayName(takeover.model)} to save usage.` });
-      else if (outcome.status === "budget") blocks.push({ id: uid(), type: "notice", tone: "warn", text: `Paused: ${outcome.error}. Everything so far is saved. Change it in Settings, Usage & Budget, then click Resume.` });
+      else if (outcome.status === "budget") {
+        // one banner per answer: a resume that stopped again replaces the last one
+        const at = blocks.findIndex((b) => b.type === "quota" && !b.resolved);
+        if (at >= 0) blocks.splice(at, 1);
+        blocks.push({ id: uid(), type: "quota", text: `Paused: ${outcome.error}. Everything so far is saved.` });
+      }
       if (outcome.status === "paused")
         blocks.push({ id: uid(), type: "notice", tone: "warn", text: `Paused: ${(outcome.error ?? "the connection was interrupted").replace(/[.\s]+$/, "")}. Everything so far is saved; click Resume to continue.` });
       const plan =
@@ -1634,7 +1645,7 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
 
   /* ----- multi-model compare: two models answer the same prompt side by side (no tools) ----- */
   async function runCompare(text: string, attachments: Attachment[]) {
-    if (budgetNow().full) return get().toast(`Not sent: ${limitText()}.`, "error");
+    if (budgetNow().full) return get().toast(`Not sent: ${limitText()}. Continue anyway in Settings, Usage & Budget.`, "error");
     const session = activeSession();
     const sid = session.id;
     const { settings } = get();
@@ -1710,7 +1721,7 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
           );
           const dur = performance.now() - started;
           const genSecs = (dur - (ttft ?? 0)) / 1000;
-          const cost = costOf(priceFor(slot.model, cfg.livePrices), r.usage);
+          const cost = costOf(priceOf(cfg, slot.model), r.usage);
           recordSpend(cost, sid, slot.model, r.usage);
           live[i] = {
             ...live[i],
@@ -1733,7 +1744,7 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
               model: slot.model,
               usage: r.usage,
               cost,
-              savings: cacheSavings(priceFor(slot.model, cfg.livePrices), r.usage),
+              savings: cacheSavings(priceOf(cfg, slot.model), r.usage),
               activeMs: dur,
               steps: 1,
             };
@@ -1805,7 +1816,7 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
     const s = activeSession();
     const m = resolveModel(undefined, undefined, s?.effort);
     if (!m.model || !providerReady(m.key)) throw new Error("Connect a provider and pick a model first.");
-    if (budgetNow().full) throw new Error(`Not asked: ${limitText()}.`);
+    if (!isFree(m.price) && budgetNow().full) throw new Error(`Not asked: ${limitText()}.`);
     try {
       const r = await streamTurn({ ...m, system, history: [{ role: "user", content: prompt }], tools: [], webSearch: false, effort: m.effort, signal: signal ?? new AbortController().signal }, {});
       recordSpend(costOf(m.price, r.usage), s?.id ?? "", m.model, r.usage);
@@ -1820,7 +1831,7 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
     const s = activeSession();
     const m = resolveModel(s.buddy?.provider, s.buddy?.model, s.effort);
     if (!m.model || !providerReady(m.key)) return get().toast("Connect a provider and pick a model first.", "error");
-    if (budgetNow().full) return get().toast(`Not asked: ${limitText()}.`, "error");
+    if (!isFree(m.price) && budgetNow().full) return get().toast(`Not asked: ${limitText()}.`, "error");
     useAside.getState().close();
     const abort = new AbortController();
     const started = { sid: s.id, question, text: "", status: "asking" as const };
@@ -2425,7 +2436,7 @@ ${context}` : transcript }],
         ];
         const saved = Math.max(0, Math.round((before - JSON.stringify(history).length) / 3.8));
         patchSession(session.id, (s) => ({ ...s, history }));
-        const price = priceFor(model, cfg.livePrices);
+        const price = priceOf(cfg, model);
         recordSpend(costOf(price, r.usage), session.id, model, r.usage);
         patchMessage(session.id, mid, (m) => ({
           ...m,
@@ -2521,6 +2532,14 @@ ${context}` : transcript }],
     dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
     notify: (ev) => {
       const st = get();
+      // a quota target reached: always the OS notification (Electron shows it natively), toast if it can't
+      if (ev.kind === "quota") {
+        if (osNotify(ev.title, ev.body, { tag: "spark-quota", icon: brandIconUrl(), onClick: ev.sessionId ? () => get().openTarget(ev.sessionId!) : undefined })) return;
+        const id = uid();
+        set((s) => ({ toasts: [...s.toasts, { id, kind: "notice" as const, title: ev.title, text: ev.body, tone: "error" as const, target: ev.sessionId ?? null, icon: "studio" }].slice(-6) }));
+        tickTimeout(() => get().dismissToast(id), 10_000);
+        return;
+      }
       const target = ev.sessionId ? st.sessions.find((x) => x.id === ev.sessionId) : undefined;
       // 1 · the Spark Studio tab isn't active → OS notification (never a duplicate toast)
       if (document.hidden || !document.hasFocus()) {
@@ -2571,9 +2590,21 @@ ${context}` : transcript }],
       set((s) => ({
         settings: { ...s.settings, budget: normalizeBudget({ ...s.settings.budget, ...patch }) },
         // a first budget counts from now, and changed limits may give their notices again
-        spend: s.settings.budget.amount == null && patch.amount != null ? { ...s.spend, total: 0, since: Date.now(), told: {} } : { ...s.spend, told: {} },
+        spend: s.settings.budget.monthly == null && patch.monthly != null ? { ...s.spend, total: 0, since: Date.now(), anchor: s.spend.anchor || Date.now(), told: {}, over: {} } : { ...s.spend, told: {}, over: {} },
       })),
-    restartBudget: () => set({ spend: { ...NO_SPEND, since: Date.now() } }),
+    restartBudget: () => set({ spend: { ...NO_SPEND, since: Date.now(), anchor: Date.now(), month: { key: monthKey(Date.now()), total: 0 } } }),
+    continueAnyway: (messageId) => {
+      const status = budgetNow();
+      const over = { ...get().spend.over };
+      for (const l of status.limits) if (l.full) over[l.id] = l.start;
+      set((s) => ({ spend: { ...s.spend, over } }));
+      const sid = get().activeId;
+      if (messageId) {
+        // the banner has done its job
+        patchMessage(sid, messageId, (m) => ({ ...m, blocks: m.blocks?.map((b) => (b.type === "quota" ? { ...b, resolved: true } : b)) }));
+        get().resume(messageId);
+      }
+    },
     /* ---------- SparkBuddy ---------- */
     quickAsk,
     setView: (v) => {

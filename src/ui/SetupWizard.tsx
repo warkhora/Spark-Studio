@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Capability } from "@/core/agent/executor";
 import { restoreBackup } from "@/core/backup";
+import { weeklyOf, windowOf } from "@/core/budget";
 import { desktop, isDesktop, type DesktopState } from "@/core/platform";
 import { labelOf, PROVIDERS } from "@/core/providers";
 import type { Mode, ProviderId } from "@/core/types";
@@ -12,6 +13,8 @@ import { BrandLogo } from "./BrandLogo";
 import { IconBot, IconChat, IconCheck, IconCode, IconFolder, IconKey, IconUsers } from "./icons";
 import { Button, cx, inputCls, Segmented, Toggle } from "./primitives";
 import { CliSetup } from "./settings/CliSetup";
+import { LocalProviders } from "./settings/LocalModels";
+import { BudgetPicker } from "./UsagePill";
 import { ThemeStudio } from "./settings/ThemeStudio";
 import { ThemeCards } from "./themes";
 
@@ -31,8 +34,8 @@ const markDone = () => {
   }
 };
 
-const STEPS = ["Welcome", "Connect an AI provider", "Folder and permissions", "Ready to build"] as const;
-const HEADINGS = ["Welcome. Pick a look.", "Connect your first AI provider", "Choose a folder and review permissions", "You're ready to build"];
+const STEPS = ["Welcome", "Connect an AI provider", "Monthly budget", "Folder and permissions", "Ready to build"] as const;
+const HEADINGS = ["Welcome. Pick a look.", "Connect your first AI provider", "How much API credit a month?", "Choose a folder and review permissions", "You're ready to build"];
 
 export function SetupWizard({ onDone }: { onDone: () => void }) {
   const [step, setStep] = useState(0);
@@ -94,8 +97,9 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
               </h1>
               {step === 0 && <ThemeStep />}
               {step === 1 && <ProviderStep />}
-              {step === 2 && <WorkspaceStep />}
-              {step === 3 && <ReadyStep onStart={finish} />}
+              {step === 2 && <BudgetStep />}
+              {step === 3 && <WorkspaceStep />}
+              {step === 4 && <ReadyStep onStart={finish} />}
             </div>
           </div>
           <footer className="flex flex-none items-center gap-3 border-t border-line px-8 py-4">
@@ -333,11 +337,46 @@ function ProviderStep() {
           </div>
         </div>
       </div>
+      <section className="mt-7 border-t border-line pt-5" aria-labelledby="free-models">
+        <h2 id="free-models" className="text-[14px] font-medium">
+          Or start for free
+        </h2>
+        <p className="mt-1 max-w-[62ch] text-[12.5px] text-muted">Run open models on this computer with Ollama or LM Studio, or on a free Google Colab GPU. No key, no bill: Spark counts them at $0.</p>
+        <div className="mt-3 max-w-[560px]">
+          <LocalProviders compact />
+        </div>
+      </section>
     </>
   );
 }
 
-/* ---------------- 3 · folder + permissions ---------------- */
+/* ---------------- 3 · budget ---------------- */
+
+function BudgetStep() {
+  const monthly = useStore((s) => s.settings.budget.monthly);
+  const setBudget = useStore((s) => s.setBudget);
+  return (
+    <>
+      <Lead>Pick the most you want to spend on AI requests in a month. Spark spreads it out: a weekly quota of the month ÷ 4.33, and a 12-hour quota of a seventh of that. When one is reached Spark pauses and asks, and you can always continue anyway. Change it any time in Settings, Usage & Budget.</Lead>
+      <div className="mt-6">
+        <BudgetPicker value={monthly} onChange={(v) => setBudget({ monthly: v })} />
+      </div>
+      {monthly != null && (
+        <p className="mt-4 text-[13px] tabular-nums text-muted" role="status">
+          {monthly === 0 ? (
+            "Free plan: only free and local models run without asking."
+          ) : (
+            <>
+              ${monthly.toLocaleString("en-US")} a month · <b className="font-medium text-fg">${weeklyOf(monthly).toFixed(2)}</b> a week · <b className="font-medium text-fg">${windowOf(monthly).toFixed(2)}</b> every 12 hours
+            </>
+          )}
+        </p>
+      )}
+    </>
+  );
+}
+
+/* ---------------- 4 · folder + permissions ---------------- */
 
 const REVIEW: { cap: Capability; title: string; desc: string }[] = [
   { cap: "local_system", title: "Run terminal commands", desc: "And open or save files outside the folder you connected" },

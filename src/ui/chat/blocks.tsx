@@ -675,6 +675,37 @@ export function NoticeRow({ block }: { block: Extract<Block, { type: "notice" }>
   );
 }
 
+/** the soft cap paused this answer: why, and the red "Continue anyway" */
+export function QuotaBanner({ block, messageId }: { block: Extract<Block, { type: "quota" }>; messageId: string }) {
+  const continueAnyway = useStore((s) => s.continueAnyway);
+  const setModal = useStore((s) => s.setModal);
+  const paused = useStore((s) => s.sessions.find((x) => x.id === s.activeId)?.messages.find((m) => m.id === messageId)?.status === "paused");
+  const running = useStore((s) => !!s.running);
+  if (block.resolved || !paused)
+    return (
+      <div className="my-2 flex items-start gap-2 rounded-lg border border-line bg-raised px-3 py-2 text-[12.5px] text-muted">
+        <IconAlert size={14} className="mt-[2px] flex-none opacity-80" />
+        <span>{block.resolved ? "Quota reached. You chose to continue anyway." : block.text}</span>
+      </div>
+    );
+  return (
+    <div role="alert" className="quota-banner my-2 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-bad/30 bg-bad/[0.07] px-3.5 py-2.5 text-[12.5px] text-bad-fg">
+      <IconAlert size={15} className="flex-none" />
+      <span className="min-w-0 flex-1">{block.text}</span>
+      <button onClick={() => setModal("settings", "alerts")} className="h-8 rounded-lg px-2.5 text-[12px] text-muted hover:bg-hover hover:text-fg">
+        Usage & Budget
+      </button>
+      <button
+        onClick={() => continueAnyway(messageId)}
+        disabled={running}
+        className="quota-continue h-8 rounded-lg bg-[#dc2626] px-3.5 text-[12.5px] font-semibold text-white shadow-sm hover:brightness-110 disabled:opacity-50"
+      >
+        Continue anyway
+      </button>
+    </div>
+  );
+}
+
 export function ArtifactChip({ block }: { block: Extract<Block, { type: "artifact" }> }) {
   const open = useStore((s) => s.openArtifact);
   return (

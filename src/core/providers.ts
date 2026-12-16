@@ -42,7 +42,19 @@ export interface ProviderConfig {
   manualModels?: string[];
   /** OpenRouter: reasoning levels per model, from the catalog */
   reasoning?: Record<string, string[]>;
+  /** custom presets that cost nothing: a model on this computer, or the user's own Cloud GPU */
+  local?: LocalKind;
 }
+
+export type LocalKind = "ollama" | "lmstudio" | "local" | "colab";
+
+/** the free endpoints Spark knows how to find */
+export const LOCAL_PRESETS: Record<LocalKind, { name: string; baseUrl: string; blurb: string }> = {
+  ollama: { name: "Ollama", baseUrl: "http://localhost:11434/v1", blurb: "Runs models on this computer. Free." },
+  lmstudio: { name: "LM Studio", baseUrl: "http://localhost:1234/v1", blurb: "Its local server, from the Developer tab. Free." },
+  local: { name: "Local endpoint", baseUrl: "http://localhost:8000/v1", blurb: "vLLM, llama.cpp, Jan or any OpenAI-compatible server on your machine or network." },
+  colab: { name: "Cloud GPU", baseUrl: "", blurb: "A free Google Colab GPU, reached through a tunnel URL." },
+};
 
 export interface ExtrasInput {
   webSearch: boolean;

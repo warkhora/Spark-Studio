@@ -102,6 +102,12 @@ export const isFreeVariant = (id: string) => /:free$/i.test(id.trim());
  * Resolve a verified price. Order: provider live catalog (exact id) →
  * bundled table (canonical). Returns null when nothing is verified.
  */
+/** what a model costs with this provider: local models and the user's own Cloud GPU are $0 */
+export function priceOf(cfg: { local?: string; livePrices?: Record<string, { in: number; out: number }> } | undefined, modelId: string): Price | null {
+  if (cfg?.local) return { in: 0, out: 0, cacheRead: 0, cacheWrite: 0 };
+  return priceFor(modelId, cfg?.livePrices);
+}
+
 export function priceFor(modelId: string, live?: Record<string, { in: number; out: number }>): Price | null {
   if (isFreeVariant(modelId)) return { in: 0, out: 0 };
   const liveHit = live?.[modelId];

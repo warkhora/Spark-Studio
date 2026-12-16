@@ -7,7 +7,7 @@
 
 import { Fragment, useMemo, useRef, useState } from "react";
 import { modelNotes } from "@/core/modelRank";
-import { approxTokens, formatPrice, priceFor } from "@/core/pricing";
+import { approxTokens, formatPrice, priceOf } from "@/core/pricing";
 import { BUILTIN_ORDER, kindOf, modelListFor, formatModelDisplayName, shortOf, type ProviderKey } from "@/core/providers";
 import { discoverProject } from "@/core/skills/skills";
 import type { ChatMsg } from "@/core/types";
@@ -212,7 +212,7 @@ function CompareSlotPill({ slot }: { slot: "a" | "b" }) {
           )}
           {list.map((m, i) => {
             const active = m.id === value.model && prov === value.provider;
-            const notes = modelNotes(m.id, formatPrice(priceFor(m.id, cfg?.livePrices)));
+            const notes = modelNotes(m.id, formatPrice(priceOf(cfg, m.id)));
             return (
               <Fragment key={m.id}>
               <ModelHeading list={list} at={i} />

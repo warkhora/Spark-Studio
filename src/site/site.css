@@ -677,3 +677,13 @@ body {
     animation: none;
   }
 }
+
+/* 7.1 quota demo: the pace line is white on dark, charcoal on light */
+.site-pace {
+  background: #fff;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.35);
+}
+:root[data-mode="light"] .site-pace {
+  background: #2b2b2b;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.7);
+}

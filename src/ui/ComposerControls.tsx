@@ -7,7 +7,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { supportsVision } from "@/core/models";
 import { modelNotes, type ModelNote } from "@/core/modelRank";
-import { formatPrice, priceFor } from "@/core/pricing";
+import { formatPrice, priceOf } from "@/core/pricing";
 import { BUILTIN_ORDER, defOf, kindOf, modelListFor, formatModelDisplayName, shortOf, type ListedModel } from "@/core/providers";
 import type { Mode } from "@/core/types";
 import { diskSupported } from "@/core/workspace/disk";
@@ -166,7 +166,7 @@ export function ModelPill() {
         <div className="max-h-[340px] overflow-y-auto p-1.5">
           {custom && <PickRow label={`Use “${custom}”`} sub="custom model id" active={false} onPick={() => pick(custom)} />}
           {list.map((m, i) => {
-            const price = formatPrice(priceFor(m.id, cfg?.livePrices));
+            const price = formatPrice(priceOf(cfg, m.id));
             return (
               <Fragment key={m.id}>
                 <ModelHeading list={list} at={i} />

@@ -94,7 +94,7 @@ export function cleanPrefs(x: Data): SyncedPrefs {
 
 /* ---------------- provider keys (opt-in, always encrypted) ---------------- */
 
-const KEY_FIELDS = ["apiKey", "baseUrl", "name", "arenaAnthropic", "orSearch", "direct", "proxy", "manualModels"] as const;
+const KEY_FIELDS = ["apiKey", "baseUrl", "name", "arenaAnthropic", "orSearch", "direct", "proxy", "manualModels", "local"] as const;
 export type SyncedProvider = Pick<ProviderConfig, (typeof KEY_FIELDS)[number]>;
 
 export function cleanKeys(x: Data): { providers: Record<string, SyncedProvider> } {
