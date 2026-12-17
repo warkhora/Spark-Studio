@@ -10,6 +10,7 @@ import { Catalog } from "./Catalog";
 import { Logo, setSiteMode, useSiteMode } from "./common";
 import { DownloadLink, DownloadPanel, DownloadProvider, InstallSteps, OS, REPO, ScrollCue, useHub } from "./downloads";
 import { Market } from "./Market";
+import { Mission } from "./Mission";
 import { Showcase } from "./Showcase";
 import { Ghost } from "./Ghost";
 import { Overlay } from "./Overlay";
@@ -29,6 +30,7 @@ export function Site() {
         <MoveBanner />
         <Hero />
         <Showcase />
+        <Mission />
         <Overlay />
         <Ghost />
         <Quota />
@@ -52,7 +54,7 @@ export function Site() {
 
 const LINKS = [
   ["#modes", "Modes"],
-  ["#overlay", "7.3"],
+  ["#mission", "7.5"],
   ["#suite", "Suite"],
   ["#builder", "Builder"],
   ["#browser", "Browser"],
@@ -164,9 +166,9 @@ function Hero() {
   return (
     <section className="site-wrap grid items-end gap-x-16 gap-y-12 pb-20 pt-14 sm:pt-20 lg:grid-cols-[1.35fr_1fr]">
       <div>
-        <a href="#marketplace" className="site-new mb-7 inline-flex items-center gap-2.5 rounded-full border border-line-strong py-1.5 pl-1.5 pr-4 text-[14px] text-muted transition-colors hover:text-fg">
-          <span className="rounded-full bg-fg px-2.5 py-0.5 text-[12.5px] font-semibold text-bg">v7.4</span>
-          Spark Mods, Addon Packs and Marketplace 2.0
+        <a href="#mission" className="site-new mb-7 inline-flex items-center gap-2.5 rounded-full border border-line-strong py-1.5 pl-1.5 pr-4 text-[14px] text-muted transition-colors hover:text-fg">
+          <span className="rounded-full bg-fg px-2.5 py-0.5 text-[12.5px] font-semibold text-bg">v7.5</span>
+          Mission Control, Goal Loops & Worktrees
         </a>
         <h1 className="site-h1">The AI workspace you own</h1>
         <p className="mt-7 max-w-[46ch] text-[19px] leading-[1.55] text-muted">

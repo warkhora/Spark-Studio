@@ -69,6 +69,8 @@ export interface SharedSession {
   history: ChatMsg[];
 }
 
+type Res<T> = { ok: true; data: T } | { ok: false; error: string };
+
 export interface SparkDesktop {
   version: string;
   platform: string;
@@ -110,6 +112,13 @@ export interface SparkDesktop {
   onSharedSessions: (cb: (list: SharedSession[]) => void) => void;
   openExternal: (url: string) => Promise<void>;
   revealFolder: (path: string) => Promise<void>;
+  /** Fork to Worktree (v7.5). Older apps don't have it */
+  worktree?: {
+    create: (root: string, name: string) => Promise<Res<{ dir: string; branch: string; base: string; root: string; dirty: boolean }>>;
+    status: (dir: string) => Promise<Res<{ changes: number; ahead: number; missing: boolean }>>;
+    merge: (dir: string, message: string) => Promise<Res<{ merged: boolean }>>;
+    discard: (dir: string) => Promise<Res<{ discarded: boolean }>>;
+  };
   googleSignIn: (opts: { clientId: string; clientSecret?: string; scopes: string[] }) => Promise<{ ok: true; data: { accessToken: string; expiresAt: number } } | { ok: false; error: string }>;
   /** Google sign-in for the Spark account, in the system browser */
   accountSignIn: (config: {

@@ -5,6 +5,7 @@
    read this page, its storage or its cookies, and Electron answers IPC only from the top frame.
    Its own CSP blocks the network. If a frame navigates anywhere, the mod is stopped. */
 
+import { noteModCall } from "@/state/doctor";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { checkTokens, frameDoc, tokensCss, type ModWidget } from "@/core/mods/mod";
@@ -59,7 +60,11 @@ function handle(e: MessageEvent) {
   const info = w ? frames.get(w) : undefined;
   const d = e.data as { __sparkMod?: number; id?: number; op?: string; args?: unknown[] } | null;
   if (!w || !info || !d || d.__sparkMod !== 1 || typeof d.op !== "string") return;
-  const reply = (value?: unknown, error?: string) => typeof d.id === "number" && post(w, { id: d.id, value, error });
+  const reply = (value?: unknown, error?: string) => {
+    // Token Doctor: how busy each installed mod is
+    if (!info.preview) noteModCall(info.mod, !error);
+    return typeof d.id === "number" && post(w, { id: d.id, value, error });
+  };
   const mods = useMods.getState();
   const mod = info.preview ? { manifest: { name: info.preview.name } } : runningMods(mods).find((m) => m.manifest.id === info.mod);
   if (!mod) return reply(undefined, "This mod is off.");

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { SanityCheck, type CheckState, type CheckTarget } from "./SanityCheck";
 import { isAdmin, OFFICIAL_NAME, reservedName } from "@/core/market/admin";
 import { ADDON_MAX, kindOfProject, LIMITS, publishable, TAGS } from "@/core/market/pack";
 import { isModFiles, modSummary, readMod, type Mod } from "@/core/mods/mod";
@@ -157,6 +158,27 @@ function Fields({ p, uid, name, admin }: { p: Publishing; uid: string; name: str
     return { value: { addon: out }, names };
   };
 
+  // the Sanity & Sandbox Check: mods and skills, and the ones in an addon
+  const checkTargets = useMemo((): CheckTarget[] => {
+    if (type === "mod") return modRead.mod ? [{ kind: "mod", label: modRead.mod.manifest.name, files: modRead.mod.files }] : [];
+    if (type === "skill") return skill ? [{ kind: "skill", label: skill.name, skill }] : [];
+    if (type !== "addon") return [];
+    const out: CheckTarget[] = [];
+    for (const key of pack) {
+      const [kind, id] = [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)];
+      if (kind === "mod") {
+        const m = installedMods.find((x) => x.manifest.id === id);
+        if (m) out.push({ kind: "mod", label: m.manifest.name, files: m.files });
+      } else if (kind === "modsid") out.push({ kind: "mod", label: sessions.find((x) => x.id === id)?.title ?? "Mod", files: Object.fromEntries(Object.entries(sessionFiles(id)).map(([k, f]) => [k, f.content])) });
+      else if (kind === "skill") {
+        const x = skills.find((k) => k.id === id);
+        if (x) out.push({ kind: "skill", label: x.name, skill: x });
+      }
+    }
+    return out;
+  }, [type, modRead, skill, pack, installedMods, sessions, skills]);
+  const [check, setCheck] = useState<CheckState>("idle");
+
   const nothing = type === "project" ? !Object.keys(chosen).length : type === "theme" ? !theme : type === "mod" ? !modRead.mod : type === "addon" ? !pack.length : !skill;
 
   const submit = async () => {
@@ -171,6 +193,8 @@ function Fields({ p, uid, name, admin }: { p: Publishing; uid: string; name: str
     if (type !== "theme" && !shownDescription.trim()) return setError("Describe what it is, so people know why they'd want it.");
     if (who.length < 2) return setError("Fill in the name people will see.");
     if (!admin && reservedName(who)) return setError("That name is kept for Spark Studio's own creations. Choose another.");
+    if (check === "running") return setError("Wait a moment: the Sanity & Sandbox Check is still running.");
+    if (check === "failed") return setError("Fix what the Sanity & Sandbox Check found first.");
     setBusy(true);
     setError("");
     try {
@@ -332,6 +356,8 @@ function Fields({ p, uid, name, admin }: { p: Publishing; uid: string; name: str
           <p className="text-[13px] text-muted">You have no skills yet. Make one in Settings, Skills.</p>
         )}
 
+        <SanityCheck targets={checkTargets} onState={setCheck} />
+
         {!nothing && type !== "theme" && <Cover key={`${type}:${sid}`} id={uid} files={type === "project" ? files : null} value={cover?.cover ?? old?.thumb ?? ""} onChange={setCover} auto={!old?.hasCover} />}
 
         <div className="grid gap-4 sm:grid-cols-[1fr_110px]">
@@ -387,7 +413,7 @@ function Fields({ p, uid, name, admin }: { p: Publishing; uid: string; name: str
         <Button type="button" variant="ghost" onClick={() => close(null)}>
           Cancel
         </Button>
-        <Button type="submit" variant="primary" disabled={busy || nothing}>
+        <Button type="submit" variant="primary" disabled={busy || nothing || check === "running" || check === "failed"}>
           {busy ? "Publishing" : old ? "Publish update" : "Publish"}
         </Button>
       </footer>

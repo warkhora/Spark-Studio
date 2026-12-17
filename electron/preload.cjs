@@ -51,6 +51,12 @@ if (init) {
     onSharedSessions: (cb) => void ipcRenderer.on("sessions:changed", (_e, list) => cb(list)),
     openExternal: (url) => ipcRenderer.invoke("open", url),
     revealFolder: (path) => ipcRenderer.invoke("folder:reveal", path),
+    worktree: {
+      create: (root, name) => ipcRenderer.invoke("worktree:create", root, name),
+      status: (dir) => ipcRenderer.invoke("worktree:status", dir),
+      merge: (dir, message) => ipcRenderer.invoke("worktree:merge", dir, message),
+      discard: (dir) => ipcRenderer.invoke("worktree:discard", dir),
+    },
 
     googleSignIn: (opts) => ipcRenderer.invoke("google", opts),
     accountSignIn: (config) => ipcRenderer.invoke("account:google", config),

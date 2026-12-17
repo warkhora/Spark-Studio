@@ -161,5 +161,52 @@ service cloud.firestore {
         allow delete: if request.auth != null && (resource.data.uid == request.auth.uid || isAdmin());
       }
     }
+
+    /* Mobile Remote (v7.5): a phone follows and steers Spark on a computer.
+       The link id is a long random secret shown only as a QR code on that computer: whoever holds it
+       can read the link and drop requests in its inbox; nobody can list links. Only the owner (the
+       signed-in account on the computer) writes the link, reads the inbox and deletes either.
+       The computer checks every request again before it acts on it. */
+    match /remote_links/{linkId} {
+      function owns() {
+        return request.auth != null && resource.data.owner == request.auth.uid;
+      }
+      function snapshot() {
+        let d = request.resource.data;
+        return d.keys().hasAll(['owner', 'createdAt', 'updatedAt', 'expiresAt', 'v', 'device', 'tasks', 'prompts', 'running', 'allowDecide'])
+          && d.keys().hasOnly(['owner', 'createdAt', 'updatedAt', 'expiresAt', 'v', 'device', 'tasks', 'prompts', 'running', 'allowDecide'])
+          && d.owner == request.auth.uid
+          && d.expiresAt is timestamp && d.expiresAt < request.time + duration.value(13, 'h')
+          && d.device is string && d.device.size() <= 60
+          && d.tasks is list && d.tasks.size() <= 30
+          && d.prompts is list && d.prompts.size() <= 12
+          && d.allowDecide is bool;
+      }
+      allow get: if linkId.size() >= 40;
+      allow list: if false;
+      allow create: if request.auth != null && linkId.size() >= 40 && snapshot();
+      allow update: if owns() && snapshot();
+      allow delete: if owns();
+
+      match /inbox/{itemId} {
+        function link() {
+          return get(/databases/$(database)/documents/remote_links/$(linkId)).data;
+        }
+        function optString(d, k, max) {
+          return !(k in d) || (d[k] is string && d[k].size() <= max);
+        }
+        allow create: if exists(/databases/$(database)/documents/remote_links/$(linkId))
+          && link().expiresAt > request.time
+          && request.resource.data.keys().hasAll(['kind', 'at'])
+          && request.resource.data.keys().hasOnly(['kind', 'sid', 'text', 'blockId', 'decision', 'at'])
+          && request.resource.data.kind in ['prompt', 'decide', 'stop', 'pause']
+          && request.resource.data.at == request.time
+          && optString(request.resource.data, 'sid', 64)
+          && optString(request.resource.data, 'text', 4000)
+          && optString(request.resource.data, 'blockId', 64)
+          && (!('decision' in request.resource.data) || request.resource.data.decision in ['once', 'deny']);
+        allow read, delete: if request.auth != null && link().owner == request.auth.uid;
+      }
+    }
   }
 }

@@ -35,6 +35,7 @@ const { createImap } = require("./imap.cjs");
 const { accountSignIn, cancelAccountSignIn } = require("./account.cjs");
 const { createGhosthand } = require("./ghosthand.cjs");
 const { createOverlay, DEFAULT_SHORTCUT } = require("./overlay.cjs");
+const { createWorktrees } = require("./worktree.cjs");
 
 const ORIGIN = "app://spark";
 const DEV_URL = app.isPackaged ? "" : process.env.SPARK_DEV_URL || (process.argv.includes("--spark-dev") ? "http://localhost:5199" : "");
@@ -65,7 +66,7 @@ protocol.registerSchemesAsPrivileged([
 /* ---------------- preferences ---------------- */
 
 const PREFS_FILE = () => path.join(app.getPath("userData"), "desktop.json");
-let prefs = { closeToTray: true, minimizeToTray: false, startHidden: true, projectsFolder: "", folders: [], trayHintShown: false, cli: false, autoUpdate: true, overlay: true, overlayShortcut: DEFAULT_SHORTCUT };
+let prefs = { closeToTray: true, minimizeToTray: false, startHidden: true, projectsFolder: "", folders: [], worktrees: [], trayHintShown: false, cli: false, autoUpdate: true, overlay: true, overlayShortcut: DEFAULT_SHORTCUT };
 
 function loadPrefs() {
   try {
@@ -100,6 +101,14 @@ const files = createFiles({
   granted: () => prefs.folders,
   grant: (p) => !prefs.folders.includes(p) && savePrefs({ folders: [...prefs.folders, p] }),
   trash: (p) => shell.trashItem(p),
+});
+
+/** Fork to Worktree: Git worktrees Spark made for conversations */
+const worktrees = createWorktrees({
+  isGranted: (p) => files.isGranted(p),
+  grant: (p) => files.grant(p),
+  list: () => (Array.isArray(prefs.worktrees) ? prefs.worktrees.filter((w) => w && typeof w.dir === "string" && typeof w.root === "string") : []),
+  save: (list) => savePrefs({ worktrees: list }),
 });
 
 /** website builder previews (preview://…) */
@@ -514,6 +523,18 @@ function setupIpc() {
   handle("sessions:remove", (id) => shared.remove(id));
   handle("sessions:folder", (id) => shared.folder(id));
   handle("open", (url) => typeof url === "string" && /^(https?|mailto):/i.test(url) && openOutside(url));
+  // errors cross IPC as data (Electron would otherwise prefix every message)
+  const asData = (fn) => async (...a) => {
+    try {
+      return { ok: true, data: await fn(...a) };
+    } catch (e) {
+      return { ok: false, error: String(e?.message || e) };
+    }
+  };
+  handle("worktree:create", asData((root, name) => worktrees.create(root, name)));
+  handle("worktree:status", asData((dir) => worktrees.status(dir)));
+  handle("worktree:merge", asData((dir, message) => worktrees.merge(dir, message)));
+  handle("worktree:discard", asData((dir) => worktrees.discard(dir)));
   handle("folder:reveal", (p) => {
     if (typeof p === "string" && isDir(p)) void shell.openPath(p);
   });

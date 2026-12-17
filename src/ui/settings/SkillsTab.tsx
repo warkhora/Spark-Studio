@@ -1,6 +1,7 @@
 /* Settings → Skills: a global library of Claude-compatible SKILL.md workflows,
    plus a read-only view of the skills discovered in the current workspace. */
 
+import { DoctorSummary, SkillDoctor } from "./Doctor";
 import { memo, useMemo, useRef, useState } from "react";
 import { discoverProject, parseSkillMd, skillSlug, toSkillMd, type Skill } from "@/core/skills/skills";
 import { useMarket } from "@/state/market";
@@ -104,7 +105,9 @@ export const SkillsTab = memo(function SkillsTab() {
           .
         </div>
       ) : (
-        <ul className="divide-y divide-line rounded-xl border border-line">
+        <>
+        <DoctorSummary kind="skills" />
+        <ul className="mt-3 divide-y divide-line rounded-xl border border-line">
           {skills.map((s) => (
             <li key={s.id} className="flex items-center gap-3 px-4 py-3">
               <button className="min-w-0 flex-1 text-left" onClick={() => setEditing(s)}>
@@ -114,6 +117,7 @@ export const SkillsTab = memo(function SkillsTab() {
                 </div>
                 <div className="truncate text-[12px] text-faint">{s.description || "(no description)"}</div>
                 {s.triggers.length > 0 && <div className="truncate text-[11px] text-dim">triggers: {s.triggers.join(", ")}</div>}
+                <SkillDoctor skill={s} />
               </button>
               <button onClick={() => download(`${s.name}.SKILL.md`, toSkillMd(s))} className="text-dim hover:text-fg" aria-label={`Export ${s.name}`} title="Export SKILL.md">
                 <IconDownload size={14} />
@@ -136,6 +140,7 @@ export const SkillsTab = memo(function SkillsTab() {
             </li>
           ))}
         </ul>
+        </>
       )}
 
       <div className="mt-6">

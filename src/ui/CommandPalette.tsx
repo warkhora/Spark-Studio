@@ -7,6 +7,8 @@ import { desktop } from "@/core/platform";
 import type { Session, UiMessage } from "@/core/types";
 import { fuzzy, suggest } from "@/core/workspace/mentions";
 import { useCheckpoints } from "@/state/checkpoints";
+import { openMission } from "@/state/mission";
+import { forkToWorktree } from "@/state/worktree";
 import { useStore } from "@/state/store";
 import { useProcesses } from "@/state/processes";
 import { IconChart, IconChat, IconCode, IconColumns, IconCopy, IconEye, IconFile, IconGlobe, IconPanel, IconPlus, IconRotate, IconSearch, IconSettings, IconSidebar, IconStore, IconTerminal, IconUsers, IconBot } from "./icons";
@@ -217,6 +219,9 @@ function useActions(): Item[] {
       ...(desktop ? [a("browser", "Open the AI browser", <IconGlobe size={14} />, panel("browser"), "web page search")] : []),
       a("files", "Open the files", <IconPanel size={14} />, panel("files"), "workspace editor"),
       ...(online ? [a("term", "Show or hide the terminal", <IconTerminal size={14} />, () => useProcesses.getState().setOpen(!useProcesses.getState().open), "console shell", "Ctrl+`")] : []),
+      a("mission", "Open Mission Control", <IconChart size={14} />, () => openMission(), "tasks agents running approvals status overview", "Ctrl+Shift+M"),
+      a("remote", "Mobile Remote: control Spark from your phone", <IconChart size={14} />, () => openMission(true, true), "phone qr pair remote mobile"),
+      ...(desktop?.worktree ? [a("fork", "Fork to Worktree", <IconCopy size={14} />, () => void forkToWorktree(), "git branch worktree isolate experiment refactor")] : []),
       a("usage", "Usage and cost", <IconChart size={14} />, () => st().setModal("usage"), "spend money tokens"),
       ...(["code", "cowork", "chat"] as const).map((m) => a(`mode-${m}`, `Switch to ${m[0].toUpperCase()}${m.slice(1)} mode`, <IconCode size={14} />, () => (studio(), st().setMode(m)))),
       a("compare", "Compare two models", <IconColumns size={14} />, () => st().setCompareOn(!st().compareOn), "arena side by side"),

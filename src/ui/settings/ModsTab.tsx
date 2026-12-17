@@ -1,5 +1,6 @@
 /* Settings → Mods: every installed mod, on or off in one click, and safe mode. */
 
+import { DoctorSummary, ModDoctor } from "./Doctor";
 import { useState } from "react";
 import { modSummary } from "@/core/mods/mod";
 import { useCompose } from "@/state/compose";
@@ -51,7 +52,9 @@ export function ModsTab() {
       {mods.length === 0 ? (
         <p className="mt-6 text-[13px] leading-relaxed text-muted">No mods yet. Find some in the Marketplace, or ask Code mode: “Make me a mod that shows a pomodoro timer”.</p>
       ) : (
-        <ul className="mt-5 divide-y divide-line border-y border-line">
+        <>
+        <DoctorSummary kind="mods" />
+        <ul className="mt-4 divide-y divide-line border-y border-line">
           {mods.map((m) => {
             const id = m.manifest.id;
             const hidden = m.manifest.widgets.filter((w) => places[`${id}/${w.id}`]?.hidden);
@@ -71,6 +74,7 @@ export function ModsTab() {
                     ))}
                     <span className="px-0.5 py-0.5 text-[11px] text-dim">{FROM[m.source.kind]}</span>
                   </div>
+                  <ModDoctor manifest={m.manifest} enabled={m.enabled} stopped={!!stopped[id]} safeMode={safeMode} />
                   {stopped[id] && <p className="mt-1.5 text-[12px] text-bad-fg">{stopped[id]}</p>}
                   <div className="mt-2 flex flex-wrap gap-2">
                     {stopped[id] && (
@@ -93,6 +97,7 @@ export function ModsTab() {
             );
           })}
         </ul>
+        </>
       )}
       <ConfirmDialog
         open={!!removing}

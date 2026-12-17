@@ -9,9 +9,11 @@ import { selectModel, useActiveSession, useSessionDisk, useStore } from "@/state
 import { FolderMenu, ModelPill, ModePill, SearchToggle, SubagentsToggle } from "./ComposerControls";
 import { ComposerDock, MentionMenu } from "./ComposerDock";
 import { ComparePill, ContextMeter, SlashMenu, useSlashItems, type SlashItem } from "./ComposerExtras";
-import { IconColumns, IconDesktop, IconFile, IconImage, IconPlus, IconSend, IconStop, IconTerminal, IconUsers, IconX } from "./icons";
+import { IconColumns, IconDesktop, IconFile, IconImage, IconPlus, IconSend, IconStop, IconTarget, IconTerminal, IconUsers, IconX } from "./icons";
 import { EffortPill } from "./EffortPill";
 import { GhosthandToggle } from "./GhosthandToggle";
+import { GoalBar, GoalToggle } from "./GoalBar";
+import { WorktreeNote } from "./WorktreeNote";
 import { ToolsMenu } from "./ToolsMenu";
 import { UsagePill } from "./UsagePill";
 import { ConfirmDialog, cx, PopoverPanel, useDismiss } from "./primitives";
@@ -203,6 +205,7 @@ ${pending.text}`));
   return (
     <div className={partner ? "px-3 pb-3" : "px-5 pb-3"}>
       {session.terminal && <TerminalNote />}
+      {session.worktree && !partner && <WorktreeNote />}
       <ComposerDock sid={session.id} />
       <div
         data-flip
@@ -217,6 +220,7 @@ ${pending.text}`));
         onDragLeave={() => setDrag(false)}
         onDrop={onDrop}
       >
+        {!partner && <GoalBar />}
         {atts.length > 0 && (
           <div className="flex flex-wrap gap-2 px-3 pt-3">
             {atts.map((a) => (
@@ -355,6 +359,17 @@ ${pending.text}`));
                     setMenu(false);
                   }}
                 />
+                {!session.buddy && (
+                  <MenuItem
+                    icon={<IconTarget size={15} />}
+                    label="Goal"
+                    hint={session.goal?.on ? "On: works until a check passes" : "Off"}
+                    onClick={() => {
+                      useStore.getState().setGoal({ on: !session.goal?.on });
+                      setMenu(false);
+                    }}
+                  />
+                )}
                 {session.mode !== "chat" && (
                   <MenuItem
                     icon={<IconUsers size={15} />}
@@ -375,6 +390,7 @@ ${pending.text}`));
             {!partner && <ModePill />}
             {!partner && <ComparePill />}
             {!partner && <SubagentsToggle />}
+            {!partner && <GoalToggle />}
             <EffortPill />
             <SearchToggle />
             {!partner && <ToolsMenu />}

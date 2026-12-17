@@ -98,6 +98,8 @@ export interface AgentHost {
   addArtifact(a: Artifact): void;
   /** cross-session profile memory (opt-in); refuses code / file contents / transcripts */
   remember(text: string): { ok: boolean; message: string };
+  /** a note to another conversation (to: "list" lists them) */
+  messageSession?(to: string, text: string): { ok: boolean; message: string };
   proposePlan(title: string, steps: PlanStep[]): void;
   /** yes/no approval card (Cowork request_approval) */
   requestApproval(action: string, detail: string): Promise<boolean>;
@@ -378,6 +380,14 @@ export async function executeTool(call: ToolCall, mode: Mode, host: AgentHost, f
         if (!s("text").trim()) return done("Nothing to remember.", true);
       {
         const r = host.remember(s("text").trim());
+        return done(r.message, !r.ok);
+      }
+      case "message_session": {
+        if (!host.messageSession) return done("Notes to other conversations aren't available here.", true);
+        const to = s("to").trim();
+        if (!to) return done("message_session needs to: a conversation's title, or \"list\".", true);
+        if (to !== "list" && !s("text").trim()) return done("message_session needs the text of the note.", true);
+        const r = host.messageSession(to, s("text").trim());
         return done(r.message, !r.ok);
       }
       case "request_approval": {

@@ -176,3 +176,36 @@ export const IconHeart = make(<path d="M12 19.5s-7-4.3-7-9.4A3.9 3.9 0 0 1 12 7.
 export const IconShield = make(<path d="M12 3.5l6.5 2.6v5.2c0 4.1-2.8 7.6-6.5 9.2-3.7-1.6-6.5-5.1-6.5-9.2V6.1z M9 12l2.2 2.2L15.2 10" />);
 export const IconPuzzle = make(<path d="M9 4.5h3.2a1.8 1.8 0 1 1 3.6 0H19v4.2a1.8 1.8 0 1 1 0 3.6V19h-4.2a1.8 1.8 0 1 0-3.6 0H5v-6.7a1.8 1.8 0 1 0 0-3.6V4.5z" />);
 export const IconPackage = make(<path d="M4.5 7.5L12 3.8l7.5 3.7v9L12 20.2l-7.5-3.7z M4.5 7.5L12 11.2l7.5-3.7 M12 11.2v9" />);
+export const IconTarget = make(
+  <>
+    <circle cx="12" cy="12" r="8" />
+    <circle cx="12" cy="12" r="4.2" />
+    <circle cx="12" cy="12" r="0.9" fill="currentColor" />
+  </>
+);
+export const IconBranch = make(
+  <>
+    <circle cx="7" cy="5.5" r="2" />
+    <circle cx="7" cy="18.5" r="2" />
+    <circle cx="17" cy="8" r="2" />
+    <path d="M7 7.5v9M17 10c0 3.5-3 4.5-10 6.5" />
+  </>
+);
+export const IconRadar = make(
+  <>
+    <rect x="3.5" y="4" width="7" height="7" rx="1.6" />
+    <rect x="13.5" y="4" width="7" height="4.5" rx="1.6" />
+    <rect x="13.5" y="11" width="7" height="9" rx="1.6" />
+    <rect x="3.5" y="13.5" width="7" height="6.5" rx="1.6" />
+  </>
+);
+export const IconInbox = make(<path d="M4 13.5l2.2-8h11.6l2.2 8v5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5zM4 13.5h4.5l1.2 2.5h4.6l1.2-2.5H20" />);
+export const IconPulse = make(<path d="M3.5 12h4l2-5.5 4 11 2-5.5h5" />);
+export const IconQr = make(
+  <>
+    <rect x="4" y="4" width="6" height="6" rx="1" />
+    <rect x="14" y="4" width="6" height="6" rx="1" />
+    <rect x="4" y="14" width="6" height="6" rx="1" />
+    <path d="M14 14h2.5v2.5H14zM17.5 17.5H20V20h-2.5zM14 19.5h1.5M19.5 14v1.5" />
+  </>
+);

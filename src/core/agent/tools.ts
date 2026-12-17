@@ -186,6 +186,12 @@ export const TOOLS: Record<string, ToolSpec> = {
       "Save a durable, high-level preference about the user (coding style, preferred tools, workflow habits) to their cross-session profile. One short sentence. NEVER save code, file contents, project data or excerpts of the conversation.",
     parameters: obj({ text: str("The preference, e.g. “Prefers TypeScript with strict mode and pnpm”.") }, ["text"]),
   },
+  message_session: {
+    name: "message_session",
+    description:
+      "Send a note (findings, a status update, something it needs to know) to another of the user's open Spark conversations, e.g. a Code session, Spark Docs or a 3D sandbox chat. It reads the note with its next prompt. Use to: \"list\" first to see the conversations you can reach.",
+    parameters: obj({ to: str("The other conversation's title, or \"list\"."), text: str("The note: short and self-contained.") }, ["to"]),
+  },
   delegate_task: {
     name: "delegate_task",
     description:
@@ -355,15 +361,15 @@ const MODE_TOOLS: Record<Mode, string[]> = {
   code: [
     "update_plan", "list_files", "read_file", "search_code", "write_file", "diff_edit_file", "edit_file", "delete_file", "create_folder", "move_file",
     "run_command", "run_checks", "read_preview_console", "capture_preview_screenshot", "run_javascript", "ask_user_question",
-    "download_file", "copy_to_clipboard", "request_permission", "remember",
+    "download_file", "copy_to_clipboard", "request_permission", "remember", "message_session",
   ],
   cowork: [
     "update_plan", "propose_plan", "estimate_cost", "ask_user_question",
     "list_files", "read_file", "search_code", "write_file", "diff_edit_file", "edit_file", "delete_file", "create_folder", "move_file",
     "run_command", "run_checks", "read_preview_console", "capture_preview_screenshot", "delegate_task", "request_approval", "request_permission",
-    "create_artifact", "run_javascript", "download_file", "copy_to_clipboard", "remember",
+    "create_artifact", "run_javascript", "download_file", "copy_to_clipboard", "remember", "message_session",
   ],
-  chat: ["create_artifact", "update_plan", "run_javascript", "ask_user_question", "copy_to_clipboard", "request_permission", "remember"],
+  chat: ["create_artifact", "update_plan", "run_javascript", "ask_user_question", "copy_to_clipboard", "request_permission", "remember", "message_session"],
 };
 
 /** legacy tools still executed for old transcripts / text tags (not offered to new runs) */
@@ -430,6 +436,8 @@ export function summarizeCall(name: string, args: Record<string, unknown>): stri
       return `Sub-agent: ${s("task").slice(0, 70)}`;
     case "remember":
       return `Remember: ${s("text").slice(0, 70)}`;
+    case "message_session":
+      return s("to") === "list" ? "List conversations" : `Note to “${s("to").slice(0, 50)}”`;
     case "web_search":
       return `Searching “${s("query")}”`;
     case "fetch_webpage":

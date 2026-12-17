@@ -37,6 +37,7 @@ const GROUPS: ToolGroup[] = [
   { id: "files", label: "More file tools", hint: "multi-edit, move, delete, folders, checks", tools: ["list_files", "diff_edit_file", "move_file", "delete_file", "create_folder", "run_checks"] },
   { id: "preview", label: "Live preview", hint: "console and screenshot of the running page", tools: ["read_preview_console", "capture_preview_screenshot"] },
   { id: "ask", label: "Questions & approvals", hint: "question card, approval, permission", tools: ["ask_user_question", "request_approval", "request_permission"] },
+  { id: "sessions", label: "Other conversations", hint: "send findings or a status to another open conversation", tools: ["message_session"] },
   { id: "artifacts", label: "Artifacts", hint: "show a page, graphic or document beside the chat", tools: ["create_artifact"] },
   { id: "extras", label: "JavaScript, downloads, clipboard", hint: "run JavaScript, download, clipboard, delegate research", tools: ["run_javascript", "download_file", "copy_to_clipboard", "delegate_task"] },
   { id: "terminal", label: "This computer", hint: "dev servers, processes and files outside the project", tools: ["run_local_command", "start_dev_server", "read_process_logs", "stop_process", "local_read_file", "local_write_file", "local_list_dir"] },

@@ -11,8 +11,9 @@ import { formatPrice, priceOf } from "@/core/pricing";
 import { BUILTIN_ORDER, defOf, kindOf, modelListFor, formatModelDisplayName, shortOf, type ListedModel } from "@/core/providers";
 import type { Mode } from "@/core/types";
 import { diskSupported } from "@/core/workspace/disk";
+import { forkToWorktree, worktreeSupported } from "@/state/worktree";
 import { selectModel, useActiveSession, useSessionDisk, useStore } from "@/state/store";
-import { IconChat, IconCheck, IconChevronDown, IconCode, IconFolder, IconGlobe, IconPlus, IconSearch, IconUsers, IconX } from "./icons";
+import { IconBranch, IconChat, IconCheck, IconChevronDown, IconCode, IconFolder, IconGlobe, IconPlus, IconSearch, IconUsers, IconX } from "./icons";
 import { cx, PopoverPanel, useDismiss } from "./primitives";
 
 /** shared look of every composer control: plain text that lights up, no border or fill */
@@ -382,6 +383,20 @@ export function FolderMenu() {
                   );
                 })}
               </>
+            )}
+            {disk.connected && worktreeSupported() && !session.worktree && (
+              <button
+                role="menuitem"
+                disabled={running}
+                onClick={() => act(forkToWorktree)}
+                className="mt-1 flex w-full items-center gap-2.5 rounded-lg border-t border-line px-2.5 pb-1.5 pt-2.5 text-left text-[13px] transition-colors hover:bg-hover disabled:opacity-50"
+              >
+                <IconBranch size={14} />
+                <span>
+                  Fork to Worktree
+                  <span className="block text-[10.5px] text-faint">A copy of this conversation on its own Git branch and folder</span>
+                </span>
+              </button>
             )}
             {disk.connected && (
               <button

@@ -4,7 +4,8 @@ import { formatModelDisplayName } from "@/core/providers";
 import type { CompareSide, Mode, UiMessage } from "@/core/types";
 import { useActiveSession, useStore } from "@/state/store";
 import { BrandLogo } from "../BrandLogo";
-import { IconChat, IconCheck, IconChevron, IconCode, IconCopy, IconFile, IconUndo, IconGlobe, IconUsers } from "../icons";
+import { IconChat, IconCheck, IconChevron, IconCode, IconCopy, IconFile, IconUndo, IconGlobe, IconInbox, IconUsers } from "../icons";
+import { NoteComposer } from "../mission/MissionControl";
 import { previewEntry } from "../previewBuild";
 import { loadCheckpoints, useCheckpoints } from "@/state/checkpoints";
 import { changesSinceAny } from "@/core/workspace/checkpoints";
@@ -295,6 +296,15 @@ const AssistantMessage = memo(function AssistantMessage({ m, isLast, prompt, sid
       {m.committable && m.status === "done" && (
         <div className="mt-4 flex items-center gap-3 rounded-xl border border-line-strong bg-raised px-4 py-3">
           <div className="flex-1 text-[13px] text-muted">Start this plan, or reply with what to change.</div>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={running}
+            onClick={() => commit(m.id, true)}
+            title="Clears the conversation so far and builds from the approved plan alone: far fewer tokens on every step"
+          >
+            Clear context & build
+          </Button>
           <Button variant="primary" size="sm" disabled={running} onClick={() => commit(m.id)}>
             Start plan
           </Button>
@@ -409,7 +419,12 @@ function OpenPreviewCard({ m, isLast }: { m: UiMessage; isLast: boolean }) {
 function MetaLine({ m }: { m: UiMessage }) {
   const u = m.usage;
   const status = m.status === "stopped" ? "Stopped" : m.status === "error" ? "Failed" : m.status === "paused" ? "Paused" : null;
+  const [note, setNote] = useState(false);
+  const from = useStore((s) => s.activeId);
+  const others = useStore((s) => s.sessions.length > 1);
+  const text = [...(m.blocks ?? [])].reverse().find((b) => b.type === "text" && b.text.trim());
   return (
+    <>
     <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-dim tabular-nums">
       {status && <span className={m.status === "error" ? "text-bad/80" : "text-warn/80"}>{status}</span>}
       {m.model && <span>{formatModelDisplayName(m.model)}</span>}
@@ -421,7 +436,18 @@ function MetaLine({ m }: { m: UiMessage }) {
       )}
       {m.cost !== undefined && <span>{formatUsd(m.cost, { free: m.cost === 0 })}</span>}
       {m.durationMs != null && <span>{formatDuration(m.durationMs)}</span>}
+      {others && text?.type === "text" && (
+        <button onClick={() => setNote((v) => !v)} className="flex items-center gap-1 hover:text-fg" title="Send this answer to another conversation">
+          <IconInbox size={12} /> Send to…
+        </button>
+      )}
     </div>
+    {note && text?.type === "text" && (
+      <div className="mt-2">
+        <NoteComposer from={from} text={text.text.slice(0, 8000)} onDone={() => setNote(false)} />
+      </div>
+    )}
+    </>
   );
 }
 

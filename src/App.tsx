@@ -32,6 +32,10 @@ import { useStore } from "./state/store";
 import { startCowork } from "./state/cowork";
 import { initGhosthand } from "./state/ghostControl";
 import { initOverlayHost } from "./state/overlayHost";
+import { MissionControl } from "./ui/mission/MissionControl";
+import { ResumeCard } from "./ui/ResumeCard";
+import { openMission, useMission } from "./state/mission";
+import { resumeRemote, stopRemote, useRemote } from "./state/remote";
 
 const CoworkPage = lazy(() => import("./ui/cowork/CoworkPage"));
 
@@ -78,6 +82,25 @@ export default function App() {
   }, []);
 
   const view = useStore((s) => s.view);
+
+  // Mission Control: Ctrl+Shift+M
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "m") {
+        e.preventDefault();
+        openMission(!useMission.getState().open);
+      }
+    };
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, []);
+
+  // Mobile Remote comes back after a restart (until its link expires), and ends with the sign-in
+  const accountStatus = useAccount((s) => s.status);
+  useEffect(() => {
+    if (accountStatus === "signedIn") resumeRemote();
+    else if (accountStatus === "signedOut" && useRemote.getState().status !== "off") void stopRemote();
+  }, [accountStatus]);
 
   // nothing goes on behind the sign-in screen
   const signedOut = useAccount((s) => s.status === "signedOut");
@@ -136,6 +159,8 @@ export default function App() {
       <Hud />
       <SettingsModal />
       <UsageModal />
+      <MissionControl />
+      <ResumeCard />
       <CommandPalette />
       <PublishModal />
       <UpdateModal />

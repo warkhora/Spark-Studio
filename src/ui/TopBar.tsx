@@ -1,6 +1,7 @@
 import { useActiveSession, useStore } from "@/state/store";
 import { MODES } from "./ComposerControls";
-import { IconBot, IconEye, IconPanel, IconPlus } from "./icons";
+import { IconBot, IconEye, IconPanel, IconPlus, IconRadar } from "./icons";
+import { openMission } from "@/state/mission";
 import { Button, IconButton } from "./primitives";
 import { BridgePill } from "./settings/ConnectorsTab";
 
@@ -45,6 +46,9 @@ export function TopBar() {
           <BridgePill status={bridge} compact />
         </button>
       )}
+      <IconButton onClick={() => openMission()} title="Mission Control (Ctrl+Shift+M)" aria-label="Open Mission Control">
+        <IconRadar />
+      </IconButton>
       <IconButton active={panel === "preview"} onClick={() => openPanel(panel === "preview" ? null : "preview")} title="Website builder" aria-label="Toggle website builder">
         <IconEye />
       </IconButton>

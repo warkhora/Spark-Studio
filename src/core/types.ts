@@ -311,6 +311,51 @@ export interface Session {
   buddy?: BuddyConfig;
   /** the Spark Cowork partner: its conversation lives in the Cowork drawer, not the session list */
   partner?: boolean;
+  /** Goal mode: keep working until a check passes */
+  goal?: GoalState;
+  /** forked into its own Git worktree */
+  worktree?: WorktreeInfo;
+  /** notes from other conversations, sent with this one's next prompt */
+  inbox?: string[];
+}
+
+/* ---------------- Goal mode ---------------- */
+
+export type GoalStatus = "idle" | "working" | "checking" | "met" | "capped" | "stopped" | "budget";
+
+export interface GoalVerdict {
+  pass: number;
+  met: boolean;
+  note: string;
+}
+
+export interface GoalState {
+  /** the composer's Goal toggle */
+  on: boolean;
+  /** what has to be true, and how to check it */
+  check: string;
+  /** most passes before it gives up */
+  max: number;
+  /** the request the goal is for */
+  objective?: string;
+  pass: number;
+  status: GoalStatus;
+  verdicts: GoalVerdict[];
+}
+
+/* ---------------- Git worktrees ---------------- */
+
+export interface WorktreeInfo {
+  /** the worktree's folder */
+  dir: string;
+  branch: string;
+  /** the branch it started from */
+  base: string;
+  /** the main checkout */
+  root: string;
+  /** the conversation it was forked from */
+  from: string;
+  status: "open" | "merged" | "discarded";
 }
 
 /* ---------------- SparkBuddy (autonomous agents) ---------------- */
