@@ -1,13 +1,14 @@
 /* Settings → Connectors: remote MCP servers, GitHub, Supabase and the Local Bridge.
    Every secret stays in this browser (next to provider keys). */
 
-import { memo, useState, type ReactNode } from "react";
+import { createContext, memo, useContext, useEffect, useState, type ReactNode } from "react";
 import { whoami } from "@/core/connectors/github";
 import { GOOGLE_SCOPES, googleSignIn, googleWhoami } from "@/core/connectors/google";
 import { forgetMcpSession } from "@/core/connectors/mcp";
 import { SQL_FUNCTION_TEMPLATE, testSupabase } from "@/core/connectors/supabase";
 import { BRIDGE_DEFAULT_URL, type BridgeStatus, type LocalMcpConfig, type McpServerConfig } from "@/core/connectors/types";
-import { HERE, isDesktop } from "@/core/platform";
+import { HERE, isDesktop, type OAuthProviderId } from "@/core/platform";
+import { connectOAuth, disconnectOAuth, GOOGLE_FULL_SCOPES, GOOGLE_SAFE_SCOPES, oauthAvailable, oauthProviders } from "@/state/oauth";
 import { useStore } from "@/state/store";
 import { IconChevronDown, IconPlus, IconRefresh, IconTrash } from "../icons";
 import { Button, cx, DraftInput, Field, inputCls, Toggle } from "../primitives";
@@ -15,7 +16,7 @@ import { Button, cx, DraftInput, Field, inputCls, Toggle } from "../primitives";
 const uid = () => Math.random().toString(36).slice(2, 12);
 const OFFICIAL_ORIGIN = "https://sparkstudioai.vercel.app";
 
-function Section({ title, desc, on, onToggle, badge, children }: { title: string; desc: ReactNode; on: boolean; onToggle: (v: boolean) => void; badge?: ReactNode; children: ReactNode }) {
+function Section({ title, desc, on, onToggle, badge, action, children }: { title: string; desc: ReactNode; on: boolean; onToggle: (v: boolean) => void; badge?: ReactNode; action?: ReactNode; children: ReactNode }) {
   return (
     <section className="rounded-xl border border-line">
       <header className="flex items-start gap-4 px-4 py-3.5">
@@ -26,6 +27,7 @@ function Section({ title, desc, on, onToggle, badge, children }: { title: string
           </div>
           <div className="mt-0.5 text-[12px] text-faint">{desc}</div>
         </div>
+        {!on && action}
         <Toggle checked={on} onChange={onToggle} label={title} />
       </header>
       {on && <div className="space-y-4 border-t border-line px-4 py-4">{children}</div>}
@@ -38,19 +40,119 @@ function Result({ r }: { r: { ok: boolean; text: string } | null }) {
   return <div className={cx("text-[12px]", r.ok ? "text-ok" : "text-bad")}>{r.text}</div>;
 }
 
-export const ConnectorsTab = memo(function ConnectorsTab() {
+/* ---------------- 1-click sign-in (v7.7) ---------------- */
+
+type ProviderList = Awaited<ReturnType<typeof oauthProviders>> | null;
+const Providers = createContext<ProviderList>(null);
+
+/** Connect with one click: the provider's sign-in opens in your browser and Spark comes back connected */
+function OneClick({
+  provider,
+  name,
+  connected,
+  account,
+  scopes,
+  onConnected,
+  compact,
+}: {
+  provider: OAuthProviderId;
+  name: string;
+  connected: boolean;
+  account?: string;
+  scopes?: string[];
+  onConnected?: () => void;
+  compact?: boolean;
+}) {
+  const list = useContext(Providers);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!oauthAvailable) return compact ? null : <p className="text-[12px] text-faint">1-click sign-in works in the Spark Studio desktop app; here, use Advanced / Custom token.</p>;
+  const entry = list?.find((p) => p.id === provider);
+  const unavailable = !!list && !entry?.available;
+  const go = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await connectOAuth(provider, scopes ? { scopes } : {});
+      onConnected?.();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (compact)
+    return (
+      <Button size="sm" variant="primary" onClick={go} disabled={busy || unavailable} title={unavailable ? `1-click sign-in for ${name} isn't set up yet` : `Sign in to ${name} in your browser`} className="mr-1 flex-none">
+        {busy ? "Waiting…" : "Connect"}
+      </Button>
+    );
   return (
-    <div className="space-y-4 p-6">
-      <p className="text-[12.5px] text-faint">
-        Connectors add tools to Code, Cowork and Plan (read-only tools only in Plan). Everything that writes or acts on your machine goes through{" "}
-        <span className="text-muted">Permissions</span>. Tokens are stored only {HERE}.
-      </p>
-      <McpSection />
-      <GithubSection />
-      <GoogleSection />
-      <SupabaseSection />
-      <BridgeSection />
+    <div className="space-y-1.5">
+      <div className="flex flex-wrap items-center gap-2">
+        {connected ? (
+          <>
+            <span className="text-[12.5px] text-ok">✓ Connected{account ? ` as ${account}` : ""}</span>
+            <span className="flex-1" />
+            <Button size="sm" onClick={go} disabled={busy || unavailable}>
+              {busy ? "Waiting…" : "Reconnect"}
+            </Button>
+            <Button size="sm" onClick={() => void disconnectOAuth(provider)} disabled={busy}>
+              Disconnect
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button size="sm" variant="primary" onClick={go} disabled={busy || unavailable}>
+              {busy ? `Waiting for ${name}…` : `Connect ${name}`}
+            </Button>
+            <span className="text-[12px] text-faint">
+              {unavailable ? "1-click sign-in for this service isn't set up yet; use Advanced / Custom token below." : busy ? "Finish signing in in your browser." : "Opens the sign-in page in your browser, no keys to copy."}
+            </span>
+          </>
+        )}
+      </div>
+      {error && <div className="text-[12px] text-bad">{error}</div>}
     </div>
+  );
+}
+
+/** manual tokens and keys, for power users */
+function Advanced({ open: initial = false, children }: { open?: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(initial);
+  return (
+    <div className="rounded-lg border border-line">
+      <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex w-full items-center gap-2 px-3 py-2 text-left text-[12.5px] text-muted hover:text-fg">
+        <IconChevronDown size={13} className={cx("transition-transform", !open && "-rotate-90")} />
+        Advanced / Custom token
+      </button>
+      {open && <div className="space-y-4 border-t border-line px-3 py-3">{children}</div>}
+    </div>
+  );
+}
+
+export const ConnectorsTab = memo(function ConnectorsTab() {
+  const [providers, setProviders] = useState<ProviderList>(null);
+  useEffect(() => {
+    if (oauthAvailable) void oauthProviders().then(setProviders);
+  }, []);
+  return (
+    <Providers.Provider value={providers}>
+      <div className="space-y-4 p-6">
+        <p className="text-[12.5px] text-faint">
+          Connectors add tools to Code, Cowork and Plan (read-only tools only in Plan). Everything that writes or acts on your machine goes through{" "}
+          <span className="text-muted">Permissions</span>. {oauthAvailable ? "Press Connect to sign in in your browser; Spark keeps those tokens encrypted on this computer and renews them on its own." : `Tokens are stored only ${HERE}.`}
+        </p>
+        <GithubSection />
+        <GoogleSection />
+        <NotionSection />
+        <LinearSection />
+        <DiscordSection />
+        <McpSection />
+        <SupabaseSection />
+        <BridgeSection />
+      </div>
+    </Providers.Provider>
   );
 });
 
@@ -253,7 +355,13 @@ function GithubSection() {
       on={gh.enabled}
       onToggle={(v) => patch({ enabled: v })}
       badge={gh.enabled && gh.login ? <span className="text-[11.5px] font-normal text-ok">@{gh.login}</span> : undefined}
+      action={<OneClick compact provider="github" name="GitHub" connected={gh.via === "oauth"} />}
     >
+      <OneClick provider="github" name="GitHub" connected={gh.via === "oauth" && !!gh.token} account={gh.login ? `@${gh.login}` : undefined} />
+      <Field label="Default repository (optional)" hint="owner/repo — used when the agent doesn't name one.">
+        <DraftInput className={cx(inputCls, "font-mono text-[12.5px]")} value={gh.defaultRepo} onCommit={(v) => patch({ defaultRepo: v.trim() })} placeholder="octocat/hello-world" />
+      </Field>
+      <Advanced open={gh.via !== "oauth" && !!gh.token}>
       <Field
         label="Personal access token"
         hint={
@@ -266,11 +374,16 @@ function GithubSection() {
           </>
         }
       >
-        <DraftInput className={cx(inputCls, "font-mono text-[12.5px]")} type="password" autoComplete="off" value={gh.token} onCommit={(v) => patch({ token: v.trim(), login: undefined })} placeholder="github_pat_…" />
+        <DraftInput
+          className={cx(inputCls, "font-mono text-[12.5px]")}
+          type="password"
+          autoComplete="off"
+          value={gh.via === "oauth" ? "" : gh.token}
+          onCommit={(v) => patch({ token: v.trim(), login: undefined, via: v.trim() ? "manual" : undefined })}
+          placeholder={gh.via === "oauth" ? "Connected with 1-click sign-in" : "github_pat_…"}
+        />
       </Field>
-      <Field label="Default repository (optional)" hint="owner/repo — used when the agent doesn't name one.">
-        <DraftInput className={cx(inputCls, "font-mono text-[12.5px]")} value={gh.defaultRepo} onCommit={(v) => patch({ defaultRepo: v.trim() })} placeholder="octocat/hello-world" />
-      </Field>
+      </Advanced>
       <div className="flex items-center justify-between gap-3">
         <Result r={result} />
         <Button size="sm" onClick={test} disabled={busy || !gh.token.trim()} className="ml-auto">
@@ -305,7 +418,7 @@ function GoogleSection() {
     try {
       const scopes = [...(go.gmail ? GOOGLE_SCOPES.gmail : []), ...(go.drive ? GOOGLE_SCOPES.drive : []), "openid", "email"];
       const t = await googleSignIn(go.clientId, scopes, go.clientSecret);
-      patch({ accessToken: t.accessToken, expiresAt: t.expiresAt });
+      patch({ accessToken: t.accessToken, expiresAt: t.expiresAt, via: "manual", scope: undefined });
       await test({ ...go, accessToken: t.accessToken, expiresAt: t.expiresAt });
     } catch (e) {
       setResult({ ok: false, text: (e as Error).message });
@@ -324,7 +437,24 @@ function GoogleSection() {
           <span className={cx("text-[11.5px] font-normal", expired ? "text-warn" : "text-ok")}>{expired ? "token expired" : go.email ?? "token set"}</span>
         ) : undefined
       }
+      action={<OneClick compact provider="google" name="Google" connected={go.via === "oauth"} scopes={googleScopes(go.fullAccess)} />}
     >
+      <OneClick provider="google" name="Google" connected={go.via === "oauth" && !!go.accessToken} account={go.email} scopes={googleScopes(go.fullAccess)} />
+      {oauthAvailable && (
+      <>
+      <label className="flex items-start gap-2.5 text-[12.5px] text-muted">
+        <Toggle checked={!!go.fullAccess} onChange={(v) => patch({ fullAccess: v })} label="Full Gmail and Drive access" />
+        <span>
+          Full Gmail and Drive access <span className="text-faint">(reconnect after changing)</span>
+        </span>
+      </label>
+      <p className="rounded-lg bg-hover/60 px-3 py-2 text-[11.5px] leading-relaxed text-faint">
+        By default Spark asks Google only for <span className="text-muted">drive.file</span> (the files Spark creates or you open with it) and <span className="text-muted">gmail.send</span>, scopes any
+        public app may use without Google's paid yearly security review (CASA). Reading your mail and all of Drive needs the full scopes: they work right away for an OAuth app in Google Cloud{" "}
+        <span className="text-muted">Testing</span> mode (up to 100 test users), while the public version stays on the safe ones.
+      </p>
+      </>
+      )}
       <div className="flex flex-wrap gap-4">
         <label className="flex items-center gap-2 text-[12.5px] text-muted">
           <Toggle checked={go.gmail} onChange={(v) => patch({ gmail: v })} label="Gmail tools" /> Gmail
@@ -333,8 +463,9 @@ function GoogleSection() {
           <Toggle checked={go.drive} onChange={(v) => patch({ drive: v })} label="Drive tools" /> Google Drive
         </label>
       </div>
+      <Advanced open={go.via !== "oauth" && (!!go.clientId || !!go.accessToken)}>
       <Field
-        label="OAuth Client ID (Sign in with Google)"
+        label="Your own OAuth Client ID (Sign in with Google)"
         hint={
           <>
             {isDesktop ? (
@@ -371,17 +502,113 @@ function GoogleSection() {
           className={cx(inputCls, "font-mono text-[12.5px]")}
           type="password"
           autoComplete="off"
-          value={go.accessToken}
-          onCommit={(v) => patch({ accessToken: v.trim(), expiresAt: undefined, email: undefined })}
-          placeholder="ya29.…"
+          value={go.via === "oauth" ? "" : go.accessToken}
+          onCommit={(v) => patch({ accessToken: v.trim(), expiresAt: undefined, email: undefined, scope: undefined, via: v.trim() ? "manual" : undefined })}
+          placeholder={go.via === "oauth" ? "Connected with 1-click sign-in" : "ya29.…"}
         />
       </Field>
+      </Advanced>
       <div className="flex items-center justify-between gap-3">
         <Result r={result} />
         <Button size="sm" onClick={() => test()} disabled={!go.accessToken.trim()} className="ml-auto">
           Test connection
         </Button>
       </div>
+    </Section>
+  );
+}
+
+const googleScopes = (full?: boolean) => [...(full ? GOOGLE_FULL_SCOPES : GOOGLE_SAFE_SCOPES)];
+
+/* ---------------- Notion, Linear, Discord (v7.7) ---------------- */
+
+function NotionSection() {
+  const no = useStore((s) => s.settings.connectors.notion);
+  const update = useStore((s) => s.updateConnectors);
+  const patch = (p: Partial<typeof no>) => update((c) => ({ ...c, notion: { ...c.notion, ...p } }));
+  return (
+    <Section
+      title="Notion"
+      desc="Search and read the pages you share with Spark, and (with permission) create new ones."
+      on={no.enabled}
+      onToggle={(v) => patch({ enabled: v })}
+      badge={no.enabled && no.token && no.workspace ? <span className="text-[11.5px] font-normal text-ok">{no.workspace}</span> : undefined}
+      action={<OneClick compact provider="notion" name="Notion" connected={no.via === "oauth"} />}
+    >
+      <OneClick provider="notion" name="Notion" connected={no.via === "oauth" && !!no.token} account={no.workspace} />
+      <p className="text-[11.5px] text-faint">Notion asks which pages to share while you sign in; Spark sees only those.</p>
+      <Advanced open={no.via !== "oauth" && !!no.token}>
+        <Field label="Internal integration secret" hint="From notion.so/my-integrations; share the pages with the integration. Sent only to api.notion.com.">
+          <DraftInput
+            className={cx(inputCls, "font-mono text-[12.5px]")}
+            type="password"
+            autoComplete="off"
+            value={no.via === "oauth" ? "" : no.token}
+            onCommit={(v) => patch({ token: v.trim(), via: v.trim() ? "manual" : undefined })}
+            placeholder={no.via === "oauth" ? "Connected with 1-click sign-in" : "ntn_…"}
+          />
+        </Field>
+      </Advanced>
+    </Section>
+  );
+}
+
+function LinearSection() {
+  const li = useStore((s) => s.settings.connectors.linear);
+  const update = useStore((s) => s.updateConnectors);
+  const patch = (p: Partial<typeof li>) => update((c) => ({ ...c, linear: { ...c.linear, ...p } }));
+  return (
+    <Section
+      title="Linear"
+      desc="List teams and issues, and (with permission) create issues."
+      on={li.enabled}
+      onToggle={(v) => patch({ enabled: v })}
+      badge={li.enabled && li.token && li.account ? <span className="text-[11.5px] font-normal text-ok">{li.account}</span> : undefined}
+      action={<OneClick compact provider="linear" name="Linear" connected={li.via === "oauth"} />}
+    >
+      <OneClick provider="linear" name="Linear" connected={li.via === "oauth" && !!li.token} account={li.account} />
+      <Advanced open={li.via !== "oauth" && !!li.token}>
+        <Field label="Personal API key" hint="Linear → Settings → Security & access → Personal API keys. Sent only to api.linear.app.">
+          <DraftInput
+            className={cx(inputCls, "font-mono text-[12.5px]")}
+            type="password"
+            autoComplete="off"
+            value={li.via === "oauth" ? "" : li.token}
+            onCommit={(v) => patch({ token: v.trim(), via: v.trim() ? "manual" : undefined, expiresAt: undefined })}
+            placeholder={li.via === "oauth" ? "Connected with 1-click sign-in" : "lin_api_…"}
+          />
+        </Field>
+      </Advanced>
+    </Section>
+  );
+}
+
+function DiscordSection() {
+  const dc = useStore((s) => s.settings.connectors.discord);
+  const update = useStore((s) => s.updateConnectors);
+  const patch = (p: Partial<typeof dc>) => update((c) => ({ ...c, discord: { ...c.discord, ...p } }));
+  return (
+    <Section
+      title="Discord"
+      desc="See your servers and (always with permission) post to the channel you pick while connecting."
+      on={dc.enabled}
+      onToggle={(v) => patch({ enabled: v })}
+      badge={dc.enabled && dc.webhookName ? <span className="text-[11.5px] font-normal text-ok">#{dc.webhookName}</span> : undefined}
+      action={<OneClick compact provider="discord" name="Discord" connected={dc.via === "oauth"} />}
+    >
+      <OneClick provider="discord" name="Discord" connected={dc.via === "oauth" && !!dc.token} account={dc.account ? `${dc.account}${dc.webhookName ? ` · #${dc.webhookName}` : ""}` : undefined} />
+      <Advanced open={dc.via !== "oauth" && !!dc.webhook}>
+        <Field label="Channel webhook URL" hint="Channel settings → Integrations → Webhooks → Copy URL. Messages are posted only there.">
+          <DraftInput
+            className={cx(inputCls, "font-mono text-[12px]")}
+            type="password"
+            autoComplete="off"
+            value={dc.via === "oauth" ? "" : dc.webhook}
+            onCommit={(v) => patch({ webhook: v.trim(), via: v.trim() ? "manual" : undefined, webhookName: undefined })}
+            placeholder={dc.via === "oauth" ? "Connected with 1-click sign-in" : "https://discord.com/api/webhooks/…"}
+          />
+        </Field>
+      </Advanced>
     </Section>
   );
 }

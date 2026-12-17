@@ -385,6 +385,7 @@ const CAP_TITLE: Record<Extract<Block, { type: "permission" }>["capability"], st
   local_system: "Act on your computer through the Local Bridge",
   email_send: "Send an email from your Gmail account",
   drive_write: "Create a file in your Google Drive",
+  workspace_write: "Write to Notion or Linear, or post to Discord",
   browser: "Use a website in the AI browser",
   send_messages: "Send an email or message from an app on this computer",
   system_settings: "Change a system setting on this computer",

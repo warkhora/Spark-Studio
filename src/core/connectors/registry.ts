@@ -12,6 +12,7 @@ import type { Mode } from "../types";
 import { bridgeExec, bridgeList, bridgeMcpCall, bridgeRead, bridgeWrite, procList, procLogs, procStart, procStop, type ProcInfo } from "./bridge";
 import * as gh from "./github";
 import * as google from "./google";
+import * as ws from "./workspace";
 import { callMcpTool } from "./mcp";
 import * as sb from "./supabase";
 import type { BridgeStatus, ConnectorSettings, McpToolInfo } from "./types";
@@ -24,7 +25,7 @@ export interface ConnectorResult {
 
 export interface ConnectorTool {
   spec: ToolSpec;
-  source: "mcp" | "github" | "supabase" | "google" | "bridge" | "local-mcp" | "spark";
+  source: "mcp" | "github" | "supabase" | "google" | "notion" | "linear" | "discord" | "bridge" | "local-mcp" | "spark";
   /** permission gate (null = read-only, no prompt) */
   capability: Capability | null;
   /** ask for every call instead of once per prompt */
@@ -343,7 +344,119 @@ export function buildConnectorTools(ctx: RegistryContext): ConnectorTool[] {
           run: async (a, sig) => ok(await google.driveCreate(gc, s(a, "name"), s(a, "content"), a.asGoogleDoc === true, s(a, "folderId") || undefined, sig)),
         }
       );
+    // 1-click sign-in tells which scopes were granted: only the tools that will work are offered
+    // (the safe default, drive.file + gmail.send, has no mail reading or drafts)
+    if (gc.scope) {
+      const has = (...xs: string[]) => xs.some((x) => gc.scope!.split(/\s+/).includes(`https://www.googleapis.com/auth/${x}`));
+      const allowed: Record<string, boolean> = {
+        gmail_search_messages: has("gmail.readonly", "gmail.modify"),
+        gmail_read_message: has("gmail.readonly", "gmail.modify"),
+        gmail_draft_email: has("gmail.compose", "gmail.modify"),
+        gmail_send_email: has("gmail.send", "gmail.compose", "gmail.modify"),
+      };
+      for (let i = tools.length - 1; i >= 0; i--) if (tools[i].source === "google" && allowed[tools[i].spec.name] === false) tools.splice(i, 1);
+    }
     tools.filter((t) => t.source === "google").forEach((t) => used.add(t.spec.name));
+  }
+
+  /* ---------- Notion ---------- */
+  if (c.notion.enabled && c.notion.token.trim()) {
+    const nc = c.notion;
+    tools.push(
+      {
+        source: "notion",
+        capability: null,
+        spec: { name: "notion_search", description: "Search the Notion pages and databases shared with Spark (newest first).", parameters: obj({ query: str("Words to look for in titles and content; empty lists recent pages.") }) },
+        summary: (a) => `Notion: search “${s(a, "query")}”`,
+        run: async (a, sig) => ok(await ws.notionSearch(nc, s(a, "query"), sig)),
+      },
+      {
+        source: "notion",
+        capability: null,
+        spec: { name: "notion_read_page", description: "Read a Notion page as Markdown, by page id or URL.", parameters: obj({ id: str("Page id or Notion URL.") }, ["id"]) },
+        summary: (a) => `Notion: read ${s(a, "id")}`,
+        run: async (a, sig) => ok(await ws.notionRead(nc, s(a, "id"), sig)),
+      },
+      {
+        source: "notion",
+        capability: "workspace_write",
+        spec: {
+          name: "notion_create_page",
+          description: "Create a Notion page under a parent page the user shared with Spark. Content is plain text; blank lines separate paragraphs.",
+          parameters: obj({ parentPageId: str("Id of the parent page."), title: str("Page title."), content: str("Page text.") }, ["parentPageId", "title"]),
+          writes: true,
+        },
+        summary: (a) => `Notion: create “${s(a, "title")}”`,
+        run: async (a, sig) => ok(await ws.notionCreatePage(nc, s(a, "parentPageId"), s(a, "title"), s(a, "content"), sig)),
+      }
+    );
+    ["notion_search", "notion_read_page", "notion_create_page"].forEach((n) => used.add(n));
+  }
+
+  /* ---------- Linear ---------- */
+  if (c.linear.enabled && c.linear.token.trim()) {
+    const lc = c.linear;
+    tools.push(
+      {
+        source: "linear",
+        capability: null,
+        spec: { name: "linear_list_teams", description: "List the Linear teams (their ids are needed to create issues).", parameters: obj({}) },
+        summary: () => "Linear: list teams",
+        run: async (_a, sig) => ok(await ws.linearTeams(lc, sig)),
+      },
+      {
+        source: "linear",
+        capability: null,
+        spec: {
+          name: "linear_list_issues",
+          description: "List recently updated Linear issues, optionally matching words or only those assigned to the user.",
+          parameters: obj({ query: str("Words in the title or description (optional)."), mine: { type: "boolean", description: "Only issues assigned to the user." } }),
+        },
+        summary: (a) => `Linear: issues${s(a, "query") ? ` matching “${s(a, "query")}”` : ""}`,
+        run: async (a, sig) => ok(await ws.linearIssues(lc, s(a, "query"), a.mine === true, sig)),
+      },
+      {
+        source: "linear",
+        capability: "workspace_write",
+        spec: {
+          name: "linear_create_issue",
+          description: "Create a Linear issue in a team.",
+          parameters: obj({ teamId: str("Team id from linear_list_teams."), title: str("Issue title."), description: str("Markdown description.") }, ["teamId", "title"]),
+          writes: true,
+        },
+        summary: (a) => `Linear: create “${s(a, "title")}”`,
+        run: async (a, sig) => ok(await ws.linearCreateIssue(lc, s(a, "teamId"), s(a, "title"), s(a, "description"), sig)),
+      }
+    );
+    ["linear_list_teams", "linear_list_issues", "linear_create_issue"].forEach((n) => used.add(n));
+  }
+
+  /* ---------- Discord ---------- */
+  if (c.discord.enabled && (c.discord.token.trim() || c.discord.webhook.trim())) {
+    const dc = c.discord;
+    if (dc.token.trim())
+      tools.push({
+        source: "discord",
+        capability: null,
+        spec: { name: "discord_list_servers", description: "List the Discord servers the user is in.", parameters: obj({}) },
+        summary: () => "Discord: list servers",
+        run: async (_a, sig) => ok(await ws.discordServers(dc, sig)),
+      });
+    if (dc.webhook.trim())
+      tools.push({
+        source: "discord",
+        capability: "workspace_write",
+        perCall: true,
+        spec: {
+          name: "discord_post_message",
+          description: `Post a message to the Discord channel chosen when Discord was connected${dc.webhookName ? ` (#${dc.webhookName})` : ""}. Always asks the user first.`,
+          parameters: obj({ content: str("Message text, up to 2000 characters.") }, ["content"]),
+          writes: true,
+        },
+        summary: (a) => `Discord: post to ${dc.webhookName ? `#${dc.webhookName}` : "the channel"}\n\n${s(a, "content").slice(0, 600)}`,
+        run: async (a, sig) => ok(await ws.discordPost(dc, s(a, "content"), sig)),
+      });
+    tools.filter((t) => t.source === "discord").forEach((t) => used.add(t.spec.name));
   }
 
   /* ---------- remote MCP servers ---------- */
@@ -540,6 +653,9 @@ export function connectorPrompt(ctx: RegistryContext, tools: ConnectorTool[]): s
   if (tools.some((t) => t.source === "github")) lines.push(`- GitHub${c.github.login ? ` as ${c.github.login}` : ""}${c.github.defaultRepo ? ` · default repo ${c.github.defaultRepo}` : ""}. To change code: create_branch → commit_files → create_pull_request.`);
   if (tools.some((t) => t.source === "google"))
     lines.push(`- Google${c.google.email ? ` (${c.google.email})` : ""}: ${[c.google.gmail && "Gmail (search/read/draft; sending always asks)", c.google.drive && "Drive (search/read/create)"].filter(Boolean).join(", ")}. Draft rather than send unless told to send.`);
+  if (tools.some((t) => t.source === "notion")) lines.push(`- Notion${c.notion.workspace ? ` (${c.notion.workspace})` : ""}: search, read and create pages it was given access to.`);
+  if (tools.some((t) => t.source === "linear")) lines.push(`- Linear${c.linear.account ? ` (${c.linear.account})` : ""}: list teams and issues, create issues.`);
+  if (tools.some((t) => t.source === "discord")) lines.push(`- Discord${c.discord.account ? ` as ${c.discord.account}` : ""}${c.discord.webhookName ? `: can post to #${c.discord.webhookName}` : ""}. Posting always asks.`);
   if (tools.some((t) => t.source === "supabase")) lines.push(`- Supabase project ${c.supabase.url.replace(/^https:\/\//, "")}. Inspect with list_tables/query_table before mutating.`);
   for (const m of c.mcp.filter((x) => x.enabled && x.tools?.length)) lines.push(`- MCP server “${m.name}”: ${m.tools!.length} tools (prefixed mcp_${slug(m.name)}_).`);
   if (tools.some((t) => t.source === "bridge"))

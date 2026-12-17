@@ -678,13 +678,43 @@ iframe.mod-frame {
 :root[data-mode="light"] {
   --pop-rim: rgb(30 41 59 / 0.22);
 }
+/* v7.7: every popover, dropdown and dialog is real Liquid Glass: the active theme's panel color,
+   translucent, over a strong blur of whatever is behind it */
+:root {
+  --pop-filter: blur(24px) saturate(160%);
+}
 .pop-panel.glass,
 :root[data-glass="on"] .pop-panel.glass {
   background-color: color-mix(in srgb, var(--color-panel) var(--pop-fill, 90%), transparent);
-  -webkit-backdrop-filter: var(--glass-filter);
-  backdrop-filter: var(--glass-filter);
+  -webkit-backdrop-filter: var(--pop-filter);
+  backdrop-filter: var(--pop-filter);
   border: 1px solid var(--pop-rim);
   border-radius: 14px;
+}
+:root[data-glass="on"] .modal-panel {
+  background-color: color-mix(in srgb, var(--color-panel) calc(var(--pop-fill, 82%) + 6%), transparent);
+  -webkit-backdrop-filter: var(--pop-filter);
+  backdrop-filter: var(--pop-filter);
+}
+/* A container that blurs (the message box, the sidebar) is a "backdrop root": popovers inside
+   it could only blur the container itself and came out flat gray. Its own blur lives on a
+   pseudo-element instead, so the menus inside see, and blur, the page. */
+:root[data-glass="on"] .composer.glass,
+:root[data-glass="on"]:is([data-theme="sunset"], [data-theme="cyber"], [data-theme="forest"], [data-theme="ocean"], [data-theme="night"], [data-theme="aurora"], [data-theme="custom"]) .sidebar.bg-surface:not(.glass) {
+  isolation: isolate;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+:root[data-glass="on"] .composer.glass::after,
+:root[data-glass="on"]:is([data-theme="sunset"], [data-theme="cyber"], [data-theme="forest"], [data-theme="ocean"], [data-theme="night"], [data-theme="aurora"], [data-theme="custom"]) .sidebar.bg-surface:not(.glass)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
 }
 .pop-panel [data-active="true"] {
   background: var(--color-hover);
@@ -1330,11 +1360,9 @@ body.is-resizing iframe {
 .slash-item[aria-selected="true"] {
   background: var(--color-hover);
 }
-/* popovers rendered inside the (backdrop-filtered) composer can't blur the page behind it,
-   so they need a near-solid surface to stay legible */
-.composer .pop-panel,
+/* popovers above the message box: a touch more fill, as chat text sits right behind them */
 :root[data-glass="on"] .composer .pop-panel.glass {
-  background-color: color-mix(in srgb, var(--color-panel) 97%, transparent);
+  background-color: color-mix(in srgb, var(--color-panel) calc(var(--pop-fill, 82%) + 6%), transparent);
 }
 
 /* ============================================================
@@ -1590,33 +1618,55 @@ body.is-resizing iframe {
 /* the ordinary levels: one calm blue, no motion */
 .effort-fill {
   background: var(--effort-blue);
-  transition: width 0.16s ease-out;
+  transition: width 0.25s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .effort-fill.is-auto {
   opacity: 0.45;
 }
+.effort-track-hit {
+  touch-action: none;
+  user-select: none;
+}
 .effort-tick {
+  position: absolute;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  transform: translate(-50%, -50%);
   background: color-mix(in srgb, var(--color-fg) 30%, transparent);
   pointer-events: none;
 }
 .effort-tick.is-on {
   background: color-mix(in srgb, #fff 70%, transparent);
 }
-/* white on dark themes, black on light ones */
+/* white on dark themes, black on light ones; locked to the track's centre line (one transform,
+   never mixed with Tailwind's translate property) */
 .effort-knob {
+  position: absolute;
+  top: 50%;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  transform: translate(-50%, -50%);
   background: var(--color-fg);
   box-shadow:
     0 0 0 3px color-mix(in srgb, var(--color-bg) 70%, transparent),
-    0 1px 4px rgb(0 0 0 / 0.35);
-  transition: left 0.16s ease-out, transform 0.12s;
+    0 2px 6px rgb(0 0 0 / 0.35);
+  /* the glide onto the nearest level after release */
+  transition: left 0.25s cubic-bezier(0.22, 1, 0.36, 1), transform 0.12s;
   pointer-events: none;
+}
+.effort-track-hit[data-dragging] .effort-knob,
+.effort-track-hit[data-dragging] .effort-fill {
+  transition: none;
 }
 .effort-knob.is-auto {
   background: transparent;
   box-shadow: inset 0 0 0 2px var(--color-fg);
 }
-.effort-track-hit:active .effort-knob {
-  transform: translate(-50%, -50%) scale(1.15);
+.effort-track-hit[data-dragging] .effort-knob {
+  transform: translate(-50%, -50%) scale(1.12);
 }
 .effort-track-hit:focus-visible .effort-track {
   outline: 2px solid var(--color-fg);
@@ -1681,14 +1731,21 @@ body.is-resizing iframe {
 .effort-pill-persistent .ctl-icon {
   color: var(--persist-text) !important;
 }
-/* one crisp 0.75 s purple outline around the menu as Persistent takes over */
-.effort-pulse::after {
+/* Persistent: one crisp 0.75 s purple outline as it takes over, then a soft living glow for
+   as long as Persistent stays selected */
+.effort-glow::after {
   content: "";
   position: absolute;
   inset: 0;
   border-radius: inherit;
   pointer-events: none;
-  animation: effort-pulse 0.75s ease-out both;
+  animation:
+    effort-pulse 0.75s ease-out both,
+    effort-breathe 2.8s ease-in-out 0.75s infinite;
+}
+@keyframes effort-breathe {
+  0%, 100% { box-shadow: 0 0 10px 0 rgb(168 85 247 / 0.18), inset 0 0 0 1px rgb(168 85 247 / 0.45); }
+  50% { box-shadow: 0 0 16px 1px rgb(168 85 247 / 0.32), inset 0 0 0 1px rgb(192 132 252 / 0.75); }
 }
 @keyframes effort-pulse {
   0% { box-shadow: 0 0 0 0 rgb(168 85 247 / 0), inset 0 0 0 1px rgb(168 85 247 / 0); }
@@ -1728,5 +1785,9 @@ body.is-resizing iframe {
 @media (prefers-reduced-motion: reduce) {
   :root:not([data-motion="full"]) :is(.effort-purple, .effort-bubbles, .persist-dot) {
     animation: none !important;
+  }
+  :root:not([data-motion="full"]) .effort-glow::after {
+    animation: none !important;
+    box-shadow: 0 0 12px 0 rgb(168 85 247 / 0.25), inset 0 0 0 1px rgb(192 132 252 / 0.6);
   }
 }

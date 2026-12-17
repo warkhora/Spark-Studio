@@ -32,6 +32,7 @@ import { useStore } from "./state/store";
 import { startCowork } from "./state/cowork";
 import { initGhosthand } from "./state/ghostControl";
 import { initOverlayHost } from "./state/overlayHost";
+import { initOAuth } from "./state/oauth";
 import { MissionControl } from "./ui/mission/MissionControl";
 import { ResumeCard } from "./ui/ResumeCard";
 import { openMission, useMission } from "./state/mission";
@@ -55,6 +56,7 @@ export default function App() {
   // Ghosthand: the HUD, Esc Esc and the voice hotkey reach the page from here
   useEffect(initGhosthand, []);
   useEffect(initOverlayHost, []);
+  useEffect(initOAuth, []);
 
   // Local Bridge status pill: poll while enabled (cheap GET /info on 127.0.0.1)
   const bridgeOn = useStore((s) => s.settings.connectors.bridge.enabled && !!s.settings.connectors.bridge.token.trim());

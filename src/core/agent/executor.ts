@@ -44,6 +44,7 @@ export const CAPABILITY_LABEL: Record<Capability, string> = {
   local_system: "Local Bridge: run terminal commands & access files on this computer",
   email_send: "Gmail: send email from your account",
   drive_write: "Google Drive: create files",
+  workspace_write: "Notion, Linear & Discord: create pages and issues, post messages",
   browser: "AI browser: click and type on websites",
   send_messages: "Ghosthand: send emails or messages from apps on this computer",
   system_settings: "Ghosthand: change system settings",

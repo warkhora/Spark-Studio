@@ -502,6 +502,7 @@ const PERM_HINT: Record<Capability, string> = {
   local_system: "Local Bridge: run_local_command, local file reads/writes, local MCP servers. Ghosthand: commands typed into a terminal, Run (Win+R) and programs it starts. Asked on every call while set to Ask.",
   email_send: "gmail_send_email. Asked on every call while set to Ask (drafts never ask).",
   drive_write: "gdrive_create_file.",
+  workspace_write: "notion_create_page, linear_create_issue and discord_post_message (Discord asks on every call).",
   browser: "Asked once for each website and task. Passwords, codes and card numbers are never typed by Spark, and pages on this computer (localhost) never ask.",
   send_messages: "Ghosthand clicking Send, Reply or Post, or pressing Enter to send, in mail and chat apps. Asked on every call while set to Ask.",
   system_settings: "Ghosthand changing Windows Settings, Control Panel, the registry or other system tools. Asked on every call while set to Ask.",

@@ -17,7 +17,7 @@
    • Folder sync only reaches folders picked in a native dialog.
    ============================================================ */
 
-const { app, BrowserWindow, Menu, Notification, Tray, dialog, ipcMain, nativeImage, net, powerSaveBlocker, protocol, session, shell } = require("electron");
+const { app, BrowserWindow, Menu, Notification, Tray, dialog, ipcMain, nativeImage, net, powerSaveBlocker, protocol, safeStorage, session, shell } = require("electron");
 const { randomBytes } = require("node:crypto");
 const { execFile } = require("node:child_process");
 const fs = require("node:fs");
@@ -31,6 +31,7 @@ const { createUpdates } = require("./update.cjs");
 const { createBrowser } = require("./browser.cjs");
 const { createSessions } = require("./sessions.cjs");
 const { googleSignIn } = require("./google.cjs");
+const { createOAuth, SCHEME: OAUTH_SCHEME } = require("./oauth.cjs");
 const { createImap } = require("./imap.cjs");
 const { accountSignIn, cancelAccountSignIn } = require("./account.cjs");
 const { createGhosthand } = require("./ghosthand.cjs");
@@ -551,6 +552,20 @@ function setupIpc() {
   handle("imap:forget", (c) => imap.forget(c));
   handle("imap:saved", (c) => imap.saved(c));
 
+  /* 1-click connectors (v7.7): sign in in the browser, tokens kept encrypted here */
+  const ok = async (fn) => {
+    try {
+      return { ok: true, data: await fn() };
+    } catch (e) {
+      return { ok: false, error: e.message, code: e.code || "" };
+    }
+  };
+  handle("oauth:providers", () => ok(() => oauth().providers()));
+  handle("oauth:connect", (provider, opts) => ok(() => oauth().connect(String(provider), opts && typeof opts === "object" ? opts : {})));
+  handle("oauth:token", (provider) => ok(() => oauth().token(String(provider))));
+  handle("oauth:all", () => ok(() => oauth().all()));
+  handle("oauth:disconnect", (provider) => ok(() => oauth().disconnect(String(provider))));
+
   handle("google", async (opts) => {
     try {
       return { ok: true, data: await googleSignIn(opts, (u) => shell.openExternal(u)) };
@@ -677,15 +692,37 @@ if (process.platform === "linux") {
   });
 }
 
+/* the connectors' sign-in service; made once the app is ready (safeStorage needs it) */
+let oauthApi = null;
+function oauth() {
+  if (!oauthApi) oauthApi = createOAuth({ app, safeStorage, shell, web: WEB, send: (ev) => win?.webContents.send("oauth:event", ev) });
+  return oauthApi;
+}
+/** sparkstudio://oauth/callback: the fallback way back from a sign-in when the fixed ports are taken */
+function openSchemeUrl(url) {
+  if (typeof url === "string" && url.startsWith(`${OAUTH_SCHEME}://`) && app.isReady()) oauth().handleUrl(url);
+}
+if (process.defaultApp && process.argv.length >= 2) app.setAsDefaultProtocolClient(OAUTH_SCHEME, process.execPath, [path.resolve(process.argv[1])]);
+else app.setAsDefaultProtocolClient(OAUTH_SCHEME);
+app.on("open-url", (e, url) => {
+  e.preventDefault();
+  openSchemeUrl(url);
+});
+
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on("second-instance", showWindow);
+  app.on("second-instance", (_e, argv) => {
+    const url = (argv || []).find((a) => typeof a === "string" && a.startsWith(`${OAUTH_SCHEME}://`));
+    if (url) openSchemeUrl(url);
+    showWindow();
+  });
   app.on("before-quit", () => {
     quitting = true;
   });
   app.on("will-quit", () => {
     ghosthand.dispose();
     overlay.dispose();
+    oauthApi?.dispose();
     bridge?.stop();
   });
   app.on("window-all-closed", () => {
@@ -708,6 +745,8 @@ else {
     trayMenu();
     setTimeout(() => prefs.overlay && overlay.prewarm(), 2500);
     void cli.refresh();
+    // connected accounts: refresh tokens that came due while the app was closed
+    oauth();
     updates.start();
     await started;
   });

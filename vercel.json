@@ -17,6 +17,9 @@
     },
     "api/mcp-proxy.ts": {
       "maxDuration": 120
+    },
+    "api/oauth/exchange.ts": {
+      "maxDuration": 30
     }
   },
   "headers": [

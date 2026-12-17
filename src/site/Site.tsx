@@ -12,6 +12,7 @@ import { DownloadLink, DownloadPanel, DownloadProvider, InstallSteps, OS, REPO, 
 import { Market } from "./Market";
 import { Mission } from "./Mission";
 import { Persistent } from "./Persistent";
+import { Connect } from "./Connect";
 import { Showcase } from "./Showcase";
 import { Ghost } from "./Ghost";
 import { Overlay } from "./Overlay";
@@ -31,6 +32,7 @@ export function Site() {
         <MoveBanner />
         <Hero />
         <Showcase />
+        <Connect />
         <Persistent />
         <Mission />
         <Overlay />
@@ -56,7 +58,7 @@ export function Site() {
 
 const LINKS = [
   ["#modes", "Modes"],
-  ["#persistent", "7.6"],
+  ["#connect", "7.7"],
   ["#suite", "Suite"],
   ["#builder", "Builder"],
   ["#browser", "Browser"],
@@ -168,9 +170,9 @@ function Hero() {
   return (
     <section className="site-wrap grid items-end gap-x-16 gap-y-12 pb-20 pt-14 sm:pt-20 lg:grid-cols-[1.35fr_1fr]">
       <div>
-        <a href="#persistent" className="site-new mb-7 inline-flex items-center gap-2.5 rounded-full border border-line-strong py-1.5 pl-1.5 pr-4 text-[14px] text-muted transition-colors hover:text-fg">
-          <span className="rounded-full bg-fg px-2.5 py-0.5 text-[12.5px] font-semibold text-bg">v7.6</span>
-          Persistent Mode, Purple Wave Effort Slider & Stress-Test Tool
+        <a href="#connect" className="site-new mb-7 inline-flex items-center gap-2.5 rounded-full border border-line-strong py-1.5 pl-1.5 pr-4 text-[14px] text-muted transition-colors hover:text-fg">
+          <span className="rounded-full bg-fg px-2.5 py-0.5 text-[12.5px] font-semibold text-bg">v7.7</span>
+          Liquid Glass Fixes, Effort Slider Overhaul & 1-Click OAuth Connectors
         </a>
         <h1 className="site-h1">The AI workspace you own</h1>
         <p className="mt-7 max-w-[46ch] text-[19px] leading-[1.55] text-muted">

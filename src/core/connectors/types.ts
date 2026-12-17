@@ -26,8 +26,13 @@ export interface McpServerConfig {
   lastError?: string;
 }
 
+/** v7.7: how a connector got its token. "oauth": 1-click sign-in (desktop); the token is kept
+    encrypted by the app, refreshed in the background, and never written to settings storage */
+export type TokenSource = "oauth" | "manual";
+
 export interface GithubConfig {
   enabled: boolean;
+  via?: TokenSource;
   token: string;
   /** optional default "owner/repo" */
   defaultRepo: string;
@@ -45,6 +50,11 @@ export interface SupabaseConfig {
 
 export interface GoogleConfig {
   enabled: boolean;
+  via?: TokenSource;
+  /** the scopes granted (1-click sign-in); undefined for pasted tokens */
+  scope?: string;
+  /** 1-click sign-in asks for the full Gmail and Drive scopes (works in Google Cloud Testing mode) */
+  fullAccess?: boolean;
   /** OAuth 2.0 Client ID for Sign in with Google (type "Desktop app" in the desktop app, else "Web application") */
   clientId: string;
   /** desktop app only: the secret that belongs to a "Desktop app" OAuth client */
@@ -57,6 +67,33 @@ export interface GoogleConfig {
   email?: string;
   gmail: boolean;
   drive: boolean;
+}
+
+/** Notion, Linear, Discord (v7.7): 1-click sign-in, or a token pasted under Advanced */
+export interface NotionConfig {
+  enabled: boolean;
+  via?: TokenSource;
+  /** OAuth access token or an internal integration secret */
+  token: string;
+  workspace?: string;
+}
+export interface LinearConfig {
+  enabled: boolean;
+  via?: TokenSource;
+  /** OAuth access token or a personal API key */
+  token: string;
+  expiresAt?: number;
+  account?: string;
+}
+export interface DiscordConfig {
+  enabled: boolean;
+  via?: TokenSource;
+  token: string;
+  expiresAt?: number;
+  account?: string;
+  /** the channel webhook chosen during sign-in (or pasted): where discord_post_message posts */
+  webhook: string;
+  webhookName?: string;
 }
 
 /** a stdio MCP server launched by the Local Bridge on the user's machine */
@@ -83,6 +120,9 @@ export interface ConnectorSettings {
   github: GithubConfig;
   supabase: SupabaseConfig;
   google: GoogleConfig;
+  notion: NotionConfig;
+  linear: LinearConfig;
+  discord: DiscordConfig;
   bridge: BridgeConfig;
 }
 
@@ -96,6 +136,9 @@ export const DEFAULT_CONNECTORS: ConnectorSettings = {
   github: { enabled: false, token: "", defaultRepo: "" },
   supabase: { enabled: false, url: "", key: "", sqlFunction: "exec_sql" },
   google: { enabled: false, clientId: "", accessToken: "", gmail: true, drive: true },
+  notion: { enabled: false, token: "" },
+  linear: { enabled: false, token: "" },
+  discord: { enabled: false, token: "", webhook: "" },
   bridge: { enabled: isDesktop, url: BRIDGE_DEFAULT_URL, token: isDesktop ? BUILTIN_BRIDGE_TOKEN : "", mcpServers: [] },
 };
 
@@ -106,6 +149,9 @@ export function normalizeConnectors(raw: Partial<ConnectorSettings> | undefined)
     github: { ...DEFAULT_CONNECTORS.github, ...(r.github ?? {}) },
     supabase: { ...DEFAULT_CONNECTORS.supabase, ...(r.supabase ?? {}) },
     google: { ...DEFAULT_CONNECTORS.google, ...(r.google ?? {}) },
+    notion: { ...DEFAULT_CONNECTORS.notion, ...(r.notion ?? {}) },
+    linear: { ...DEFAULT_CONNECTORS.linear, ...(r.linear ?? {}) },
+    discord: { ...DEFAULT_CONNECTORS.discord, ...(r.discord ?? {}) },
     bridge: {
       ...DEFAULT_CONNECTORS.bridge,
       ...(r.bridge ?? {}),
@@ -123,3 +169,15 @@ export interface BridgeStatus {
   cwd?: string;
   error?: string;
 }
+
+/** what is saved to disk: tokens from 1-click sign-in stay with the app's encrypted store */
+export function withoutOAuthTokens(c: ConnectorSettings): ConnectorSettings {
+  let out = c;
+  if (c.github.via === "oauth") out = { ...out, github: { ...out.github, token: "" } };
+  if (c.google.via === "oauth") out = { ...out, google: { ...out.google, accessToken: "" } };
+  if (c.notion.via === "oauth") out = { ...out, notion: { ...out.notion, token: "" } };
+  if (c.linear.via === "oauth") out = { ...out, linear: { ...out.linear, token: "" } };
+  if (c.discord.via === "oauth") out = { ...out, discord: { ...out.discord, token: "", webhook: "" } };
+  return out;
+}
+

@@ -79,6 +79,14 @@ if (init) {
       },
     },
 
+    oauth: {
+      providers: () => ipcRenderer.invoke("oauth:providers"),
+      connect: (provider, opts) => ipcRenderer.invoke("oauth:connect", provider, opts),
+      token: (provider) => ipcRenderer.invoke("oauth:token", provider),
+      all: () => ipcRenderer.invoke("oauth:all"),
+      disconnect: (provider) => ipcRenderer.invoke("oauth:disconnect", provider),
+      onEvent: (cb) => void ipcRenderer.on("oauth:event", (_e, ev) => cb(ev)),
+    },
     ghosthand: {
       arm: (opts) => ipcRenderer.invoke("ghosthand:arm", opts),
       disarm: () => ipcRenderer.invoke("ghosthand:disarm"),

@@ -150,6 +150,30 @@ export interface SparkDesktop {
   /** Ghosthand (v7.2): the agent on this computer's mouse and keyboard. Older apps don't have it */
   ghosthand?: GhosthandBridge;
   overlay?: OverlayHostBridge;
+  /** v7.7: 1-click connectors */
+  oauth?: OAuthBridge;
+}
+
+export type OAuthProviderId = "github" | "google" | "notion" | "discord" | "linear";
+export interface OAuthGrant {
+  provider: OAuthProviderId;
+  accessToken: string;
+  /** ms epoch; 0 when the token doesn't expire */
+  expiresAt: number;
+  account: string;
+  scope: string;
+  refreshable: boolean;
+  extra: Record<string, string>;
+}
+type OAuthResult<T> = { ok: true; data: T } | { ok: false; error: string; code?: string };
+/** sign in with the provider in the browser; tokens stay encrypted in the main process */
+export interface OAuthBridge {
+  providers(): Promise<OAuthResult<{ id: OAuthProviderId; name: string; available: boolean; connected: boolean }[]>>;
+  connect(provider: OAuthProviderId, opts?: { scopes?: string[] }): Promise<OAuthResult<OAuthGrant>>;
+  token(provider: OAuthProviderId): Promise<OAuthResult<OAuthGrant | null>>;
+  all(): Promise<OAuthResult<OAuthGrant[]>>;
+  disconnect(provider: OAuthProviderId): Promise<OAuthResult<void>>;
+  onEvent(cb: (ev: ({ type: "token" } & OAuthGrant) | { type: "expired"; provider: OAuthProviderId; error: string }) => void): void;
 }
 
 /** the app page's half of the Spark Overlay (electron/overlay.cjs) */

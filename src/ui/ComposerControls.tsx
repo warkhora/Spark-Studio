@@ -245,18 +245,22 @@ export function SubagentsToggle() {
     return () => window.clearTimeout(t);
   }, [told]);
   if (session.mode === "chat") return null;
-  const on = !!session.subagents;
+  const locked = !!session.persist?.on && !session.buddy && !session.partner;
+  const on = locked || !!session.subagents;
   return (
     <div className="ctl-extra relative" ref={ref}>
     <button
       type="button"
       disabled={running}
+      // aria-disabled, not disabled: the tooltip still shows
+      aria-disabled={locked || undefined}
       aria-pressed={on}
       data-on={on}
-      onClick={() => (set(!on), setTold(!on))}
-      className={cx(pillCls(), "search-toggle")}
-      aria-label="Subagents"
-      title={on ? "Subagents on: big tasks are split between several agents working at once" : "Subagents off: click to let big tasks be split between several agents"}
+      data-locked={locked || undefined}
+      onClick={() => !locked && (set(!on), setTold(!on))}
+      className={cx(pillCls(), "search-toggle", locked && "cursor-not-allowed")}
+      aria-label={locked ? "Subagents, required while Persistent Mode is active" : "Subagents"}
+      title={locked ? "Required while Persistent Mode is active" : on ? "Subagents on: big tasks are split between several agents working at once" : "Subagents off: click to let big tasks be split between several agents"}
     >
       <IconUsers size={15} className="ctl-icon" />
       <span className="ctl-label">Subagents</span>

@@ -386,7 +386,8 @@ ${pending.text}`));
                   <MenuItem
                     icon={<IconUsers size={15} />}
                     label="Subagents"
-                    hint={session.subagents ? "On: big tasks are split" : "Off"}
+                    hint={session.persist?.on ? "Required while Persistent Mode is active" : session.subagents ? "On: big tasks are split" : "Off"}
+                    disabled={!!session.persist?.on}
                     onClick={() => {
                       useStore.getState().setSubagents(!session.subagents);
                       setMenu(false);
@@ -448,9 +449,9 @@ ${pending.text}`));
   );
 }
 
-function MenuItem({ icon, label, hint, onClick }: { icon: React.ReactNode; label: string; hint: string; onClick: () => void }) {
+function MenuItem({ icon, label, hint, onClick, disabled }: { icon: React.ReactNode; label: string; hint: string; onClick: () => void; disabled?: boolean }) {
   return (
-    <button onClick={onClick} className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-hover">
+    <button onClick={disabled ? undefined : onClick} aria-disabled={disabled || undefined} title={disabled ? hint : undefined} className={cx("flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left", disabled ? "cursor-not-allowed opacity-60" : "hover:bg-hover")}>
       <span className="text-muted">{icon}</span>
       <span className="min-w-0">
         <span className="block text-[13px]">{label}</span>

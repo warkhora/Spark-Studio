@@ -88,6 +88,8 @@ export type CapabilityId =
   | "local_system"
   | "email_send"
   | "drive_write"
+  // Notion, Linear, Discord (v7.7)
+  | "workspace_write"
   | "browser"
   // Ghosthand (v7.2)
   | "send_messages"

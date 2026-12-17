@@ -27,7 +27,7 @@ const api = (window as unknown as { sparkOverlay?: OverlayBridge }).sparkOverlay
 const MARGIN = 26;
 const RADIUS = 38;
 const LINE_H = 26;
-const EFFORT_LABEL: Record<string, string> = { auto: "Auto effort", none: "No thinking", minimal: "Minimal", low: "Low effort", medium: "Medium effort", high: "High effort", xhigh: "X-High effort", max: "Max effort" };
+const EFFORT_LABEL: Record<string, string> = { auto: "Auto effort", none: "No thinking", minimal: "Minimal", low: "Low effort", medium: "Medium effort", high: "High effort", xhigh: "Extra High effort", max: "Max effort" };
 
 const uid = () => Math.random().toString(36).slice(2, 12);
 const time = () => new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
@@ -95,9 +95,11 @@ function Sweep({ colors }: { colors: string[] }) {
   let len = 12;
   if (size) {
     const r = Math.min(RADIUS, size.w / 2, size.h / 2);
-    const perimeter = 2 * (size.w + size.h) - (8 - 2 * Math.PI) * r;
+    const perimeter = 2 * (size.w + size.h) - 4 * (2 - SQUIRCLE_ARC) * r;
     if (perimeter > 0) len = Math.min(40, (100 * 0.25 * Math.max(size.w, size.h)) / perimeter);
   }
+  const d = size ? squirclePath(size.w, size.h) : "";
+  const start = size ? { x: 1, y: Math.min(RADIUS, size.w / 2, size.h / 2) } : { x: 0, y: 0 };
   return (
     <svg ref={ref} className="sweep" aria-hidden="true">
       <defs>
@@ -113,34 +115,66 @@ function Sweep({ colors }: { colors: string[] }) {
             <feMergeNode in="SourceGraphic" />
           </feMerge>
         </filter>
+        {/* the start (and end) point: the beam grows out of it and dissolves into it, tip first */}
+        <radialGradient id="beam-origin-fade">
+          <stop offset="0" stopColor="#000" />
+          <stop offset="0.35" stopColor="#000" />
+          <stop offset="1" stopColor="#fff" />
+        </radialGradient>
+        <mask id="beam-mask" maskUnits="userSpaceOnUse" x="-20" y="-20" width={(size?.w ?? 0) + 40} height={(size?.h ?? 0) + 40}>
+          <rect x="-20" y="-20" width={(size?.w ?? 0) + 40} height={(size?.h ?? 0) + 40} fill="#fff" />
+          <circle cx={start.x} cy={start.y} r="30" fill="url(#beam-origin-fade)" />
+        </mask>
       </defs>
       {size && (
-        <g filter="url(#beam-glow)">
-          {/* the path starts at the top-left corner and runs clockwise; only the beam is drawn, nothing behind it */}
-          <path className="beam" d={roundedPath(size.w, size.h)} pathLength={100} stroke="url(#beam)" strokeDasharray={`${len} ${100 - len}`} />
+        <g filter="url(#beam-glow)" mask="url(#beam-mask)">
+          {/* constant speed, once round from the top-left; layered dashes of falling length taper
+              the head and the tail, and nothing is drawn past the start point, so at the end the
+              beam dissolves into it from the tip backward */}
+          {Array.from({ length: BEAM_LAYERS }, (_, i) => {
+            const li = len * (1 - i / BEAM_LAYERS);
+            return (
+              <path
+                key={i}
+                className="beam"
+                d={d}
+                pathLength={100}
+                stroke="url(#beam)"
+                strokeDasharray={`${li.toFixed(3)} 400`}
+                style={{ ["--from" as string]: ((len + li) / 2).toFixed(3), ["--to" as string]: (-(100 + (len - li) / 2)).toFixed(3) }}
+              />
+            );
+          })}
         </g>
       )}
     </svg>
   );
 }
 
-/** the glass's outline as a path that starts at the top-left corner (where the corner's curve begins) */
-function roundedPath(w: number, h: number): string {
+const BEAM_LAYERS = 8;
+/** a CSS squircle corner (superellipse, exponent 4) as one cubic: control points at 0.91 r */
+const SQUIRCLE_K = 0.91;
+/** that corner's length over r (a quarter circle's is π/2) */
+const SQUIRCLE_ARC = 1.754;
+
+/** the glass's outline, squircle corners like the glass itself, starting at the top-left */
+function squirclePath(w: number, h: number): string {
   const i = 1; // half the stroke, inside the edge
   const r = Math.max(0, Math.min(RADIUS, w / 2, h / 2) - i);
+  const k = r * SQUIRCLE_K;
   const L = i;
   const T = i;
   const R = w - i;
   const B = h - i;
   return [
     `M ${L} ${T + r}`,
-    `A ${r} ${r} 0 0 1 ${L + r} ${T}`,
+    `C ${L} ${T + r - k} ${L + r - k} ${T} ${L + r} ${T}`,
     `H ${R - r}`,
-    `A ${r} ${r} 0 0 1 ${R} ${T + r}`,
+    `C ${R - r + k} ${T} ${R} ${T + r - k} ${R} ${T + r}`,
     `V ${B - r}`,
-    `A ${r} ${r} 0 0 1 ${R - r} ${B}`,
+    `C ${R} ${B - r + k} ${R - r + k} ${B} ${R - r} ${B}`,
     `H ${L + r}`,
-    `A ${r} ${r} 0 0 1 ${L} ${B - r}`,
+    `C ${L + r - k} ${B} ${L} ${B - r + k} ${L} ${B - r}`,
     "Z",
   ].join(" ");
 }

@@ -1,7 +1,7 @@
 {
   "name": "spark-studio",
   "private": true,
-  "version": "7.6.0",
+  "version": "7.7.0",
   "type": "module",
   "bin": {
     "spark": "./packages/spark-cli/bin/spark.js"
@@ -62,6 +62,14 @@
     "appId": "ai.sparkstudio.desktop",
     "productName": "Spark Studio",
     "copyright": "Spark Studio",
+    "protocols": [
+      {
+        "name": "Spark Studio",
+        "schemes": [
+          "sparkstudio"
+        ]
+      }
+    ],
     "directories": {
       "output": "release",
       "buildResources": "build"

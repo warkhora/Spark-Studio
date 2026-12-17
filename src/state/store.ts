@@ -123,6 +123,8 @@ import { COWORK_TOOLS } from "@/core/cowork/toolNames";
 import { buddyPlace, totalCost } from "@/core/lifetime";
 import { allOf, recordUse, seedLifetime, useLifetime } from "./lifetime";
 import { KEYS, load, remove, save } from "./persist";
+import { freshenOAuth } from "./oauth";
+import { withoutOAuthTokens } from "@/core/connectors/types";
 import { setProfileFlush } from "./profiles";
 import { modHistory } from "./mods";
 import { isModFiles } from "@/core/mods/mod";
@@ -464,6 +466,7 @@ const DEFAULT_SETTINGS: Settings = {
     local_system: "ask",
     email_send: "ask",
     drive_write: "ask",
+    workspace_write: "ask",
     browser: "ask",
     send_messages: "ask",
     system_settings: "ask",
@@ -631,6 +634,10 @@ function scopeConnectors(c: ConnectorSettings, b: BuddyConfig): ConnectorSetting
     github: { ...c.github, enabled: c.github.enabled && sc.github },
     google: { ...c.google, enabled: c.google.enabled && sc.google },
     supabase: { ...c.supabase, enabled: c.supabase.enabled && sc.supabase },
+    // Notion, Linear and Discord aren't in a SparkBuddy's scope yet: off for buddies
+    notion: { ...c.notion, enabled: false },
+    linear: { ...c.linear, enabled: false },
+    discord: { ...c.discord, enabled: false },
     mcp: sc.mcp ? c.mcp : [],
     bridge: { ...c.bridge, enabled: c.bridge.enabled && sc.bridge },
   };
@@ -1060,7 +1067,10 @@ export const useStore = create<Store>()((set, get) => {
     const grantedThisPrompt = new Set<Capability>();
 
     // ---- connectors (GitHub, Supabase, remote MCP, Local Bridge) ----
-    const regCtx = { connectors: buddy ? scopeConnectors(st.settings.connectors, buddy) : st.settings.connectors, bridge: st.bridge, mode, folder: diskOwnedBy(sid) ? nativePath(getSyncRoot()) : null, onServer: (url: string) => useBuilder.getState().showServer(sid, url), onCommand: (id: string, command: string, cwd: string) => useTerminal.getState().follow(sid, id, command, cwd) };
+    // 1-click connectors: a token about to expire is refreshed before the run starts
+    await freshenOAuth().catch(() => undefined);
+    const liveConnectors = get().settings.connectors;
+    const regCtx = { connectors: buddy ? scopeConnectors(liveConnectors, buddy) : liveConnectors, bridge: st.bridge, mode, folder: diskOwnedBy(sid) ? nativePath(getSyncRoot()) : null, onServer: (url: string) => useBuilder.getState().showServer(sid, url), onCommand: (id: string, command: string, cwd: string) => useTerminal.getState().follow(sid, id, command, cwd) };
     const connList = buildConnectorTools(regCtx);
     const connectorTools = new Map<string, ConnectorTool>(connList.map((t) => [t.spec.name, t]));
 
@@ -2283,7 +2293,8 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
       purgeSessionData(id);
     },
     setMode: (mode) => patchSession(get().activeId, (s) => ({ ...s, mode })),
-    setSubagents: (on) => patchSession(get().activeId, (s) => ({ ...s, subagents: on })),
+    // Persistent Mode needs its subagents: they can't be switched off while it's selected
+    setSubagents: (on) => patchSession(get().activeId, (s) => (s.persist?.on && !on ? s : { ...s, subagents: on })),
     setTools: (names, on, sid) =>
       patchSession(sid ?? get().activeId, (s) => {
         const has = new Set(s.tools);
@@ -2374,7 +2385,7 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
       // Persistent Mode: the request, then improvement after improvement until Finish
       const persistOn = !!(session.persist?.on && solo);
       if (goalOn) patchSession(session.id, (x) => ({ ...x, goal: { ...g!, objective: text.slice(0, 600), pass: 1, status: "working", verdicts: [] } }));
-      if (persistOn) patchSession(session.id, (x) => ({ ...x, persist: { on: true, pass: 1, status: "working" } }));
+      if (persistOn) patchSession(session.id, (x) => ({ ...x, subagents: true, persist: { on: true, pass: 1, status: "working" } }));
       const extra = [goalOn ? goalBrief(g!, 1) : "", persistOn ? persistBrief(goalOn ? g!.check.trim() : undefined) : ""].filter(Boolean).join("\n\n");
       await dispatch(text, extra ? `${body}\n\n${extra}` : body, attachments);
     },
@@ -3248,7 +3259,8 @@ export function persistNow(): void {
     lastSaved.set(k, v);
     return true;
   };
-  if (changed(KEYS.settings, st.settings)) save(KEYS.settings, st.settings);
+  // tokens from 1-click sign-in stay in the app's encrypted store, never in saved settings
+  if (changed(KEYS.settings, st.settings)) save(KEYS.settings, { ...st.settings, connectors: withoutOAuthTokens(st.settings.connectors) });
   if (changed(KEYS.active, st.activeId)) save(KEYS.active, st.activeId);
   if (changed(KEYS.ledger, st.ledger)) save(KEYS.ledger, st.ledger);
   if (changed(KEYS.spend, st.spend)) save(KEYS.spend, st.spend);

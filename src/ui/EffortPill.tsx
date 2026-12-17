@@ -85,7 +85,7 @@ export function EffortPill() {
         <span className="ctl-label">{label}</span>
         <IconChevronDown size={11} className={cx("ctl-label", caretCls(open))} />
       </button>
-      <PopoverPanel open={open} role="dialog" className="bottom-9 left-0 w-[340px] p-0">
+      <PopoverPanel open={open} role="dialog" className="bottom-9 left-0 w-[min(500px,calc(100vw-24px))] p-0">
         <EffortSlider
           stops={stops}
           at={at}
@@ -122,36 +122,17 @@ function EffortSlider(props: {
 }) {
   const { stops, at, auto, persistent, onPick } = props;
   const track = useRef<HTMLDivElement>(null);
-  const dragging = useRef(false);
+  // while dragging: where the pointer is (0..1 along the stops), followed 1:1; null otherwise
+  const [drag, setDrag] = useState<number | null>(null);
   // the takeover: "wave" while the purple sweeps in, "settled" once it owns the track
   const [phase, setPhase] = useState<"blue" | "wave" | "settled">(persistent ? "settled" : "blue");
-  // the 0.75 s outline pulse: only once the purple has taken over, never during the wave
-  const [pulse, setPulse] = useState(0);
-  const [pulsing, setPulsing] = useState(false);
   const was = useRef(persistent);
-  const takeOver = () => {
-    setPhase("settled");
-    setPulse((n) => n + 1);
-    setPulsing(true);
-  };
 
   useEffect(() => {
-    if (persistent && !was.current) {
-      if (reduced()) takeOver();
-      else setPhase("wave");
-    }
-    if (!persistent) {
-      setPhase("blue");
-      setPulsing(false);
-    }
+    if (persistent && !was.current) setPhase(reduced() ? "settled" : "wave");
+    if (!persistent) setPhase("blue");
     was.current = persistent;
   }, [persistent]);
-
-  useEffect(() => {
-    if (!pulsing) return;
-    const t = window.setTimeout(() => setPulsing(false), 800);
-    return () => window.clearTimeout(t);
-  }, [pulsing, pulse]);
 
   // opened already on Persistent: no replay
   useEffect(() => {
@@ -159,24 +140,39 @@ function EffortSlider(props: {
   }, [props.open, persistent]);
 
   const n = stops.length;
-  const pct = (i: number) => (n <= 1 ? 100 : (i / (n - 1)) * 100);
-  const indexAt = (clientX: number) => {
+  // each stop sits in the middle of its own column, so the labels below never crowd
+  const pos = (f: number) => (n <= 1 ? 50 : ((f * (n - 1) + 0.5) / n) * 100);
+  const frac = (i: number) => (n <= 1 ? 1 : i / (n - 1));
+  const fracAt = (clientX: number) => {
     const r = track.current!.getBoundingClientRect();
-    const f = Math.max(0, Math.min(1, (clientX - r.left) / Math.max(1, r.width)));
-    return Math.round(f * (n - 1));
+    const a = r.left + r.width * (0.5 / n);
+    const b = r.right - r.width * (0.5 / n);
+    return Math.max(0, Math.min(1, (clientX - a) / Math.max(1, b - a)));
   };
+  const nearest = (f: number) => Math.round(f * (n - 1));
 
   const down = (e: RPointerEvent<HTMLDivElement>) => {
-    dragging.current = true;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    onPick(indexAt(e.clientX));
+    if (e.button !== 0) return;
+    e.preventDefault();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      /* a pointer that's already gone */
+    }
+    e.currentTarget.focus();
+    setDrag(fracAt(e.clientX));
   };
   const move = (e: RPointerEvent<HTMLDivElement>) => {
-    if (dragging.current) onPick(indexAt(e.clientX));
+    if (drag !== null) setDrag(fracAt(e.clientX));
   };
-  const up = () => {
-    dragging.current = false;
+  // only on release: snap to the nearest level (the knob glides there)
+  const up = (e: RPointerEvent<HTMLDivElement>) => {
+    if (drag === null) return;
+    const f = fracAt(e.clientX);
+    setDrag(null);
+    onPick(nearest(f));
   };
+  const cancel = () => setDrag(null);
   const key = (e: KeyboardEvent<HTMLDivElement>) => {
     const step = e.key === "ArrowRight" || e.key === "ArrowUp" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowDown" ? -1 : 0;
     if (step) {
@@ -188,18 +184,28 @@ function EffortSlider(props: {
 
   const name = (s: Stop) => (s === "persistent" ? "Persistent" : s === "default" ? "Default" : EFFORT_LABEL[s]);
   const top = stops.filter((s) => s !== "persistent" && s !== "default").slice(-1)[0];
-  const current = persistent ? "Persistent" : auto ? `Auto · model default${props.defaultHint ? ` (${props.defaultHint})` : ""}` : name(stops[at]);
+  const live = drag !== null ? nearest(drag) : at;
+  const current =
+    drag !== null
+      ? name(stops[live])
+      : persistent
+        ? "Persistent"
+        : auto
+          ? `Auto · model default${props.defaultHint ? ` (${props.defaultHint})` : ""}`
+          : name(stops[at]);
+  const f = drag ?? frac(at);
+  const purple = phase !== "blue" && drag === null;
 
   return (
-    <div key={pulse} className={cx("effort-frame relative rounded-[inherit] px-4 pb-3.5 pt-3", pulsing && persistent && "effort-pulse")}>
+    <div className={cx("effort-frame relative rounded-[inherit] px-5 pb-4 pt-3.5", persistent && phase === "settled" && "effort-glow")}>
       <div className="flex items-baseline gap-2">
-        <span className="text-[11px] text-faint">Reasoning effort · this session</span>
+        <span className="text-[11.5px] text-faint">Reasoning effort · this session</span>
         <span className="flex-1" />
-        <button onClick={props.onAuto} className={cx("rounded-md px-1.5 py-0.5 text-[11px]", auto ? "bg-hover text-fg" : "text-faint hover:text-muted")} title="Send nothing and let the model decide">
+        <button onClick={props.onAuto} className={cx("rounded-md px-2 py-0.5 text-[11.5px]", auto ? "bg-hover text-fg" : "text-faint hover:text-muted")} title="Send nothing and let the model decide">
           Auto
         </button>
       </div>
-      <div className={cx("mt-1 text-[14px] font-medium", persistent ? "effort-persistent-text" : "text-fg")}>{current}</div>
+      <div className={cx("mt-1 text-[15px] font-medium", (drag !== null ? stops[live] === "persistent" : persistent) ? "effort-persistent-text" : "text-fg")}>{current}</div>
 
       <div
         ref={track}
@@ -208,24 +214,26 @@ function EffortSlider(props: {
         aria-label="Reasoning effort"
         aria-valuemin={0}
         aria-valuemax={n - 1}
-        aria-valuenow={at}
+        aria-valuenow={live}
         aria-valuetext={current}
         onPointerDown={down}
         onPointerMove={move}
         onPointerUp={up}
-        onPointerCancel={up}
+        onPointerCancel={cancel}
+        onLostPointerCapture={cancel}
         onKeyDown={key}
-        className="effort-track-hit relative mt-3 h-6 cursor-pointer touch-none outline-none"
+        data-dragging={drag !== null || undefined}
+        className="effort-track-hit relative mt-4 h-8 cursor-pointer outline-none"
       >
-        <div className="effort-track absolute inset-x-0 top-1/2 h-[6px] -translate-y-1/2 overflow-hidden rounded-full">
+        <div className="effort-track absolute top-1/2 h-[10px] -translate-y-1/2 overflow-hidden rounded-full" style={{ left: `${pos(0)}%`, right: `${pos(0)}%` }}>
           {/* calm blue up to the knob */}
-          <div className={cx("effort-fill absolute inset-y-0 left-0 rounded-full", auto && "is-auto")} style={{ width: `${pct(at)}%` }} />
+          <div className={cx("effort-fill absolute inset-y-0 left-0 rounded-full", auto && drag === null && stops[at] !== "default" && "is-auto")} style={{ width: `${f * 100}%` }} />
           {/* Persistent: the purple wave, then the shimmer */}
-          {phase !== "blue" && (
+          {purple && (
             <div
               className={cx("effort-purple absolute inset-0 rounded-full", phase === "wave" ? "is-wave" : "is-settled")}
               onAnimationEnd={(e) => {
-                if (e.animationName === "effort-wave-in") takeOver();
+                if (e.animationName === "effort-wave-in") setPhase("settled");
               }}
             >
               {phase === "settled" && <span className="effort-bubbles" aria-hidden="true" />}
@@ -233,30 +241,27 @@ function EffortSlider(props: {
           )}
         </div>
         {stops.map((s, i) => (
-          <span key={s} className={cx("effort-tick absolute top-1/2 size-[5px] -translate-x-1/2 -translate-y-1/2 rounded-full", i <= at ? "is-on" : "")} style={{ left: `${pct(i)}%` }} aria-hidden="true" />
+          <span key={s} className={cx("effort-tick", frac(i) <= f + 1e-6 ? "is-on" : "")} style={{ left: `${pos(frac(i))}%` }} aria-hidden="true" />
         ))}
-        <span
-          className={cx("effort-knob absolute top-1/2 size-4 -translate-x-1/2 -translate-y-1/2 rounded-full", auto && stops[at] !== "default" && "is-auto")}
-          style={{ left: `${pct(at)}%` }}
-          aria-hidden="true"
-        />
+        <span className={cx("effort-knob", auto && drag === null && stops[at] !== "default" && "is-auto")} style={{ left: `${pos(f)}%` }} aria-hidden="true" />
       </div>
-      <div className="relative mt-1 h-4">
+      <div className="mt-1.5 grid" style={{ gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))` }}>
         {stops.map((s, i) => (
-          <span
+          <button
             key={s}
+            type="button"
+            tabIndex={-1}
+            onClick={() => onPick(i)}
             className={cx(
-              "absolute top-0 whitespace-nowrap text-[10.5px]",
-              i === n - 1 && n > 1 ? "-translate-x-full" : i === 0 ? "translate-x-0" : "-translate-x-1/2",
-              s === "persistent" ? "effort-persistent-text font-medium" : i === at && (!auto || s === "default") && !persistent ? "text-fg" : "text-faint"
+              "px-0.5 text-center text-[11.5px] leading-tight",
+              s === "persistent" ? "effort-persistent-text font-medium" : i === live && (drag !== null || ((!auto || s === "default") && !persistent)) ? "text-fg" : "text-faint hover:text-muted"
             )}
-            style={{ left: `${pct(i)}%` }}
           >
             {name(s)}
-          </span>
+          </button>
         ))}
       </div>
-      <p className="mt-2.5 text-[11.5px] leading-relaxed text-faint">
+      <p className="mt-3 text-[12px] leading-relaxed text-faint">
         {persistent
           ? "Highest effort with Subagents on. After your task Spark keeps improving it, pass after pass (features, edge cases, bugs), until you press Finish."
           : top && stops[at] === top && !auto
@@ -264,7 +269,7 @@ function EffortSlider(props: {
             : "Lower is faster and cheaper; higher thinks longer. Persistent, at the far right, keeps going until you press Finish."}
       </p>
       {props.onSettingsDefault && (
-        <button onClick={props.onSettingsDefault} className="mt-2 text-[11px] text-faint hover:text-muted">
+        <button onClick={props.onSettingsDefault} className="mt-2 text-[11.5px] text-faint hover:text-muted">
           Use Settings default ({props.fallbackLabel})
         </button>
       )}
