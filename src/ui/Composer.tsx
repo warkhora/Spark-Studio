@@ -9,10 +9,10 @@ import { selectModel, useActiveSession, useSessionDisk, useStore } from "@/state
 import { FolderMenu, ModelPill, ModePill, SearchToggle, SubagentsToggle } from "./ComposerControls";
 import { ComposerDock, MentionMenu } from "./ComposerDock";
 import { ComparePill, ContextMeter, SlashMenu, useSlashItems, type SlashItem } from "./ComposerExtras";
-import { IconColumns, IconDesktop, IconFile, IconImage, IconPlus, IconSend, IconStop, IconTarget, IconTerminal, IconUsers, IconX } from "./icons";
+import { IconBug, IconColumns, IconDesktop, IconFile, IconImage, IconPlus, IconSend, IconStop, IconTarget, IconTerminal, IconUsers, IconX } from "./icons";
 import { EffortPill } from "./EffortPill";
 import { GhosthandToggle } from "./GhosthandToggle";
-import { GoalBar, GoalToggle } from "./GoalBar";
+import { GoalBar, GoalToggle, PersistBar, TestToggle } from "./GoalBar";
 import { WorktreeNote } from "./WorktreeNote";
 import { ToolsMenu } from "./ToolsMenu";
 import { UsagePill } from "./UsagePill";
@@ -221,6 +221,7 @@ ${pending.text}`));
         onDrop={onDrop}
       >
         {!partner && <GoalBar />}
+        {!partner && <PersistBar />}
         {atts.length > 0 && (
           <div className="flex flex-wrap gap-2 px-3 pt-3">
             {atts.map((a) => (
@@ -370,6 +371,17 @@ ${pending.text}`));
                     }}
                   />
                 )}
+                {!session.buddy && session.mode !== "chat" && (
+                  <MenuItem
+                    icon={<IconBug size={15} />}
+                    label="Test"
+                    hint={session.bugHunt ? "On: stress-tests and fixes bugs" : "Off"}
+                    onClick={() => {
+                      useStore.getState().setBugHunt(!session.bugHunt);
+                      setMenu(false);
+                    }}
+                  />
+                )}
                 {session.mode !== "chat" && (
                   <MenuItem
                     icon={<IconUsers size={15} />}
@@ -391,6 +403,7 @@ ${pending.text}`));
             {!partner && <ComparePill />}
             {!partner && <SubagentsToggle />}
             {!partner && <GoalToggle />}
+            {!partner && <TestToggle />}
             <EffortPill />
             <SearchToggle />
             {!partner && <ToolsMenu />}

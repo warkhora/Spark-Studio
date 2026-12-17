@@ -1572,3 +1572,161 @@ body.is-resizing iframe {
     animation: none !important;
   }
 }
+
+/* ---------------- v7.6: effort slider, Persistent Mode, Test tool ---------------- */
+:root {
+  --effort-blue: #4f8cff;
+  --persist: #a855f7;
+  --persist-deep: #7c3aed;
+  --persist-text: #c084fc;
+}
+:root[data-mode="light"] {
+  --effort-blue: #2563eb;
+  --persist-text: #7e22ce;
+}
+.effort-track {
+  background: color-mix(in srgb, var(--color-fg) 12%, transparent);
+}
+/* the ordinary levels: one calm blue, no motion */
+.effort-fill {
+  background: var(--effort-blue);
+  transition: width 0.16s ease-out;
+}
+.effort-fill.is-auto {
+  opacity: 0.45;
+}
+.effort-tick {
+  background: color-mix(in srgb, var(--color-fg) 30%, transparent);
+  pointer-events: none;
+}
+.effort-tick.is-on {
+  background: color-mix(in srgb, #fff 70%, transparent);
+}
+/* white on dark themes, black on light ones */
+.effort-knob {
+  background: var(--color-fg);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--color-bg) 70%, transparent),
+    0 1px 4px rgb(0 0 0 / 0.35);
+  transition: left 0.16s ease-out, transform 0.12s;
+  pointer-events: none;
+}
+.effort-knob.is-auto {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--color-fg);
+}
+.effort-track-hit:active .effort-knob {
+  transform: translate(-50%, -50%) scale(1.15);
+}
+.effort-track-hit:focus-visible .effort-track {
+  outline: 2px solid var(--color-fg);
+  outline-offset: 4px;
+}
+/* Persistent: a purple wave takes the track over from the right, then it comes alive */
+.effort-purple {
+  background: linear-gradient(90deg, var(--persist-deep), var(--persist) 55%, #d8b4fe);
+}
+.effort-purple.is-wave {
+  animation: effort-wave-in 0.52s cubic-bezier(0.3, 0.7, 0.2, 1) both;
+}
+@keyframes effort-wave-in {
+  0% { clip-path: inset(0 0 0 100% round 999px); filter: brightness(1.5); }
+  70% { filter: brightness(1.25); }
+  100% { clip-path: inset(0 0 0 0 round 999px); filter: none; }
+}
+/* the wave's bright leading edge */
+.effort-purple.is-wave::before {
+  content: "";
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 28px;
+  border-radius: 999px;
+  background: radial-gradient(closest-side, #f5d0fe, transparent);
+  animation: effort-wave-edge 0.52s cubic-bezier(0.3, 0.7, 0.2, 1) both;
+}
+@keyframes effort-wave-edge {
+  from { left: 100%; opacity: 1; }
+  to { left: -28px; opacity: 0.2; }
+}
+.effort-purple.is-settled {
+  background-size: 200% 100%;
+  animation: effort-shimmer 3.2s ease-in-out infinite;
+}
+@keyframes effort-shimmer {
+  0%, 100% { background-position: 0% 0; }
+  50% { background-position: 100% 0; }
+}
+.effort-bubbles {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background-image:
+    radial-gradient(circle at 12% 70%, rgb(255 255 255 / 0.55) 0 1px, transparent 1.6px),
+    radial-gradient(circle at 34% 30%, rgb(255 255 255 / 0.45) 0 1px, transparent 1.6px),
+    radial-gradient(circle at 58% 75%, rgb(255 255 255 / 0.5) 0 1.2px, transparent 1.8px),
+    radial-gradient(circle at 81% 35%, rgb(255 255 255 / 0.45) 0 1px, transparent 1.6px);
+  background-size: 46px 6px;
+  animation: effort-bubble 2.4s linear infinite;
+  opacity: 0.85;
+}
+@keyframes effort-bubble {
+  from { background-position: 0 0; }
+  to { background-position: -46px 0; }
+}
+.effort-persistent-text {
+  color: var(--persist-text);
+}
+.effort-pill-persistent,
+.effort-pill-persistent .ctl-icon {
+  color: var(--persist-text) !important;
+}
+/* one crisp 0.75 s purple outline around the menu as Persistent takes over */
+.effort-pulse::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  animation: effort-pulse 0.75s ease-out both;
+}
+@keyframes effort-pulse {
+  0% { box-shadow: 0 0 0 0 rgb(168 85 247 / 0), inset 0 0 0 1px rgb(168 85 247 / 0); }
+  25% { box-shadow: 0 0 18px 2px rgb(168 85 247 / 0.45), inset 0 0 0 1.5px rgb(192 132 252 / 0.95); }
+  100% { box-shadow: 0 0 0 0 rgb(168 85 247 / 0), inset 0 0 0 1px rgb(168 85 247 / 0); }
+}
+/* Persistent strip above the message box */
+.persist-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--persist);
+}
+.persist-dot.is-live {
+  animation: persist-breathe 1.8s ease-in-out infinite;
+}
+@keyframes persist-breathe {
+  50% { box-shadow: 0 0 0 4px rgb(168 85 247 / 0.2); }
+}
+.persist-text {
+  color: var(--persist-text);
+}
+.persist-finish {
+  color: #fff;
+  background: var(--persist-deep);
+}
+.persist-finish:hover {
+  background: var(--persist);
+}
+/* the Test tool: amber when on */
+.test-toggle[data-on="true"] {
+  color: #f59e0b;
+}
+:root[data-mode="light"] .test-toggle[data-on="true"] {
+  color: #b45309;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full"]) :is(.effort-purple, .effort-bubbles, .persist-dot) {
+    animation: none !important;
+  }
+}

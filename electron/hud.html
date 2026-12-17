@@ -5,9 +5,21 @@
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:" />
     <title>Ghosthand HUD</title>
     <style>
+      /* the active Spark theme's colors arrive with the state (v7.6); these are only the first frame's */
       :root {
         color-scheme: dark;
         --ease: cubic-bezier(0.22, 1, 0.36, 1);
+        --panel: rgb(24 24 30);
+        --fg: #f2f2f5;
+        --muted: rgb(235 235 245 / 0.62);
+        --faint: rgb(235 235 245 / 0.45);
+        --line: rgb(255 255 255 / 0.12);
+        --hover: rgb(255 255 255 / 0.1);
+        --rim: rgb(255 255 255 / 0.5);
+      }
+      :root[data-mode="light"] {
+        color-scheme: light;
+        --rim: rgb(255 255 255 / 0.95);
       }
       * {
         box-sizing: border-box;
@@ -19,7 +31,7 @@
         background: transparent;
         overflow: hidden;
         font: 13px/1.4 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-        color: #f2f2f5;
+        color: var(--fg);
         user-select: none;
         -webkit-font-smoothing: antialiased;
       }
@@ -34,14 +46,15 @@
       .pill {
         position: relative;
         border-radius: 22px;
+        /* Spark's Liquid Glass: the theme's panel color, a soft sheen and a specular rim */
         background:
           linear-gradient(160deg, rgb(255 255 255 / 0.13), rgb(255 255 255 / 0.03) 42%, rgb(255 255 255 / 0.06)),
-          rgb(24 24 30 / 0.84);
+          color-mix(in srgb, var(--panel) 88%, transparent);
         box-shadow:
-          inset 1px 1px 1.5px -0.5px rgb(255 255 255 / 0.5),
-          inset -1px -1px 1.5px -0.5px rgb(255 255 255 / 0.22),
-          inset 0 0 0 1px rgb(255 255 255 / 0.1),
-          0 10px 30px -12px rgb(0 0 0 / 0.7);
+          inset 1px 1px 1.5px -0.5px var(--rim),
+          inset -1px -1px 1.5px -0.5px color-mix(in srgb, var(--rim) 45%, transparent),
+          inset 0 0 0 1px var(--line),
+          0 10px 30px -12px rgb(0 0 0 / 0.55);
         overflow: hidden;
         transition: border-radius 0.3s var(--ease);
       }
@@ -118,7 +131,7 @@
       }
       .label {
         font-size: 11.5px;
-        color: rgb(235 235 245 / 0.62);
+        color: var(--muted);
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -136,13 +149,13 @@
         border-radius: 999px;
         font-size: 12px;
         font-weight: 600;
-        background: rgb(255 255 255 / 0.1);
-        box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12);
+        background: var(--hover);
+        box-shadow: inset 0 0 0 1px var(--line);
         transition: background 0.15s;
         white-space: nowrap;
       }
       .btn:hover {
-        background: rgb(255 255 255 / 0.18);
+        background: color-mix(in srgb, var(--fg) 16%, transparent);
       }
       .icon {
         width: 30px;
@@ -151,6 +164,7 @@
         place-items: center;
       }
       .stop {
+        color: #fff;
         background: rgb(239 68 68 / 0.9);
         box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.25);
       }
@@ -175,8 +189,8 @@
         margin: 0 10px 10px;
         padding: 10px 12px 12px;
         border-radius: 14px;
-        background: rgb(0 0 0 / 0.28);
-        box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08);
+        background: color-mix(in srgb, var(--fg) 6%, transparent);
+        box-shadow: inset 0 0 0 1px var(--line);
       }
       .kicker {
         font-size: 10.5px;
@@ -197,7 +211,7 @@
         overflow: auto;
         font-size: 11.5px;
         line-height: 1.45;
-        color: rgb(235 235 245 / 0.7);
+        color: var(--muted);
         white-space: pre-wrap;
         word-break: break-word;
       }
@@ -214,15 +228,18 @@
         font-weight: 650;
       }
       .accept {
-        background: #f5f5f7;
-        color: #111;
+        background: var(--fg);
+        color: var(--panel);
       }
       .accept:hover {
-        background: #fff;
+        background: color-mix(in srgb, var(--fg) 88%, var(--panel));
       }
       .deny {
-        background: rgb(255 255 255 / 0.1);
-        box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.16);
+        background: var(--hover);
+        box-shadow: inset 0 0 0 1px var(--line);
+      }
+      .deny:hover {
+        color: #fff;
       }
       .deny:hover {
         background: rgb(239 68 68 / 0.85);
@@ -230,7 +247,7 @@
       .hint {
         margin: -4px 12px 8px;
         font-size: 10.5px;
-        color: rgb(235 235 245 / 0.45);
+        color: var(--faint);
       }
     </style>
   </head>
@@ -281,8 +298,23 @@
         requestAnimationFrame(() => window.hud.size($("wrap").getBoundingClientRect().height));
       }
 
+      // the app's theme: plain computed colors only (checked in the main process too)
+      const SAFE = /^(rgba?\([\d.,\s%/]+\)|color\(srgb[\d.\s/%-]+\)|#[0-9a-f]{3,8})$/i;
+      let themed = "";
+      function applyTheme(t) {
+        const key = JSON.stringify(t || null);
+        if (!t || key === themed) return;
+        themed = key;
+        const root = document.documentElement;
+        root.dataset.mode = t.mode === "light" ? "light" : "dark";
+        for (const k of ["panel", "fg", "muted", "faint", "line", "hover"]) {
+          if (typeof t[k] === "string" && t[k].length <= 80 && SAFE.test(t[k])) root.style.setProperty(`--${k}`, t[k]);
+        }
+      }
+
       window.hud.onState((s) => {
         current = s;
+        applyTheme(s.theme);
         const listening = !!s.listening;
         pill.dataset.status = s.status;
         pill.dataset.listening = String(listening);

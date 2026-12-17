@@ -1,7 +1,7 @@
 {
   "name": "spark-studio",
   "private": true,
-  "version": "7.5.0",
+  "version": "7.6.0",
   "type": "module",
   "bin": {
     "spark": "./packages/spark-cli/bin/spark.js"

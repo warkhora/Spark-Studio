@@ -1,9 +1,10 @@
 /* Goal mode in the message box: the toggle, and the strip where the goal is set and followed. */
 
 import { DEFAULT_GOAL, GOAL_PASSES, goalLive } from "@/core/goal";
+import { persistLive } from "@/core/persistent";
 import { useActiveSession, useStore } from "@/state/store";
 import { pillCls } from "./ComposerControls";
-import { IconTarget, IconX } from "./icons";
+import { IconBug, IconTarget, IconX } from "./icons";
 import { Select } from "./pickers";
 import { cx } from "./primitives";
 
@@ -96,5 +97,74 @@ export function GoalBar() {
       )}
       {!live && !g.check.trim() && <div className="mt-1 pl-[22px] text-[11.5px] text-faint">Say what has to be true. After each pass the fast model checks it, and Spark carries on until it is.</div>}
     </div>
+  );
+}
+
+const PERSIST_STATUS: Record<string, string> = {
+  working: "Persistent",
+  finishing: "Finishing",
+  finished: "Finished",
+  stopped: "Stopped",
+  capped: "Stopped at the pass limit",
+  budget: "Stopped: usage limit",
+};
+
+/** Persistent Mode in the message box: what it's doing, and Finish */
+export function PersistBar() {
+  const session = useActiveSession();
+  const finish = useStore((s) => s.finishPersistent);
+  const setPersistent = useStore((s) => s.setPersistent);
+  const p = session.persist;
+  if (!p || session.buddy || session.partner) return null;
+  const live = persistLive(p);
+  if (!p.on && !live) return null;
+  return (
+    <div className="persist-bar flex items-center gap-2 border-b border-line px-3 py-2">
+      <span className={cx("persist-dot flex-none", live && p.status === "working" && "is-live")} aria-hidden="true" />
+      <div className="min-w-0 flex-1 truncate text-[12.5px]">
+        <span className="persist-text font-medium">{PERSIST_STATUS[p.status] ?? "Persistent"}</span>
+        <span className="text-muted">
+          {live
+            ? p.status === "finishing"
+              ? ` · completing pass ${p.pass}, then wrapping up`
+              : ` · pass ${p.pass} · keeps improving until you press Finish`
+            : p.pass > 0 && p.status !== "idle"
+              ? ` after ${p.pass} ${p.pass === 1 ? "pass" : "passes"} · your next message starts a new run`
+              : " · after your task, Spark keeps improving it (features, edge cases, bugs) until you press Finish"}
+        </span>
+      </div>
+      {live && p.status === "working" && (
+        <button onClick={() => finish()} className="persist-finish flex-none rounded-md px-2.5 py-1 text-[12px] font-medium" title="The improvement under way is the last one: Spark completes it, verifies it and wraps up">
+          Finish
+        </button>
+      )}
+      {!live && (
+        <button onClick={() => setPersistent(false)} className="grid size-6 flex-none place-items-center rounded-md text-faint hover:bg-hover hover:text-fg" aria-label="Turn Persistent Mode off" title="Turn Persistent Mode off">
+          <IconX size={12} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** the Test tool: a stress-test and bug-hunting sweep on every run (Code and Cowork) */
+export function TestToggle() {
+  const session = useActiveSession();
+  const setBugHunt = useStore((s) => s.setBugHunt);
+  if (session.buddy || session.partner || session.mode === "chat") return null;
+  const on = !!session.bugHunt;
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      data-on={on}
+      onClick={() => setBugHunt(!on)}
+      className={cx(pillCls(), "search-toggle test-toggle ctl-extra")}
+      aria-label="Test"
+      title={on ? "Test on: Spark also stress-tests the work, hunts bugs, fixes them and re-checks until the build and tests are green" : "Test: have Spark try to break the work (edge cases, double clicks, accounts, build and console errors) and fix every bug it finds"}
+    >
+      <IconBug size={15} className="ctl-icon" />
+      <span className="ctl-label">Test</span>
+    </button>
   );
 }

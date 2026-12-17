@@ -15,6 +15,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
 import { Markdown } from "@/ui/chat/Markdown";
+import { SAFE_COLOR, type Palette } from "@/ui/palette";
 import { IconCheck, IconDesktop, IconExpand, IconGhosthand, IconImage, IconPlus, IconSend, IconStop, IconX } from "@/ui/icons";
 import { droplet, rise, vanish } from "./droplet";
 import { OvSelect } from "./OvSelect";
@@ -59,12 +60,46 @@ function Feed({ lines, max }: { lines: OverlayLine[]; max: number }) {
   );
 }
 
+/** the app theme's colors for the dropdowns; only plain computed colors get through */
+function paletteVars(p: Palette | null | undefined): Record<string, string> {
+  if (!p) return {};
+  const out: Record<string, string> = {};
+  const put = (k: string, v: string) => {
+    if (typeof v === "string" && v.length <= 80 && SAFE_COLOR.test(v)) out[k] = v;
+  };
+  put("--th-panel", p.panel);
+  put("--th-fg", p.fg);
+  put("--th-faint", p.faint);
+  put("--th-line", p.line);
+  put("--th-hover", p.hover);
+  return out;
+}
+
 /* ---------------- the outline sweep ---------------- */
 
 function Sweep({ colors }: { colors: string[] }) {
   const stops = colors.length > 1 ? colors : [colors[0] ?? "#a78bfa", colors[0] ?? "#a78bfa"];
+  const ref = useRef<SVGSVGElement>(null);
+  // one beam of fixed length, a quarter of the glass's long side, measured along the border;
+  // it follows the glass if its height changes while the beam runs
+  const [size, setSize] = useState<{ w: number; h: number } | null>(null);
+  useLayoutEffect(() => {
+    const box = ref.current?.parentElement;
+    if (!box) return;
+    const measure = () => setSize({ w: box.offsetWidth, h: box.offsetHeight });
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(box);
+    return () => ro.disconnect();
+  }, []);
+  let len = 12;
+  if (size) {
+    const r = Math.min(RADIUS, size.w / 2, size.h / 2);
+    const perimeter = 2 * (size.w + size.h) - (8 - 2 * Math.PI) * r;
+    if (perimeter > 0) len = Math.min(40, (100 * 0.25 * Math.max(size.w, size.h)) / perimeter);
+  }
   return (
-    <svg className="sweep" aria-hidden="true">
+    <svg ref={ref} className="sweep" aria-hidden="true">
       <defs>
         <linearGradient id="beam" x1="0" y1="0" x2="1" y2="1">
           {stops.map((c, i) => (
@@ -72,20 +107,42 @@ function Sweep({ colors }: { colors: string[] }) {
           ))}
         </linearGradient>
         <filter id="beam-glow" x="-20%" y="-20%" width="140%" height="140%">
-          <feGaussianBlur stdDeviation="3.2" result="b" />
+          <feGaussianBlur stdDeviation="3" result="b" />
           <feMerge>
-            <feMergeNode in="b" />
             <feMergeNode in="b" />
             <feMergeNode in="SourceGraphic" />
           </feMerge>
         </filter>
       </defs>
-      <g filter="url(#beam-glow)">
-        <rect className="trail" pathLength={100} stroke="url(#beam)" />
-        <rect className="head" pathLength={100} stroke="#ffffff" />
-      </g>
+      {size && (
+        <g filter="url(#beam-glow)">
+          {/* the path starts at the top-left corner and runs clockwise; only the beam is drawn, nothing behind it */}
+          <path className="beam" d={roundedPath(size.w, size.h)} pathLength={100} stroke="url(#beam)" strokeDasharray={`${len} ${100 - len}`} />
+        </g>
+      )}
     </svg>
   );
+}
+
+/** the glass's outline as a path that starts at the top-left corner (where the corner's curve begins) */
+function roundedPath(w: number, h: number): string {
+  const i = 1; // half the stroke, inside the edge
+  const r = Math.max(0, Math.min(RADIUS, w / 2, h / 2) - i);
+  const L = i;
+  const T = i;
+  const R = w - i;
+  const B = h - i;
+  return [
+    `M ${L} ${T + r}`,
+    `A ${r} ${r} 0 0 1 ${L + r} ${T}`,
+    `H ${R - r}`,
+    `A ${r} ${r} 0 0 1 ${R} ${T + r}`,
+    `V ${B - r}`,
+    `A ${r} ${r} 0 0 1 ${R - r} ${B}`,
+    `H ${L + r}`,
+    `A ${r} ${r} 0 0 1 ${L} ${B - r}`,
+    "Z",
+  ].join(" ");
 }
 
 /* ---------------- the overlay ---------------- */
@@ -275,7 +332,7 @@ export function Overlay() {
 
   return (
     // starts hidden in the app (the first open removes it); visible when tried outside it
-    <div ref={root} className="ov" data-gone={api ? "" : undefined} data-mode={mode} style={{ ["--accent" as string]: s?.theme.beam[0] ?? "#a78bfa" }}>
+    <div ref={root} className="ov" data-gone={api ? "" : undefined} data-mode={mode} style={{ ["--accent" as string]: s?.theme.beam[0] ?? "#a78bfa", ...paletteVars(s?.theme.palette) }}>
       <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true">
         <filter id="liquid" x="-5%" y="-5%" width="110%" height="110%" colorInterpolationFilters="sRGB">
           <feTurbulence type="fractalNoise" baseFrequency="0.0065 0.0095" numOctaves="2" seed="11" result="noise" />
@@ -449,6 +506,10 @@ export function Overlay() {
         </div>
 
         <div className="rim" />
+        {/* hide the overlay, with the same exit as Esc and the shortcut */}
+        <button className="ov-x" onClick={close} title="Close (Esc)" aria-label="Close the overlay">
+          <IconX size={12} />
+        </button>
         {sweep > 0 && <Sweep key={sweep} colors={s?.theme.beam ?? ["#a78bfa"]} />}
       </div>
     </div>

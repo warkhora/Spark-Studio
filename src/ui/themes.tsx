@@ -5,6 +5,8 @@ import { useMarket } from "@/state/market";
 import { useStore, type ThemeId } from "@/state/store";
 import { IconCheck, IconUpload, IconX } from "./icons";
 import { cx } from "./primitives";
+import { readPalette } from "./palette";
+import { desktop } from "@/core/platform";
 
 export interface ThemeInfo {
   id: ThemeId;
@@ -139,6 +141,9 @@ export function useApplyTheme() {
     for (const [k, v] of Object.entries(vars)) root.style.setProperty(k, v);
     applied = Object.keys(vars);
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", color);
+    // windows of their own (the Ghosthand HUD) wear the same colors
+    const palette = readPalette();
+    if (palette) void desktop?.ghosthand?.theme?.(palette).catch(() => undefined);
     try {
       localStorage.setItem("spark.v2.theme", root.dataset.theme);
       localStorage.setItem("spark.v2.mode", mode);

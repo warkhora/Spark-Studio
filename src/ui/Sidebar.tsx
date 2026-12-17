@@ -194,7 +194,7 @@ function ThemeSwitcher() {
         <span className="ml-auto truncate text-[11px] text-faint">{current.name}</span>
       </button>
       {open && (
-        <div className="pop-panel absolute bottom-10 left-0 z-40 w-[300px] origin-bottom-left border border-line-strong bg-panel p-2.5 shadow-2xl">
+        <div className="pop-panel glass absolute bottom-10 left-0 z-40 w-[300px] origin-bottom-left border border-line-strong bg-panel p-2.5 shadow-2xl">
           <ThemeCards compact />
         </div>
       )}

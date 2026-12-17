@@ -9,7 +9,8 @@ export interface OverlayLine {
 
 export interface OverlayState {
   /** light or dark glass, and the 1–4 colors the outline sweep uses */
-  theme: { mode: "dark" | "light"; beam: string[] };
+  /** palette: the app theme's own colors, for the dropdowns (v7.6) */
+  theme: { mode: "dark" | "light"; beam: string[]; palette?: import("@/ui/palette").Palette | null };
   /** the connected providers, each with its models */
   providers: { id: string; label: string; models: { id: string; label: string }[] }[];
   provider: string;

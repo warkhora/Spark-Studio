@@ -1,23 +1,16 @@
-/* The overlay's entrances, as keyframes from real springs.
+/* The overlay's entrances, as keyframes.
 
-   Droplet: the glass starts as a small round drop, then surface tension takes over: it spreads
-   out past its size, pulls back and wobbles, width and height out of step (a drop squashes
-   one way while it stretches the other), until it settles into the squircle. */
+   Droplet: the glass starts as a small round drop, spreads out smoothly, swells once just past its
+   size and settles: one crisp bounce, no wobble. Width and height move together. */
 
-/** an underdamped spring from 0 to 1: ζ damping ratio, f frequency in Hz, t seconds */
-function spring(t: number, zeta: number, f: number): number {
-  if (t <= 0) return 0;
-  const w = 2 * Math.PI * f;
-  const wd = w * Math.sqrt(1 - zeta * zeta);
-  return 1 - Math.exp(-zeta * w * t) * (Math.cos(wd * t) + ((zeta * w) / wd) * Math.sin(wd * t));
-}
-
-const DURATION = 1.2;
+const DURATION = 0.62;
 /** the drop gathers before it spreads */
-const FORM = 0.16;
+const FORM = 0.12;
+/** where the single bounce peaks, as a share of the spread */
+const PEAK = 0.62;
 
-/** past 1, a spring overshoots; the glass may only bulge as far as the window's margin lets it */
-const bulge = (p: number, k: number) => (p > 1 ? 1 + (p - 1) * k : p);
+const easeOut = (f: number) => 1 - Math.pow(1 - f, 3);
+const easeInOut = (f: number) => (f < 0.5 ? 2 * f * f : 1 - Math.pow(-2 * f + 2, 2) / 2);
 
 export function droplet(el: HTMLElement, radius: number, room = 24): Animation | null {
   const w = el.offsetWidth;
@@ -26,39 +19,35 @@ export function droplet(el: HTMLElement, radius: number, room = 24): Animation |
   const d = Math.min(56, h);
   const sx0 = d / w;
   const sy0 = d / h;
-  // these springs overshoot by about a third; scale that down to `room` pixels on each side
-  const kx = Math.min(0.2, (room * 2) / (w * 0.32));
-  const ky = Math.min(0.5, (room * 2) / (h * 0.3));
+  // the bounce: a few percent past full size, never further than the window's margin allows
+  const over = Math.min(0.035, (room * 2) / w, (room * 2) / h);
   const frames: Keyframe[] = [];
-  const n = 72;
+  const n = 48;
   for (let i = 0; i <= n; i++) {
     const t = (i / n) * DURATION;
-    let sx: number;
-    let sy: number;
+    let k: number; // 0 = the drop, 1 = full size
     let e = 0;
+    let bead = 1;
     if (t < FORM) {
-      // a bead of water swells, a little taller than wide, as if it has just landed
+      // a bead of water swells into place
       const f = t / FORM;
-      const ease = 1 - Math.pow(1 - f, 3);
-      sx = sx0 * (0.35 + 0.65 * ease) * (1 - 0.08 * Math.sin(f * Math.PI));
-      sy = sy0 * (0.35 + 0.65 * ease) * (1 + 0.1 * Math.sin(f * Math.PI));
+      k = 0;
+      bead = 0.35 + 0.65 * easeOut(f);
     } else {
-      // then surface tension: width leads, height follows a beat later at another pitch
-      const u = t - FORM;
-      const px = spring(u, 0.32, 2.3);
-      const py = spring(u - 0.05, 0.3, 2.8);
-      sx = sx0 + (1 - sx0) * bulge(px, kx);
-      sy = sy0 + (1 - sy0) * bulge(py, ky);
-      // round as a drop at first, squircle corners once it has spread out
-      e = Math.min(1, Math.max(0, (Math.min(px, py) - 0.15) / 0.75));
+      const u = (t - FORM) / (DURATION - FORM);
+      // spread out to just past full size, then settle back once
+      k = u < PEAK ? (1 + over) * easeOut(u / PEAK) : 1 + over * (1 - easeInOut((u - PEAK) / (1 - PEAK)));
+      e = Math.min(1, Math.max(0, (Math.min(1, k) - 0.15) / 0.7));
     }
+    const sx = (sx0 + (1 - sx0) * k) * bead;
+    const sy = (sy0 + (1 - sy0) * k) * bead;
     frames.push({
       offset: i / n,
       transform: `scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`,
       borderRadius: `calc(${(50 * (1 - e)).toFixed(2)}% + ${(radius * e).toFixed(2)}px)`,
       // a drop is round; the glass it becomes is a squircle (superellipse 1 → 2)
       cornerShape: `superellipse(${(1 + e).toFixed(3)})`,
-      opacity: Math.min(1, 0.4 + t * 5).toFixed(3),
+      opacity: Math.min(1, 0.4 + t * 6).toFixed(3),
     });
   }
   return el.animate(frames, { duration: DURATION * 1000, easing: "linear" });
@@ -72,7 +61,7 @@ export function rise(el: HTMLElement): Animation | null {
       { opacity: 0, transform: "translateY(6px) scale(0.985)", filter: "blur(4px)" },
       { opacity: 1, transform: "none", filter: "none" },
     ],
-    { duration: 440, delay: 330, easing: "cubic-bezier(.2,.9,.25,1)", fill: "backwards" }
+    { duration: 420, delay: 240, easing: "cubic-bezier(.2,.9,.25,1)", fill: "backwards" }
   );
 }
 

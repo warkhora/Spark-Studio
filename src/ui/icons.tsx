@@ -176,6 +176,13 @@ export const IconHeart = make(<path d="M12 19.5s-7-4.3-7-9.4A3.9 3.9 0 0 1 12 7.
 export const IconShield = make(<path d="M12 3.5l6.5 2.6v5.2c0 4.1-2.8 7.6-6.5 9.2-3.7-1.6-6.5-5.1-6.5-9.2V6.1z M9 12l2.2 2.2L15.2 10" />);
 export const IconPuzzle = make(<path d="M9 4.5h3.2a1.8 1.8 0 1 1 3.6 0H19v4.2a1.8 1.8 0 1 1 0 3.6V19h-4.2a1.8 1.8 0 1 0-3.6 0H5v-6.7a1.8 1.8 0 1 0 0-3.6V4.5z" />);
 export const IconPackage = make(<path d="M4.5 7.5L12 3.8l7.5 3.7v9L12 20.2l-7.5-3.7z M4.5 7.5L12 11.2l7.5-3.7 M12 11.2v9" />);
+export const IconBug = make(
+  <>
+    <rect x="8" y="7" width="8" height="12" rx="4" />
+    <path d="M9.5 7.2a2.5 2.5 0 0 1 5 0M12 11v8M4 13h4M16 13h4M5 8.5l3 1.8M19 8.5l-3 1.8M5 18l3-1.8M19 18l-3-1.8" />
+  </>
+);
+
 export const IconTarget = make(
   <>
     <circle cx="12" cy="12" r="8" />

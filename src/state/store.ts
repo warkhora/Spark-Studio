@@ -128,7 +128,9 @@ import { modHistory } from "./mods";
 import { isModFiles } from "@/core/mods/mod";
 import { modGuide } from "@/core/mods/prompt";
 import { DEFAULT_GOAL, GOAL_JUDGE, goalBrief, goalEvidence, goalFollowUp, goalLive, normalizeGoal, readVerdict } from "@/core/goal";
-import type { GoalState } from "@/core/types";
+import type { GoalState, PersistState } from "@/core/types";
+import { DEFAULT_PERSIST, PERSIST_FINISH, PERSIST_MAX, persistBrief, persistFollowUp, persistLive } from "@/core/persistent";
+import { BUG_HUNTER_PROMPT } from "@/core/bughunt";
 import { noteSkillLoad, noteSkillRun } from "./doctor";
 
 /* ---------------- types ---------------- */
@@ -342,6 +344,12 @@ interface Actions {
   commitPlan(messageId: string, fresh?: boolean): void;
   /** Goal mode for the active conversation (the composer's Goal toggle) */
   setGoal(patch: Partial<GoalState>): void;
+  /** Persistent Mode on or off for the active conversation (on also turns Subagents on) */
+  setPersistent(on: boolean): void;
+  /** Finish: the improvement under way is the last one */
+  finishPersistent(sid?: string): void;
+  /** the Test tool (stress test and bug hunt) for the active conversation */
+  setBugHunt(on: boolean): void;
   /** pause the running task: Resume carries on from the last saved step */
   pauseRun(): void;
   /** a note from one conversation to another; run: start the target on it when nothing is running */
@@ -596,6 +604,7 @@ function loadSessions(): { sessions: Session[]; activeId: string } {
     }
     // a goal loop between passes when Spark closed ends there; one mid-pass carries on with Resume
     if (s.goal && goalLive(s.goal) && !interruptedAtStart.some((i) => i.sid === s.id)) s.goal = { ...s.goal, status: "stopped" };
+    if (s.persist && persistLive(s.persist) && !interruptedAtStart.some((i) => i.sid === s.id)) s.persist = { ...s.persist, status: "stopped" };
   }
   if (!sessions.length) sessions.push(makeSession());
   const active = load<string>(KEYS.active, sessions[0].id);
@@ -997,9 +1006,11 @@ export const useStore = create<Store>()((set, get) => {
     // Ghosthand is switched on in this conversation: it works the mouse and keyboard
     const ghost = ghostBridge && useGhost.getState().armed === sid ? ghostBridge : null;
     // routing: the builder does the work, the fast model drives Ghosthand. A SparkBuddy's own model wins
-    const routed = opts.takeover || buddy?.provider ? null : tierModel(ghost ? "tool" : "coder", session.effort);
+    // Persistent Mode runs at the model's highest effort
+    const effortNow = session.persist?.on && !buddy ? "max" : session.effort;
+    const routed = opts.takeover || buddy?.provider ? null : tierModel(ghost ? "tool" : "coder", effortNow);
     // a SparkBuddy may pin its own provider + model (falls back to the global choice)
-    const main = opts.takeover ? resolveModel(opts.takeover.provider, opts.takeover.model) : (routed ?? resolveModel(buddy?.provider, buddy?.model, buddy?.effort ?? session.effort));
+    const main = opts.takeover ? resolveModel(opts.takeover.provider, opts.takeover.model) : (routed ?? resolveModel(buddy?.provider, buddy?.model, buddy?.effort ?? effortNow));
     const { key: provider, provider: kind, config: cfg, model, price, vision } = main;
     const mode = session.mode;
     const runStarted = performance.now();
@@ -1597,7 +1608,7 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
         ...base,
         host,
         history: turns,
-        skillsPrompt: [buddy ? buddyPrompt(buddy) : "", canSplit ? ORCHESTRATOR_PROMPT : "", ghost ? GHOSTHAND_PROMPT : "", sharing ? DESKSHARE_PROMPT : "", base.skillsPrompt].filter(Boolean).join("\n\n"),
+        skillsPrompt: [buddy ? buddyPrompt(buddy) : "", canSplit ? ORCHESTRATOR_PROMPT : "", ghost ? GHOSTHAND_PROMPT : "", sharing ? DESKSHARE_PROMPT : "", session.bugHunt && !buddy && (mode === "code" || mode === "cowork") ? BUG_HUNTER_PROMPT : "", base.skillsPrompt].filter(Boolean).join("\n\n"),
         saveSkill: !!opts.saveSkill,
         planning: !!buddy,
         maxSteps: buddy ? Math.max(8, Math.min(120, buddy.maxSteps || 40)) : undefined,
@@ -1723,7 +1734,7 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
     }
     // what it was told too late to read comes next
     if (!buddy) {
-      for (const text of (steering.get(sid) ?? []).reverse()) useQueue.getState().add(sid, text, [], true);
+      for (const text of (steering.get(sid) ?? []).filter((t) => t !== PERSIST_FINISH).reverse()) useQueue.getState().add(sid, text, [], true);
       steering.delete(sid);
     }
     persistNow();
@@ -1735,6 +1746,15 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
         return;
       }
       if (outcome.status === "stopped" || outcome.status === "error") patchSession(sid, (x) => (x.goal ? { ...x, goal: { ...x.goal, status: "stopped" } } : x));
+    }
+    // Persistent Mode: the next improvement, unless Finish was pressed
+    const persistNowState = get().sessions.find((x) => x.id === sid)?.persist;
+    if (persistLive(persistNowState) && !buddy) {
+      if (outcome.status === "done") {
+        tickTimeout(() => void nextPersistPass(sid, mid), 30);
+        return;
+      }
+      if (outcome.status === "stopped" || outcome.status === "error") setPersistOf(sid, { status: "stopped" });
     }
     if (outcome.status === "done" || outcome.status === "error" || outcome.status === "paused") {
       const final = finalTextOf(get().sessions.find((x) => x.id === sid)?.messages.find((m) => m.id === mid))
@@ -1963,6 +1983,49 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
     patchSession(sid, (x) => (x.history.length ? { ...x, history: [...x.history, { role: "user", content: `[The user undid your changes to: ${paths.slice(0, 40).join(", ")}. Read a file again before you edit it.]` }] } : x));
 
   /** Goal mode: the fast model checks the last pass; not met → the next pass starts with what's missing */
+  function setPersistOf(sid: string, patch: Partial<PersistState>) {
+    patchSession(sid, (x) => ({ ...x, persist: { ...(x.persist ?? DEFAULT_PERSIST), ...patch } }));
+  }
+
+  /** Persistent Mode: after a pass ends, the next one (or the end) */
+  async function nextPersistPass(sid: string, mid: string) {
+    const s0 = get().sessions.find((x) => x.id === sid);
+    const p = s0?.persist;
+    if (!s0 || !p || !persistLive(p)) return;
+    const say = (tone: "info" | "warn", text: string) => patchMessage(sid, mid, (m) => ({ ...m, blocks: [...(m.blocks ?? []), { id: uid(), type: "notice", tone, text }] }));
+    const who = whoOf(sid);
+    const passes = `${p.pass} ${p.pass === 1 ? "pass" : "passes"}`;
+    if (p.status === "finishing" || !p.on) {
+      setPersistOf(sid, { status: "finished" });
+      say("info", `Persistent Mode finished after ${passes}.`);
+      return get().notify({ kind: "done", title: `${who} — finished`, body: `Persistent Mode wrapped up after ${passes}.`, sessionId: sid });
+    }
+    if (p.pass >= PERSIST_MAX) {
+      setPersistOf(sid, { status: "capped" });
+      say("warn", `Persistent Mode stopped after ${PERSIST_MAX} passes, its safety limit. Send a message to carry on.`);
+      return get().notify({ kind: "paused", title: `${who} — Persistent Mode paused`, body: `Stopped after ${PERSIST_MAX} passes.`, sessionId: sid });
+    }
+    if (budgetNow().full) {
+      setPersistOf(sid, { status: "budget" });
+      say("warn", `Persistent Mode stopped: ${limitText()}.`);
+      return;
+    }
+    // another conversation may be working; the next pass waits its turn
+    while (get().running) {
+      await sleep(1500);
+      const now = get().sessions.find((x) => x.id === sid)?.persist;
+      if (!persistLive(now)) return;
+      if (now!.status === "finishing") {
+        setPersistOf(sid, { status: "finished" });
+        return say("info", `Persistent Mode finished after ${passes}.`);
+      }
+    }
+    const pass = p.pass + 1;
+    setPersistOf(sid, { status: "working", pass });
+    const g = s0.goal;
+    await dispatch(`Persistent pass ${pass}`, persistFollowUp(pass, g?.on && g.check.trim() ? g.check.trim() : undefined), [], {}, sid);
+  }
+
   async function checkGoal(sid: string, mid: string) {
     const s0 = get().sessions.find((x) => x.id === sid);
     const g = s0?.goal;
@@ -1999,15 +2062,19 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
     if (verdict.met) {
       setGoalOf({ status: "met", verdicts });
       say("info", `Goal met after ${now.pass} ${now.pass === 1 ? "pass" : "passes"}: ${now.check}`);
+      // the goal was Persistent Mode's end goal
+      if (persistLive(s0.persist)) setPersistOf(sid, { status: "finished" });
       return get().notify({ kind: "done", title: `${who} — goal met`, body: now.check.slice(0, 160), sessionId: sid });
     }
     if (now.pass >= now.max) {
       setGoalOf({ status: "capped", verdicts });
+      if (persistLive(s0.persist)) setPersistOf(sid, { status: "stopped" });
       say("warn", `Goal not met after ${now.max} passes, so Spark stopped. Still missing: ${verdict.missing || "the check didn't pass"}`);
       return get().notify({ kind: "paused", title: `${who} — goal not met`, body: `Stopped after ${now.max} passes.`, sessionId: sid });
     }
     if (budgetNow().full) {
       setGoalOf({ status: "budget", verdicts });
+      if (persistLive(s0.persist)) setPersistOf(sid, { status: "budget" });
       say("warn", `Goal not met yet, but ${limitText()}, so Spark stopped. Still missing: ${verdict.missing}`);
       return;
     }
@@ -2300,13 +2367,16 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
         return;
       }
       const body = await mentioned(text);
+      const solo = !session.buddy && !session.partner;
       // Goal mode: the request, then pass after pass until the check passes
       const g = session.goal;
-      if (g?.on && g.check.trim() && !session.buddy && !session.partner) {
-        patchSession(session.id, (x) => ({ ...x, goal: { ...g, objective: text.slice(0, 600), pass: 1, status: "working", verdicts: [] } }));
-        return dispatch(text, `${body}\n\n${goalBrief(g, 1)}`, attachments);
-      }
-      await dispatch(text, body, attachments);
+      const goalOn = !!(g?.on && g.check.trim() && solo);
+      // Persistent Mode: the request, then improvement after improvement until Finish
+      const persistOn = !!(session.persist?.on && solo);
+      if (goalOn) patchSession(session.id, (x) => ({ ...x, goal: { ...g!, objective: text.slice(0, 600), pass: 1, status: "working", verdicts: [] } }));
+      if (persistOn) patchSession(session.id, (x) => ({ ...x, persist: { on: true, pass: 1, status: "working" } }));
+      const extra = [goalOn ? goalBrief(g!, 1) : "", persistOn ? persistBrief(goalOn ? g!.check.trim() : undefined) : ""].filter(Boolean).join("\n\n");
+      await dispatch(text, extra ? `${body}\n\n${extra}` : body, attachments);
     },
 
     steer: (text) => {
@@ -2633,6 +2703,31 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
       if (patch.on === false && goalLive(cur)) next.status = "stopped";
       patchSession(s.id, (x) => ({ ...x, goal: next }));
     },
+
+    setPersistent: (on) => {
+      const s = activeSession();
+      if (s.buddy || s.partner) return;
+      const cur = s.persist ?? DEFAULT_PERSIST;
+      if (on) {
+        // it needs tools and room to split the work: Cowork at least, with Subagents
+        patchSession(s.id, (x) => ({ ...x, mode: x.mode === "chat" ? "cowork" : x.mode, subagents: true, persist: { ...cur, on: true, status: persistLive(cur) ? cur.status : "idle" } }));
+      } else {
+        // switched off mid-loop: the pass under way is the last one
+        patchSession(s.id, (x) => ({ ...x, persist: { ...cur, on: false, status: persistLive(cur) ? "finishing" : cur.status } }));
+        if (persistLive(cur) && get().running === s.id) steering.set(s.id, [...(steering.get(s.id) ?? []), PERSIST_FINISH]);
+      }
+    },
+
+    finishPersistent: (sid) => {
+      const id = sid ?? get().activeId;
+      const p = get().sessions.find((x) => x.id === id)?.persist;
+      if (!p || !persistLive(p) || p.status === "finishing") return;
+      setPersistOf(id, { status: "finishing" });
+      // told mid-run, read before its next step; between passes, the next one never starts
+      if (get().running === id) steering.set(id, [...(steering.get(id) ?? []), PERSIST_FINISH]);
+    },
+
+    setBugHunt: (on) => patchSession(get().activeId, (x) => ({ ...x, bugHunt: on || undefined })),
 
     pauseRun: () => {
       if (!get().running || !controller) return;

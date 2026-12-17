@@ -4,6 +4,7 @@
 
 import { create } from "zustand";
 import { goalLive } from "@/core/goal";
+import { persistLive } from "@/core/persistent";
 import type { Block, Session, UiMessage } from "@/core/types";
 import { useGhost } from "./ghost";
 import { useQueue } from "./queue";
@@ -38,6 +39,8 @@ export interface TaskRow {
   queued: number;
   agents: { name: string; status: string; activity: string }[];
   goal?: string;
+  /** Persistent Mode is looping: "working" (Finish shows) or "finishing" */
+  persist?: "working" | "finishing";
   worktree?: string;
   /** the last thing it said, short */
   snippet: string;
@@ -86,7 +89,15 @@ export function missionRows(st: Pick<Store, "sessions" | "running">): TaskRow[] 
     const queued = queue[s.id]?.length ?? 0;
     const agentsBlock = running ? [...(m?.blocks ?? [])].reverse().find((b): b is Extract<Block, { type: "agents" }> => b.type === "agents") : undefined;
     const agents = (agentsBlock?.agents ?? []).map((a) => ({ name: a.name, status: a.status, activity: a.activity }));
-    const goal = s.goal && goalLive(s.goal) ? `Goal pass ${s.goal.pass} of ${s.goal.max}` : undefined;
+    const persisting = s.persist && persistLive(s.persist) ? s.persist : undefined;
+    const goal =
+      s.goal && goalLive(s.goal)
+        ? `Goal pass ${s.goal.pass} of ${s.goal.max}`
+        : persisting
+          ? persisting.status === "finishing"
+            ? `Persistent, finishing pass ${persisting.pass}`
+            : `Persistent pass ${persisting.pass}`
+          : undefined;
     let state: TaskState;
     let label: string;
     if (prompts.length) {
@@ -109,7 +120,7 @@ export function missionRows(st: Pick<Store, "sessions" | "running">): TaskRow[] 
       label = "SparkBuddy paused";
     } else if (m && Date.now() - s.updatedAt < DAY && (m.status === "done" || m.status === "error" || m.status === "stopped")) {
       state = "done";
-      label = m.status === "error" ? "Ended with an error" : m.status === "stopped" ? "Stopped" : s.goal?.status === "met" ? "Goal met" : "Finished";
+      label = m.status === "error" ? "Ended with an error" : m.status === "stopped" ? "Stopped" : s.goal?.status === "met" ? "Goal met" : s.persist?.status === "finished" && s.persist.pass > 1 ? `Finished after ${s.persist.pass} persistent passes` : "Finished";
     } else {
       state = "idle";
       label = s.buddy && s.buddy.schedule !== "manual" ? `Runs every ${s.buddy.schedule}` : "Idle";
@@ -127,6 +138,7 @@ export function missionRows(st: Pick<Store, "sessions" | "running">): TaskRow[] 
       queued,
       agents,
       goal,
+      persist: persisting ? (persisting.status === "finishing" ? "finishing" : "working") : undefined,
       worktree: s.worktree?.status === "open" ? s.worktree.branch : undefined,
       snippet: snippetOf(m),
     });

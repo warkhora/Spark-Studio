@@ -9,6 +9,7 @@
    ============================================================ */
 
 import { effortSupport, type Effort } from "@/core/effort";
+import { readPalette } from "@/ui/palette";
 import { formatModelDisplayName } from "@/core/modelName";
 import { desktop } from "@/core/platform";
 import { BUILTIN_ORDER, kindOf, modelListFor, shortOf } from "@/core/providers";
@@ -132,7 +133,7 @@ function snapshot(): OverlayState {
   const conv = conversation(st);
   if (notice && Date.now() - notice.at < 12_000 && !conv.busy && !conv.error) conv.error = notice.text;
   return {
-    theme: { mode, beam: beam.length ? beam : BEAMS.ash },
+    theme: { mode, beam: beam.length ? beam : BEAMS.ash, palette: readPalette() },
     providers,
     provider,
     model,

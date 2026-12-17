@@ -313,6 +313,10 @@ export interface Session {
   partner?: boolean;
   /** Goal mode: keep working until a check passes */
   goal?: GoalState;
+  /** Persistent Mode: keeps improving after the main task, until Finish (v7.6) */
+  persist?: PersistState;
+  /** the Test tool: a stress-test and bug-hunting sweep on every run */
+  bugHunt?: boolean;
   /** forked into its own Git worktree */
   worktree?: WorktreeInfo;
   /** notes from other conversations, sent with this one's next prompt */
@@ -327,6 +331,13 @@ export interface GoalVerdict {
   pass: number;
   met: boolean;
   note: string;
+}
+
+export type PersistStatus = "idle" | "working" | "finishing" | "finished" | "stopped" | "capped" | "budget";
+export interface PersistState {
+  on: boolean;
+  pass: number;
+  status: PersistStatus;
 }
 
 export interface GoalState {

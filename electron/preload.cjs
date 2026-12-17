@@ -86,6 +86,7 @@ if (init) {
       status: (s) => ipcRenderer.invoke("ghosthand:status", s),
       ask: (req) => ipcRenderer.invoke("ghosthand:ask", req),
       resolved: (id) => ipcRenderer.invoke("ghosthand:resolved", id),
+      theme: (t) => ipcRenderer.invoke("ghosthand:theme", t),
       observe: (what, args) => ipcRenderer.invoke("ghosthand:observe", what, args),
       act: (actions, opts) => ipcRenderer.invoke("ghosthand:act", actions, opts),
       screenshot: (opts) => ipcRenderer.invoke("ghosthand:screenshot", opts),

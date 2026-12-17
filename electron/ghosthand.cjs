@@ -352,6 +352,15 @@ function createGhosthand({ app, send, focusApp }) {
     status: (s) => setState({ status: String(s?.status || "ready"), label: String(s?.label || "").slice(0, 120), listening: !!s?.listening, note: typeof s?.note === "string" ? s.note.slice(0, 120) : state.note }),
     ask: (req) => setState({ ask: req && typeof req.id === "string" ? { id: req.id, action: String(req.action || "").slice(0, 200), detail: String(req.detail || "").slice(0, 600), kind: String(req.kind || "") } : null, status: req ? "waiting" : state.status }),
     resolved: (id) => state.ask?.id === id && setState({ ask: null, status: "working", label: "" }),
+    /** the app's theme changed: the HUD wears the same colors (plain computed colors only) */
+    theme: (t) => {
+      const SAFE = /^(rgba?\([\d.,\s%/]+\)|color\(srgb[\d.\s/%-]+\)|#[0-9a-f]{3,8})$/i;
+      if (!t || typeof t !== "object") return;
+      const next = { mode: t.mode === "light" ? "light" : "dark" };
+      for (const k of ["panel", "fg", "muted", "faint", "line", "hover"]) if (typeof t[k] === "string" && t[k].length <= 80 && SAFE.test(t[k])) next[k] = t[k];
+      state = { ...state, theme: next };
+      pushHud();
+    },
     observe: (what, args = {}) => {
       if (what === "windows") return call("windows");
       if (what === "focused") return call("focused");

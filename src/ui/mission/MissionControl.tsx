@@ -139,7 +139,13 @@ function Row({ r, onNote, onClose }: { r: TaskRow; onNote: () => void; onClose: 
               </Button>
             </>
           )}
-          {r.state === "working" && running !== r.sid && r.goal && (
+          {r.persist === "working" && (
+            <Button size="sm" variant="ghost" onClick={() => st().finishPersistent(r.sid)} title="Finish: the improvement under way is the last one; Spark completes it, verifies it and wraps up">
+              <IconCheck size={12} /> Finish
+            </Button>
+          )}
+          {r.persist === "finishing" && <span className="px-1.5 text-[12px] text-faint">Finishing…</span>}
+          {r.state === "working" && running !== r.sid && r.goal?.startsWith("Goal") && (
             <Button size="sm" variant="ghost" onClick={() => (st().openTarget(r.sid), st().setGoal({ on: false }))}>
               <IconTarget size={12} /> End goal
             </Button>

@@ -218,6 +218,8 @@ export interface GhosthandBridge {
   status(s: { status: "ready" | "working" | "waiting" | "stopped" | "done"; label?: string; listening?: boolean; note?: string }): Promise<void>;
   ask(req: { id: string; action: string; detail: string; kind?: string } | null): Promise<void>;
   resolved(id: string): Promise<void>;
+  /** the HUD follows the app's theme (v7.6; older builds don't have it) */
+  theme?(t: import("@/ui/palette").Palette): Promise<void>;
   observe(what: "tree", args?: { max?: number; query?: string }): Promise<{ window: GhostWindow; elements: GhostElement[]; more: boolean }>;
   observe(what: "windows"): Promise<GhostWindow[]>;
   observe(what: "foreground"): Promise<GhostWindow>;

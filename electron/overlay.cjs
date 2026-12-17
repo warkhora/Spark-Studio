@@ -90,6 +90,14 @@ function createOverlay({ origin, relay, focusApp, preload }) {
       return { action: "deny" };
     });
     wc.on("will-navigate", (e) => e.preventDefault());
+    // the shortcut pressed inside the overlay, wherever the focus is (an answer, a button, nothing):
+    // closes it even where the system hands the keystroke to the focused window first
+    wc.on("before-input-event", (e, input) => {
+      if (input.type !== "keyDown" || input.isAutoRepeat || !matches(input, shortcut)) return;
+      e.preventDefault();
+      lastKeyClose = Date.now();
+      close();
+    });
     wc.on("render-process-gone", () => {
       if (ov && !ov.isDestroyed()) ov.destroy();
     });
@@ -156,9 +164,13 @@ function createOverlay({ origin, relay, focusApp, preload }) {
     closeTimer = setTimeout(hide, 420);
   }
 
+  let lastKeyClose = 0;
+  /** the shortcut always closes an overlay that's showing, even when another app or the desktop
+      has the focus; pressed again while it's leaving, it comes back */
   function toggle() {
+    // the same keystroke, already handled inside the overlay window
+    if (Date.now() - lastKeyClose < 350) return;
     if (!visible() || closeTimer) return show();
-    if (!ov.isFocused()) return ov.focus();
     close();
   }
 
@@ -260,6 +272,26 @@ function createOverlay({ origin, relay, focusApp, preload }) {
   }
 
   /* ---------------- shortcut ---------------- */
+
+  /** does a key press match an accelerator such as "CommandOrControl+E" or "Alt+Shift+Space"? */
+  function matches(input, accel) {
+    if (!accel) return false;
+    const parts = String(accel).split("+").map((p) => p.trim().toLowerCase());
+    const key = parts.pop();
+    const want = { ctrl: false, meta: false, alt: false, shift: false };
+    for (const p of parts) {
+      if (p === "commandorcontrol" || p === "cmdorctrl") want[process.platform === "darwin" ? "meta" : "ctrl"] = true;
+      else if (p === "control" || p === "ctrl") want.ctrl = true;
+      else if (p === "command" || p === "cmd" || p === "super" || p === "meta") want.meta = true;
+      else if (p === "alt" || p === "option" || p === "altgr") want.alt = true;
+      else if (p === "shift") want.shift = true;
+    }
+    if (!!input.control !== want.ctrl || !!input.meta !== want.meta || !!input.alt !== want.alt || !!input.shift !== want.shift) return false;
+    const k = String(input.key || "").toLowerCase();
+    if (key === "space") return k === " ";
+    if (key === "plus") return k === "+";
+    return k === key || String(input.code || "").toLowerCase() === `key${key}` || String(input.code || "").toLowerCase() === `digit${key}`;
+  }
 
   function setShortcut(accel) {
     if (shortcut) {

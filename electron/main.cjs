@@ -584,6 +584,7 @@ function setupIpc() {
   handle("ghosthand:status", (s) => ghosthand.status(s));
   handle("ghosthand:ask", (req) => ghosthand.ask(req));
   handle("ghosthand:resolved", (id) => ghosthand.resolved(String(id)));
+  handle("ghosthand:theme", (t) => ghosthand.theme(t));
   handle("ghosthand:observe", (what, args) => ghosthand.observe(String(what), args));
   handle("ghosthand:act", (actions, opts) => ghosthand.act(actions, opts));
   handle("ghosthand:screenshot", (opts) => ghosthand.screenshot(opts));
