@@ -218,10 +218,12 @@ async function handleApi(request, url) {
       return jsonResponse(502, { error: "Couldn't reach Spark's search service. Check your internet connection." });
     }
   }
-  if (name === "composio" && request.method === "POST") {
+  // Composio: GET says whether it's set up, POST does the rest. Both go to the website, which holds the key.
+  if (name === "composio" && (request.method === "GET" || request.method === "POST")) {
     try {
-      const body = await bodyOf(request);
-      return relay(await net.fetch(`${WEB}/api/composio`, { method: "POST", headers: { "content-type": "application/json" }, body, credentials: "omit", signal: request.signal }));
+      const post = request.method === "POST";
+      const init = post ? { method: "POST", headers: { "content-type": "application/json" }, body: await bodyOf(request) } : { method: "GET" };
+      return relay(await net.fetch(`${WEB}/api/composio`, { ...init, credentials: "omit", signal: request.signal }));
     } catch {
       return jsonResponse(502, { error: "upstream_unreachable", message: "Couldn't reach Spark's connector service. Check your internet connection." });
     }
