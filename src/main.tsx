@@ -3,6 +3,9 @@ import { createRoot } from "react-dom/client";
 import { applyProfileSwitch } from "./state/profiles";
 import "./index.css";
 
+// the end of a 1-click connection (Composio) in the web version: the sign-in window closes itself
+if (new URLSearchParams(location.search).has("composio_done") && window.opener) window.close();
+
 /** what desktop.html does before the first paint, for the account that is live after a switch */
 function applyLook() {
   try {

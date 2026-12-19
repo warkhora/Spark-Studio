@@ -32,6 +32,7 @@ const { createBrowser } = require("./browser.cjs");
 const { createSessions } = require("./sessions.cjs");
 const { googleSignIn } = require("./google.cjs");
 const { createOAuth, SCHEME: OAUTH_SCHEME } = require("./oauth.cjs");
+const { createComposio } = require("./composio.cjs");
 const { createImap } = require("./imap.cjs");
 const { accountSignIn, cancelAccountSignIn } = require("./account.cjs");
 const { createGhosthand } = require("./ghosthand.cjs");
@@ -215,6 +216,14 @@ async function handleApi(request, url) {
       return relay(await net.fetch(`${WEB}/api/search${url.search}`, { credentials: "omit", signal: request.signal }));
     } catch {
       return jsonResponse(502, { error: "Couldn't reach Spark's search service. Check your internet connection." });
+    }
+  }
+  if (name === "composio" && request.method === "POST") {
+    try {
+      const body = await bodyOf(request);
+      return relay(await net.fetch(`${WEB}/api/composio`, { method: "POST", headers: { "content-type": "application/json" }, body, credentials: "omit", signal: request.signal }));
+    } catch {
+      return jsonResponse(502, { error: "upstream_unreachable", message: "Couldn't reach Spark's connector service. Check your internet connection." });
     }
   }
   if (name === "fetch-page" || name === "mcp-proxy") {
@@ -565,6 +574,9 @@ function setupIpc() {
   handle("oauth:token", (provider) => ok(() => oauth().token(String(provider))));
   handle("oauth:all", () => ok(() => oauth().all()));
   handle("oauth:disconnect", (provider) => ok(() => oauth().disconnect(String(provider))));
+  /* v7.8: Composio managed sign-in */
+  handle("composio:user", () => ok(() => composio().userId()));
+  handle("composio:connect", (toolkit) => ok(() => composio().connect(String(toolkit))));
 
   handle("google", async (opts) => {
     try {
@@ -698,9 +710,16 @@ function oauth() {
   if (!oauthApi) oauthApi = createOAuth({ app, safeStorage, shell, web: WEB, send: (ev) => win?.webContents.send("oauth:event", ev) });
   return oauthApi;
 }
-/** sparkstudio://oauth/callback: the fallback way back from a sign-in when the fixed ports are taken */
+let composioApi = null;
+function composio() {
+  if (!composioApi) composioApi = createComposio({ app, safeStorage, shell, web: WEB });
+  return composioApi;
+}
+/** sparkstudio://oauth/callback and sparkstudio://composio/callback: the fallback way back from a
+    sign-in when the fixed ports are taken */
 function openSchemeUrl(url) {
-  if (typeof url === "string" && url.startsWith(`${OAUTH_SCHEME}://`) && app.isReady()) oauth().handleUrl(url);
+  if (typeof url !== "string" || !url.startsWith(`${OAUTH_SCHEME}://`) || !app.isReady()) return;
+  if (!composio().handleUrl(url)) oauth().handleUrl(url);
 }
 if (process.defaultApp && process.argv.length >= 2) app.setAsDefaultProtocolClient(OAUTH_SCHEME, process.execPath, [path.resolve(process.argv[1])]);
 else app.setAsDefaultProtocolClient(OAUTH_SCHEME);

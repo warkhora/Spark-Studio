@@ -11,6 +11,7 @@ style.textContent = `
 html,body{margin:0;height:100%;background:#d9dade;overflow:hidden;font:500 14px/1.45 system-ui,sans-serif}
 #view{position:fixed;inset:0}
 #view canvas{display:block;width:100%;height:100%;outline:none;object-fit:contain}
+#gfx{position:fixed;left:10px;bottom:8px;padding:3px 8px;border-radius:7px;background:rgb(0 0 0/.42);color:rgb(255 255 255/.82);font:500 11px/1.4 system-ui,sans-serif;pointer-events:none;white-space:nowrap;max-width:calc(100% - 20px);overflow:hidden;text-overflow:ellipsis}
 #hud{position:fixed;left:14px;top:12px;max-width:60%;white-space:pre-wrap;color:#fff;text-shadow:0 1px 3px rgb(0 0 0/.65),0 0 1px rgb(0 0 0/.7);pointer-events:none}`;
 document.head.append(style);
 const view = document.createElement("div");
@@ -20,7 +21,9 @@ canvas.tabIndex = 0;
 view.append(canvas);
 const hud = document.createElement("div");
 hud.id = "hud";
-document.body.append(view, hud);
+const gfx = document.createElement("div");
+gfx.id = "gfx";
+document.body.append(view, hud, gfx);
 
 const post = (m: Record<string, unknown>, transfer: Transferable[] = []) => parent.postMessage({ __spark3d: 1, ...m }, "*", transfer);
 const emit = (event: string, data?: unknown) => post({ event, data });
@@ -154,9 +157,14 @@ addEventListener("message", async (e) => {
   }
 });
 
+const MODE = { realtime: "Real time", ray: "Ray traced", path: "Path traced" } as const;
 let last = "";
 setInterval(() => {
   const s = engine.status();
+  // what draws it, on which card, how fast (v7.8)
+  const g = s.gfx;
+  const line = [g ? `${g.api} · ${g.backend} · ${g.gpu}` : "", MODE[engine.quality.mode], s.tracing && s.spp ? `${s.spp} ray${s.spp > 1 ? "s" : ""}/px` : "", `${s.fps} fps`].filter(Boolean).join(" · ");
+  if (gfx.textContent !== line) gfx.textContent = line;
   const key = JSON.stringify(s);
   if (key === last) return;
   last = key;

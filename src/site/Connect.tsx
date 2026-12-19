@@ -1,13 +1,12 @@
-/* New in 7.7: 1-click connectors, the Effort slider overhaul and real Liquid Glass everywhere. */
+/* New in 7.8: 1-click connectors through Composio, and a faster 3D sandbox you can fly through. */
 
 const NEW: [string, string][] = [
-  ["1-click connectors", "Press Connect next to GitHub, Google Drive and Gmail, Notion, Discord or Linear, sign in in your own browser, and you're back in Spark, connected. No keys to create or copy; power users can still paste one under Advanced."],
-  ["Stays signed in", "Tokens are kept encrypted on your computer and renewed in the background before they expire, so Google doesn't sign you out every hour."],
-  ["Safe Google defaults", "Out of the box Spark asks Google only for the files it creates and for sending mail, scopes that need no paid security review. Full Gmail and Drive access is one switch away for your own Google Cloud app in Testing mode."],
-  ["An Effort slider that glides", "A bigger track and knob that follow your finger 1:1 and settle softly on the nearest level when you let go. Labels have room to breathe, X-High is now Extra High, and Persistent keeps a soft purple glow for as long as it's selected."],
-  ["Subagents stay on in Persistent", "Persistent Mode needs its subagents, so their switch is locked on while it's selected and tells you why."],
-  ["Real Liquid Glass", "Every menu, dropdown and dialog now blurs what's behind it in your theme's colors (24 px blur, more saturation) instead of turning flat gray."],
-  ["A crisper overlay", "Ctrl+E's squircle has exactly one corner, and its light beam runs twice as fast at a steady speed, tapered at both ends, dissolving into where it started."],
+  ["Connect, and that's it", "Press Connect next to GitHub, Gmail, Google Drive, Notion, Linear or Discord, sign in in your browser, and Spark shows you as connected. No apps to register and no keys to copy, in the desktop app and on the web."],
+  ["Managed sign-in", "Connections run through Composio's managed OAuth: it keeps the tokens and renews them, and Spark's server adds nothing but its own key. Each install has a private id of its own, so your connections are only yours."],
+  ["Paste a token if you like", "Power users can still use their own token under Advanced / Custom token, for any service."],
+  ["Fly through your scenes", "WASD or the arrow keys move the 3D camera, Shift goes faster, Space or E rises and Q sinks, next to the mouse orbit you already know. Games that use the keys keep them."],
+  ["Faster path tracing", "Up to 240 FPS while the camera moves, with resolution that adapts instead of stuttering, and more rays per frame once it stops. The denoiser keeps its history while you move, and a still picture always finishes at full resolution."],
+  ["Know what's drawing", "The 3D view shows the graphics backend and card it runs on, for example Direct3D 11 on an RTX 5070, with the frame rate and rays per pixel."],
 ];
 
 const SERVICES = [
@@ -40,7 +39,7 @@ function Still() {
           </div>
         ))}
       </div>
-      <p className="mt-3 text-[12.5px] text-faint">Signs in in your browser. Tokens stay encrypted on this computer.</p>
+      <p className="mt-3 text-[12.5px] text-faint">Signs in in your browser. Composio keeps the tokens and renews them.</p>
     </div>
   );
 }
@@ -49,7 +48,7 @@ export function Connect() {
   return (
     <section id="connect" className="site-section">
       <h2 className="site-h2 max-w-[20ch]">Connect in one click</h2>
-      <p className="mt-6 max-w-[58ch] text-[18px] leading-[1.55] text-muted">Spark Studio 7.7 connects to your tools without a single API key, and makes every menu real Liquid Glass.</p>
+      <p className="mt-6 max-w-[58ch] text-[18px] leading-[1.55] text-muted">Spark Studio 7.8 connects to your tools in one click, with nothing to set up, and makes the 3D sandbox fast enough to fly through.</p>
       <div className="mt-14 grid grid-cols-1 items-start gap-x-16 gap-y-12 lg:grid-cols-[1fr_minmax(0,440px)]">
         <dl className="grid gap-x-12 gap-y-8 sm:grid-cols-2">
           {NEW.map(([t, d]) => (

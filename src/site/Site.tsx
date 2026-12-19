@@ -58,7 +58,7 @@ export function Site() {
 
 const LINKS = [
   ["#modes", "Modes"],
-  ["#connect", "7.7"],
+  ["#connect", "7.8"],
   ["#suite", "Suite"],
   ["#builder", "Builder"],
   ["#browser", "Browser"],
@@ -171,8 +171,8 @@ function Hero() {
     <section className="site-wrap grid items-end gap-x-16 gap-y-12 pb-20 pt-14 sm:pt-20 lg:grid-cols-[1.35fr_1fr]">
       <div>
         <a href="#connect" className="site-new mb-7 inline-flex items-center gap-2.5 rounded-full border border-line-strong py-1.5 pl-1.5 pr-4 text-[14px] text-muted transition-colors hover:text-fg">
-          <span className="rounded-full bg-fg px-2.5 py-0.5 text-[12.5px] font-semibold text-bg">v7.7</span>
-          Liquid Glass Fixes, Effort Slider Overhaul & 1-Click OAuth Connectors
+          <span className="rounded-full bg-fg px-2.5 py-0.5 text-[12.5px] font-semibold text-bg">v7.8</span>
+          Composio 1-Click Connectors, Faster Path Tracing & Free-Fly 3D Camera
         </a>
         <h1 className="site-h1">The AI workspace you own</h1>
         <p className="mt-7 max-w-[46ch] text-[19px] leading-[1.55] text-muted">

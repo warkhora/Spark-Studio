@@ -28,12 +28,16 @@ export interface McpServerConfig {
 
 /** v7.7: how a connector got its token. "oauth": 1-click sign-in (desktop); the token is kept
     encrypted by the app, refreshed in the background, and never written to settings storage */
-export type TokenSource = "oauth" | "manual";
+export type TokenSource = "oauth" | "manual" | "composio";
+/** v7.8: "composio": 1-click sign-in through Composio. Composio keeps the credentials; requests go
+    through Spark's server (api/composio.ts), named by the connected account id in `composioId` */
+export const viaComposio = (c: { via?: TokenSource; composioId?: string }) => c.via === "composio" && !!c.composioId;
 
 export interface GithubConfig {
   enabled: boolean;
   via?: TokenSource;
   token: string;
+  composioId?: string;
   /** optional default "owner/repo" */
   defaultRepo: string;
   /** login of the token owner (filled by Test) */
@@ -65,6 +69,8 @@ export interface GoogleConfig {
   expiresAt?: number;
   /** account email (filled by Test / sign-in) */
   email?: string;
+  /** Composio connected accounts: Gmail and Drive are separate services there */
+  composioIds?: { gmail?: string; drive?: string };
   gmail: boolean;
   drive: boolean;
 }
@@ -75,6 +81,7 @@ export interface NotionConfig {
   via?: TokenSource;
   /** OAuth access token or an internal integration secret */
   token: string;
+  composioId?: string;
   workspace?: string;
 }
 export interface LinearConfig {
@@ -82,6 +89,7 @@ export interface LinearConfig {
   via?: TokenSource;
   /** OAuth access token or a personal API key */
   token: string;
+  composioId?: string;
   expiresAt?: number;
   account?: string;
 }
@@ -89,6 +97,7 @@ export interface DiscordConfig {
   enabled: boolean;
   via?: TokenSource;
   token: string;
+  composioId?: string;
   expiresAt?: number;
   account?: string;
   /** the channel webhook chosen during sign-in (or pasted): where discord_post_message posts */
@@ -181,3 +190,9 @@ export function withoutOAuthTokens(c: ConnectorSettings): ConnectorSettings {
   return out;
 }
 
+
+/** a connector that can make requests: a token, or a Composio connection */
+export const githubLive = (g: GithubConfig) => !!g.token.trim() || viaComposio(g);
+export const googleLive = (g: GoogleConfig) => !!g.accessToken.trim() || (g.via === "composio" && !!(g.composioIds?.gmail || g.composioIds?.drive));
+export const notionLive = (n: NotionConfig) => !!n.token.trim() || viaComposio(n);
+export const linearLive = (l: LinearConfig) => !!l.token.trim() || viaComposio(l);

@@ -8,6 +8,7 @@
    • a pasted short-lived access token (e.g. from the OAuth Playground). */
 
 import { desktop, xfetch } from "../platform";
+import { composioFetch } from "./composio";
 import type { GoogleConfig } from "./types";
 
 export class GoogleError extends Error {}
@@ -23,14 +24,25 @@ export const GOOGLE_SCOPES = {
   mailbox: ["https://www.googleapis.com/auth/gmail.modify", "https://www.googleapis.com/auth/gmail.compose", "https://www.googleapis.com/auth/gmail.send"],
 };
 
+/** the Composio connection a Google API address needs: Gmail and Drive are separate there */
+const composioFor = (cfg: GoogleConfig, url: string) => (cfg.via !== "composio" ? undefined : url.startsWith("https://gmail.") ? cfg.composioIds?.gmail : cfg.composioIds?.drive);
+
 export function tokenUsable(cfg: GoogleConfig): boolean {
+  if (cfg.via === "composio") return !!cfg.composioIds?.gmail;
   return !!cfg.accessToken.trim() && (!cfg.expiresAt || cfg.expiresAt > Date.now() + 30_000);
 }
 
 async function g<T>(cfg: GoogleConfig, url: string, init: RequestInit = {}, signal?: AbortSignal, raw = false): Promise<T> {
-  if (!cfg.accessToken.trim()) throw new GoogleError("Google isn't connected — sign in or paste an access token in Settings → Connectors.");
-  if (cfg.expiresAt && cfg.expiresAt < Date.now()) throw new GoogleError("The Google access token has expired — sign in again in Settings → Connectors.");
-  const res = await xfetch(url, { ...init, signal, headers: { authorization: `Bearer ${cfg.accessToken.trim()}`, ...(init.headers ?? {}) } });
+  const account = composioFor(cfg, url);
+  let res: Response;
+  if (cfg.via === "composio") {
+    if (!account) throw new GoogleError(`${url.startsWith("https://gmail.") ? "Gmail" : "Google Drive"} isn't connected — press Connect in Settings → Connectors.`);
+    res = await composioFetch(account, url, { ...init, signal });
+  } else {
+    if (!cfg.accessToken.trim()) throw new GoogleError("Google isn't connected — sign in or paste an access token in Settings → Connectors.");
+    if (cfg.expiresAt && cfg.expiresAt < Date.now()) throw new GoogleError("The Google access token has expired — sign in again in Settings → Connectors.");
+    res = await xfetch(url, { ...init, signal, headers: { authorization: `Bearer ${cfg.accessToken.trim()}`, ...(init.headers ?? {}) } });
+  }
   const text = await res.text();
   if (!res.ok) {
     let msg = text.slice(0, 300);
@@ -379,6 +391,10 @@ export async function driveCreate(cfg: GoogleConfig, name: string, content: stri
 
 /** identity check for Settings → Test */
 export async function googleWhoami(cfg: GoogleConfig, signal?: AbortSignal): Promise<string> {
+  if (cfg.via === "composio") {
+    if (cfg.composioIds?.gmail) return (await g<{ emailAddress?: string }>(cfg, `${GMAIL}/profile`, {}, signal)).emailAddress ?? "connected";
+    return (await g<{ user?: { emailAddress?: string } }>(cfg, `${DRIVE}/about?fields=user`, {}, signal)).user?.emailAddress ?? "connected";
+  }
   const r = await g<{ email?: string; scope?: string }>(cfg, `https://www.googleapis.com/oauth2/v3/tokeninfo?access_token=${encodeURIComponent(cfg.accessToken.trim())}`, {}, signal);
   return r.email ?? "connected";
 }

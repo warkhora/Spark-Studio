@@ -156,7 +156,7 @@ export class Engine {
         this.emit(e.code === "KeyY" || e.shiftKey ? "redo" : "undo");
         return;
       }
-      if (this.playing && ["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code)) e.preventDefault();
+      if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code) && !e.ctrlKey && !e.metaKey && !e.altKey) e.preventDefault();
       if (!e.repeat) {
         this.keys.add(e.code);
         if (this.playing) this.script?.fire("key", e.code);
@@ -1182,8 +1182,46 @@ export class Engine {
       moving = true;
     }
     if (moving) this.touch();
+    this.fly(dt);
     const orbit = s.on ? this.studioOrbit : this.orbit;
     if (orbit.enabled && !(this.timeline.playing && !s.on)) orbit.update();
+  }
+
+  /** WASD / arrow keys fly the camera (v7.8): Shift to go faster, Space or E up, Q down.
+      Not while a scene that steers something with the keys is playing, or the camera follows something. */
+  private flyVel = new THREE.Vector3();
+  private fly(dt: number) {
+    const s = this.studio.on;
+    const orbit = s ? this.studioOrbit : this.orbit;
+    const cam = s ? this.studio.camera : this.camera;
+    const k = this.keys;
+    const off =
+      !orbit.enabled ||
+      this.recording ||
+      (!s && (!!this.follow || this.timeline.playing || (this.playing && ([...this.objs.values()].some((o) => o.spec.control) || !!this.script?.usesKeys())))) ||
+      ["ControlLeft", "ControlRight", "MetaLeft", "MetaRight", "AltLeft", "AltRight"].some((c) => k.has(c));
+    const want = new THREE.Vector3();
+    if (!off) {
+      const f = (k.has("KeyW") || k.has("ArrowUp") ? 1 : 0) - (k.has("KeyS") || k.has("ArrowDown") ? 1 : 0);
+      const r = (k.has("KeyD") || k.has("ArrowRight") ? 1 : 0) - (k.has("KeyA") || k.has("ArrowLeft") ? 1 : 0);
+      const u = (k.has("Space") || k.has("KeyE") ? 1 : 0) - (k.has("KeyQ") ? 1 : 0);
+      if (f || r || u) {
+        const ahead = cam.getWorldDirection(new THREE.Vector3());
+        const right = new THREE.Vector3().crossVectors(ahead, cam.up).normalize();
+        // speed follows how far away the orbit point is, so small and big scenes both feel right
+        const speed = Math.min(60, Math.max(1.5, cam.position.distanceTo(orbit.target) * 1.1)) * (k.has("ShiftLeft") || k.has("ShiftRight") ? 3 : 1);
+        want.addScaledVector(ahead, f).addScaledVector(right, r).addScaledVector(cam.up, u).normalize().multiplyScalar(speed);
+      }
+    }
+    // eases in and out instead of jumping to full speed
+    this.flyVel.lerp(want, 1 - Math.exp(-dt * 12));
+    if (this.flyVel.lengthSq() < 1e-4 && !want.lengthSq()) {
+      this.flyVel.set(0, 0, 0);
+      return;
+    }
+    const step = this.flyVel.clone().multiplyScalar(dt);
+    cam.position.add(step);
+    orbit.target.add(step);
   }
 
   /** a picture, as good as the current quality allows in a few seconds */
@@ -1227,6 +1265,12 @@ export class Engine {
     }
   }
 
+  /** the graphics backend and card, as the browser reports them (v7.8) */
+  private gfxSeen: ReturnType<typeof gfxOf> | null = null;
+  get gfx() {
+    return (this.gfxSeen ??= gfxOf(this.renderer.getContext()));
+  }
+
   status(): FrameStatus {
     return {
       playing: this.playing,
@@ -1235,6 +1279,8 @@ export class Engine {
       samples: this.tracer?.samples ?? 0,
       target: this.quality.samples,
       tracing: this.tracing,
+      spp: this.tracing ? (this.tracer?.spp ?? 1) * this.quality.rays : 0,
+      gfx: this.gfx,
       timeline: { time: round(this.timeline.time), playing: this.timeline.playing, duration: this.doc.timeline?.duration ?? 0 },
       recording: this.recording,
       triangles: this.renderer.info.render.triangles,
@@ -1271,6 +1317,32 @@ function uvMaterial() {
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.anisotropy = 8;
   return (uvMat = new THREE.MeshBasicMaterial({ map: t, side: THREE.DoubleSide, toneMapped: false }));
+}
+
+/** "ANGLE (NVIDIA, NVIDIA GeForce RTX 5070 (0x00002F04) Direct3D11 vs_5_0 ps_5_0, D3D11)"
+    → { api: "WebGL 2", backend: "Direct3D 11", gpu: "NVIDIA GeForce RTX 5070" } */
+export function gfxOf(gl: WebGLRenderingContext | WebGL2RenderingContext): { api: string; backend: string; gpu: string } {
+  const api = typeof WebGL2RenderingContext !== "undefined" && gl instanceof WebGL2RenderingContext ? "WebGL 2" : "WebGL";
+  let raw = "";
+  try {
+    const ext = gl.getExtension("WEBGL_debug_renderer_info");
+    raw = String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? "");
+  } catch {
+    /* hidden by the browser */
+  }
+  const m = /^ANGLE \((.*)\)$/.exec(raw.trim());
+  const inner = m ? m[1] : raw;
+  const parts = inner.split(/,\s*/);
+  const tag = (m ? parts[parts.length - 1] : raw).toLowerCase();
+  const backend = /d3d11|direct3d ?11/.test(tag) ? "Direct3D 11" : /d3d9/.test(tag) ? "Direct3D 9" : /vulkan/.test(inner.toLowerCase()) ? "Vulkan" : /metal/.test(tag) ? "Metal" : /swiftshader/i.test(inner) ? "SwiftShader (software)" : /opengl|gl es/.test(tag) ? "OpenGL" : "WebGL";
+  let gpu = (m ? parts.slice(1, -1).join(", ") || parts[0] : raw)
+    .replace(/Vulkan [\d.]+ \((.*)\)/, "$1")
+    .replace(/\(0x[0-9a-f]+\)/gi, "")
+    .replace(/\b(Direct3D\d+|vs_\d_\d|ps_\d_\d|OpenGL.*|Metal.*)\b/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  gpu = gpu.replace(/^(NVIDIA|AMD|Intel)\s+(?=\1)/i, "");
+  return { api, backend, gpu: gpu || "unknown graphics card" };
 }
 
 /** "w", "up", "space" → KeyW, ArrowUp, Space */

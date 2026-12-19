@@ -1,4 +1,30 @@
-# Setting up the 1-click connectors (v7.7)
+# Connectors: Composio first (v7.8), your own OAuth apps second (v7.7)
+
+## v7.8: Composio managed OAuth
+
+Since 7.8 the **Connect** buttons go through [Composio](https://composio.dev)'s managed OAuth apps,
+so nothing below is needed. All it takes is one environment variable in the Vercel project:
+
+- `COMPOSIO_API_KEY`: the project API key from Composio's dashboard (the value only, no
+  `COMPOSIO_API_KEY=` in front; the endpoint tolerates it, but the value should be just the key).
+
+How it fits together:
+
+- `api/composio.ts` is the only place the key is used. It makes connect links
+  (`POST /api/composio {action:"link"}`), lists a user's connections, disconnects them, and forwards
+  tool calls to Composio's proxy (`/tools/execute/proxy`), which adds the account's token. It only
+  forwards to each service's own API host, and only for accounts that belong to the calling user id.
+- Each desktop install makes a random user id (`spark_…`) and keeps it encrypted in
+  `userData/connectors.composio.bin`; the web app keeps one in localStorage. Composio stores the
+  tokens under that id.
+- The desktop app waits for the sign-in on `127.0.0.1:42813–42815/composio/callback`, then
+  `sparkstudio://composio/callback`, and polls the connection status as well.
+- Google is two Composio toolkits (Gmail, Google Drive); Discord's managed app has no webhook scope,
+  so posting still needs a channel webhook pasted under Advanced.
+
+If `COMPOSIO_API_KEY` is missing, the app falls back to the v7.7 setup below.
+
+## v7.7: your own OAuth apps
 
 Spark Studio's **Connect** buttons (Settings → Connectors) sign people in with GitHub, Google,
 Notion, Discord and Linear in their own browser. For that, Spark needs one OAuth app per service,

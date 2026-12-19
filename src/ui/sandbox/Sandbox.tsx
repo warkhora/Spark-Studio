@@ -280,11 +280,20 @@ function QualityMenu({ sid }: { sid: string }) {
           ))}
           {quality.mode !== "realtime" && (
             <div className="mt-1 grid gap-3 border-t border-line px-3 pb-2 pt-3">
-              <Slider label="Rays per pixel, each frame" value={quality.rays} min={1} max={16} step={1} onChange={(rays) => set({ rays })} />
+              <Slider label="Rays per pixel while moving (more when still)" value={quality.rays} min={1} max={16} step={1} onChange={(rays) => set({ rays })} />
               <Slider label="Sharpen a still picture up to" value={quality.samples} min={100} max={4000} step={100} onChange={(samples) => set({ samples })} />
               <Slider label="Light bounces" value={quality.bounces} min={1} max={12} step={1} onChange={(bounces) => set({ bounces })} />
             </div>
           )}
+          <div className="mt-1 border-t border-line px-3 pb-1.5 pt-2 text-[11.5px] leading-snug text-faint">
+            {status?.gfx && (
+              <div className="text-muted">
+                {status.gfx.backend} · {status.gfx.gpu}
+                {status.tracing && status.spp ? ` · ${status.spp} ray${status.spp > 1 ? "s" : ""}/px now` : ""} · {status.fps} fps
+              </div>
+            )}
+            <div>Fly with WASD or the arrow keys · Shift faster · Space or E up, Q down</div>
+          </div>
       </PopoverPanel>
     </div>
   );

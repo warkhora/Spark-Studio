@@ -152,6 +152,11 @@ export interface SparkDesktop {
   overlay?: OverlayHostBridge;
   /** v7.7: 1-click connectors */
   oauth?: OAuthBridge;
+  /** v7.8: Composio managed sign-in */
+  composio?: {
+    user(): Promise<OAuthResult<string>>;
+    connect(toolkit: string): Promise<OAuthResult<{ toolkit: string; account: string; status: string }>>;
+  };
 }
 
 export type OAuthProviderId = "github" | "google" | "notion" | "discord" | "linear";

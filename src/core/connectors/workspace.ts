@@ -2,15 +2,24 @@
    app requests go through the app (no CORS limits); tokens are sent only to the service's own API. */
 
 import { xfetch } from "../platform";
-import type { DiscordConfig, LinearConfig, NotionConfig } from "./types";
+import { composioFetch } from "./composio";
+import { viaComposio, type DiscordConfig, type LinearConfig, type NotionConfig } from "./types";
+
+/** a token, or a Composio connection */
+type Auth = string | { composio: string };
+const authOf = (c: { token: string; via?: NotionConfig["via"]; composioId?: string }): Auth => (viaComposio(c) ? { composio: c.composioId! } : c.token);
 
 export class WorkspaceError extends Error {}
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
 
-async function call<T>(service: string, url: string, token: string, init: RequestInit & { headers?: Record<string, string> } = {}, signal?: AbortSignal): Promise<T> {
-  if (!token.trim()) throw new WorkspaceError(`${service} isn't connected — connect it in Settings → Connectors.`);
-  const res = await xfetch(url, { ...init, signal, headers: { authorization: `Bearer ${token.trim()}`, ...(init.body ? { "content-type": "application/json" } : {}), ...(init.headers ?? {}) } });
+async function call<T>(service: string, url: string, auth: Auth, init: RequestInit & { headers?: Record<string, string> } = {}, signal?: AbortSignal): Promise<T> {
+  if (typeof auth === "string" && !auth.trim()) throw new WorkspaceError(`${service} isn't connected — connect it in Settings → Connectors.`);
+  const headers = { ...(init.body ? { "content-type": "application/json" } : {}), ...(init.headers ?? {}) };
+  const res =
+    typeof auth === "string"
+      ? await xfetch(url, { ...init, signal, headers: { authorization: `Bearer ${auth.trim()}`, ...headers } })
+      : await composioFetch(auth.composio, url, { ...init, signal, headers });
   const text = await res.text();
   if (!res.ok) {
     let msg = text.slice(0, 300);
@@ -45,7 +54,7 @@ const titleOf = (p: NotionPage) => {
 };
 
 export async function notionSearch(cfg: NotionConfig, query: string, signal?: AbortSignal): Promise<string> {
-  const r = await call<{ results: NotionPage[] }>("Notion", `${NOTION}/search`, cfg.token, { method: "POST", headers: nh, body: JSON.stringify({ query, page_size: 15, sort: { direction: "descending", timestamp: "last_edited_time" } }) }, signal);
+  const r = await call<{ results: NotionPage[] }>("Notion", `${NOTION}/search`, authOf(cfg), { method: "POST", headers: nh, body: JSON.stringify({ query, page_size: 15, sort: { direction: "descending", timestamp: "last_edited_time" } }) }, signal);
   if (!r.results.length) return "Nothing found. Spark only sees the pages shared with it when Notion was connected.";
   return r.results.map((p) => `- ${titleOf(p)} [${p.object} ${p.id}]${p.last_edited_time ? ` · edited ${p.last_edited_time.slice(0, 10)}` : ""}${p.url ? ` · ${p.url}` : ""}`).join("\n");
 }
@@ -87,14 +96,14 @@ const blockText = (b: Block): string => {
 
 export async function notionRead(cfg: NotionConfig, id: string, signal?: AbortSignal): Promise<string> {
   const pid = id.replace(/^.*?([0-9a-f]{32}|[0-9a-f-]{36}).*$/i, "$1");
-  const page = await call<NotionPage>("Notion", `${NOTION}/pages/${encodeURIComponent(pid)}`, cfg.token, { headers: nh }, signal);
+  const page = await call<NotionPage>("Notion", `${NOTION}/pages/${encodeURIComponent(pid)}`, authOf(cfg), { headers: nh }, signal);
   const lines: string[] = [`# ${titleOf(page)}`, ""];
   let cursor: string | undefined;
   for (let i = 0; i < 5; i++) {
     const r = await call<{ results: Block[]; has_more: boolean; next_cursor?: string }>(
       "Notion",
       `${NOTION}/blocks/${encodeURIComponent(pid)}/children?page_size=100${cursor ? `&start_cursor=${cursor}` : ""}`,
-      cfg.token,
+      authOf(cfg),
       { headers: nh },
       signal
     );
@@ -115,7 +124,7 @@ export async function notionCreatePage(cfg: NotionConfig, parentId: string, titl
   const page = await call<NotionPage>(
     "Notion",
     `${NOTION}/pages`,
-    cfg.token,
+    authOf(cfg),
     { method: "POST", headers: nh, body: JSON.stringify({ parent: { page_id: parentId }, properties: { title: { title: [{ text: { content: title.slice(0, 200) } }] } }, children: paragraphs }) },
     signal
   );
@@ -127,12 +136,11 @@ export async function notionCreatePage(cfg: NotionConfig, parentId: string, titl
 async function gql<T>(cfg: LinearConfig, query: string, variables: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
   // personal API keys go in as they are; OAuth tokens as Bearer
   const token = cfg.token.trim();
-  const res = await xfetch("https://api.linear.app/graphql", {
-    method: "POST",
-    signal,
-    headers: { "content-type": "application/json", authorization: token.startsWith("lin_api_") ? token : `Bearer ${token}` },
-    body: JSON.stringify({ query, variables }),
-  });
+  const init = { method: "POST", signal, body: JSON.stringify({ query, variables }) };
+  if (!viaComposio(cfg) && !token) throw new WorkspaceError("Linear isn't connected — connect it in Settings → Connectors.");
+  const res = viaComposio(cfg)
+    ? await composioFetch(cfg.composioId!, "https://api.linear.app/graphql", { ...init, headers: { "content-type": "application/json" } })
+    : await xfetch("https://api.linear.app/graphql", { ...init, headers: { "content-type": "application/json", authorization: token.startsWith("lin_api_") ? token : `Bearer ${token}` } });
   const j = (await res.json().catch(() => ({}))) as { data?: T; errors?: { message: string }[] };
   if (!res.ok || j.errors?.length) throw new WorkspaceError(`Linear: ${j.errors?.[0]?.message ?? res.status}`);
   return j.data as T;
@@ -178,6 +186,21 @@ export async function discordPost(cfg: DiscordConfig, content: string, signal?: 
 }
 
 export async function discordServers(cfg: DiscordConfig, signal?: AbortSignal): Promise<string> {
-  const r = await call<{ id: string; name: string; owner?: boolean }[]>("Discord", "https://discord.com/api/users/@me/guilds", cfg.token, {}, signal);
+  const r = await call<{ id: string; name: string; owner?: boolean }[]>("Discord", "https://discord.com/api/users/@me/guilds", authOf(cfg), {}, signal);
   return r.map((g) => `- ${g.name}${g.owner ? " (owner)" : ""}`).join("\n") || "No servers.";
+}
+
+/* ---------------- who's connected (v7.8, for Settings) ---------------- */
+
+export async function notionWho(cfg: NotionConfig, signal?: AbortSignal): Promise<string> {
+  const me = await call<{ name?: string; bot?: { workspace_name?: string } }>("Notion", `${NOTION}/users/me`, authOf(cfg), { headers: { "notion-version": "2022-06-28" } }, signal);
+  return me.bot?.workspace_name || me.name || "";
+}
+export async function linearWho(cfg: LinearConfig, signal?: AbortSignal): Promise<string> {
+  const d = await gql<{ viewer: { name?: string; email?: string } }>(cfg, "{ viewer { name email } }", {}, signal);
+  return d.viewer.email || d.viewer.name || "";
+}
+export async function discordWho(cfg: DiscordConfig, signal?: AbortSignal): Promise<string> {
+  const me = await call<{ username?: string; global_name?: string }>("Discord", "https://discord.com/api/users/@me", authOf(cfg), {}, signal);
+  return me.global_name || me.username || "";
 }

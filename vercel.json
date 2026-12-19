@@ -20,6 +20,9 @@
     },
     "api/oauth/exchange.ts": {
       "maxDuration": 30
+    },
+    "api/composio.ts": {
+      "maxDuration": 60
     }
   },
   "headers": [

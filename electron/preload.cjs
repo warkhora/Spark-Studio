@@ -87,6 +87,10 @@ if (init) {
       disconnect: (provider) => ipcRenderer.invoke("oauth:disconnect", provider),
       onEvent: (cb) => void ipcRenderer.on("oauth:event", (_e, ev) => cb(ev)),
     },
+    composio: {
+      user: () => ipcRenderer.invoke("composio:user"),
+      connect: (toolkit) => ipcRenderer.invoke("composio:connect", toolkit),
+    },
     ghosthand: {
       arm: (opts) => ipcRenderer.invoke("ghosthand:arm", opts),
       disarm: () => ipcRenderer.invoke("ghosthand:disarm"),

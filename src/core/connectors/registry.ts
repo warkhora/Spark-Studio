@@ -15,7 +15,7 @@ import * as google from "./google";
 import * as ws from "./workspace";
 import { callMcpTool } from "./mcp";
 import * as sb from "./supabase";
-import type { BridgeStatus, ConnectorSettings, McpToolInfo } from "./types";
+import { githubLive, googleLive, linearLive, notionLive, viaComposio, type BridgeStatus, type ConnectorSettings, type McpToolInfo } from "./types";
 
 export interface ConnectorResult {
   content: string;
@@ -82,7 +82,7 @@ export function buildConnectorTools(ctx: RegistryContext): ConnectorTool[] {
   const used = new Set<string>();
 
   /* ---------- GitHub ---------- */
-  if (c.github.enabled && c.github.token.trim()) {
+  if (c.github.enabled && githubLive(c.github)) {
     const g = c.github;
     const repoArgs = { owner: str("Repository owner (defaults to the configured repo)."), repo: str("Repository name (defaults to the configured repo).") };
     tools.push(
@@ -255,7 +255,7 @@ export function buildConnectorTools(ctx: RegistryContext): ConnectorTool[] {
   }
 
   /* ---------- Gmail & Google Drive ---------- */
-  if (c.google.enabled && c.google.accessToken.trim()) {
+  if (c.google.enabled && googleLive(c.google)) {
     const gc = c.google;
     const num = (a: Record<string, unknown>, k: string) => (typeof a[k] === "number" ? (a[k] as number) : Number(a[k]) || 0);
     const draftArgs = {
@@ -356,11 +356,17 @@ export function buildConnectorTools(ctx: RegistryContext): ConnectorTool[] {
       };
       for (let i = tools.length - 1; i >= 0; i--) if (tools[i].source === "google" && allowed[tools[i].spec.name] === false) tools.splice(i, 1);
     }
+    // through Composio, Gmail and Drive are connected one by one
+    if (gc.via === "composio")
+      for (let i = tools.length - 1; i >= 0; i--) {
+        const n = tools[i].spec.name;
+        if (tools[i].source === "google" && ((n.startsWith("gmail_") && !gc.composioIds?.gmail) || (n.startsWith("gdrive_") && !gc.composioIds?.drive))) tools.splice(i, 1);
+      }
     tools.filter((t) => t.source === "google").forEach((t) => used.add(t.spec.name));
   }
 
   /* ---------- Notion ---------- */
-  if (c.notion.enabled && c.notion.token.trim()) {
+  if (c.notion.enabled && notionLive(c.notion)) {
     const nc = c.notion;
     tools.push(
       {
@@ -394,7 +400,7 @@ export function buildConnectorTools(ctx: RegistryContext): ConnectorTool[] {
   }
 
   /* ---------- Linear ---------- */
-  if (c.linear.enabled && c.linear.token.trim()) {
+  if (c.linear.enabled && linearLive(c.linear)) {
     const lc = c.linear;
     tools.push(
       {
@@ -432,9 +438,9 @@ export function buildConnectorTools(ctx: RegistryContext): ConnectorTool[] {
   }
 
   /* ---------- Discord ---------- */
-  if (c.discord.enabled && (c.discord.token.trim() || c.discord.webhook.trim())) {
+  if (c.discord.enabled && (c.discord.token.trim() || viaComposio(c.discord) || c.discord.webhook.trim())) {
     const dc = c.discord;
-    if (dc.token.trim())
+    if (dc.token.trim() || viaComposio(dc))
       tools.push({
         source: "discord",
         capability: null,

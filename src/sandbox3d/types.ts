@@ -219,6 +219,10 @@ export interface FrameStatus {
   samples: number;
   target: number;
   tracing: boolean;
+  /** v7.8: rays per pixel in each frame right now */
+  spp?: number;
+  /** v7.8: what draws the picture: "Direct3D 11", "Vulkan", "OpenGL", "Metal"…, and the graphics card */
+  gfx?: { api: string; backend: string; gpu: string };
   timeline: { time: number; playing: boolean; duration: number };
   recording: boolean;
   triangles: number;

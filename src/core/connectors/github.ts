@@ -2,24 +2,24 @@
    headers, so the personal access token never passes through Spark's servers). */
 
 import { xfetch } from "../platform";
-import type { GithubConfig } from "./types";
+import { composioFetch } from "./composio";
+import { viaComposio, type GithubConfig } from "./types";
 
 const API = "https://api.github.com";
 
 export class GithubError extends Error {}
 
 async function gh<T>(cfg: GithubConfig, path: string, init: RequestInit & { accept?: string } = {}, signal?: AbortSignal): Promise<T> {
-  if (!cfg.token.trim()) throw new GithubError("GitHub isn't configured — add a personal access token in Settings → Connectors.");
-  const res = await xfetch(`${API}${path}`, {
-    ...init,
-    signal,
-    headers: {
-      accept: init.accept ?? "application/vnd.github+json",
-      authorization: `Bearer ${cfg.token.trim()}`,
-      "x-github-api-version": "2022-11-28",
-      ...(init.body ? { "content-type": "application/json" } : {}),
-    },
-  });
+  const composio = viaComposio(cfg);
+  if (!composio && !cfg.token.trim()) throw new GithubError("GitHub isn't connected — press Connect in Settings → Connectors.");
+  const headers: Record<string, string> = {
+    accept: init.accept ?? "application/vnd.github+json",
+    "x-github-api-version": "2022-11-28",
+    ...(init.body ? { "content-type": "application/json" } : {}),
+  };
+  const res = composio
+    ? await composioFetch(cfg.composioId!, `${API}${path}`, { ...init, signal, headers })
+    : await xfetch(`${API}${path}`, { ...init, signal, headers: { ...headers, authorization: `Bearer ${cfg.token.trim()}` } });
   const text = await res.text();
   if (!res.ok) {
     let msg = text.slice(0, 300);

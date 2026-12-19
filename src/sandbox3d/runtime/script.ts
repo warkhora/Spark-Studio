@@ -46,6 +46,9 @@ export class Script {
       }
     }
   }
+  /** the scene reads the keyboard itself (v7.8: then WASD doesn't fly the camera while it plays) */
+  keysRead = false;
+  usesKeys = () => this.keysRead || (this.on.get("key")?.length ?? 0) > 0;
   /** is something happening every frame? */
   busy = () => (this.on.get("update")?.length ?? 0) > 0 || this.glides.length > 0;
   stop() {
@@ -100,7 +103,7 @@ export class Script {
         return o.body ? new THREE.Vector3(o.body.velocity.x, o.body.velocity.y, o.body.velocity.z) : new THREE.Vector3();
       },
       /** is whoever steers this holding the key down? */
-      pressed: (code: string) => o.keys.has(code) || o.keys.has(`Key${code.toUpperCase()}`),
+      pressed: (code: string) => ((this.keysRead = true), o.keys.has(code) || o.keys.has(`Key${code.toUpperCase()}`)),
       get grounded() {
         return o.grounded;
       },
@@ -185,7 +188,7 @@ export function runScript(e: Engine, code: string): Script {
       return s.handle(id);
     },
     remove: (id: string) => e.remove(id),
-    key: (code: string) => e.keys.has(code) || e.keys.has(`Key${code.toUpperCase()}`),
+    key: (code: string) => ((s.keysRead = true), e.keys.has(code) || e.keys.has(`Key${code.toUpperCase()}`)),
     raycast: (from: V3, direction: V3, skip?: string) => e.raycast(new THREE.Vector3(...v3(from, [0, 0, 0])), new THREE.Vector3(...v3(direction, [0, -1, 0])).normalize(), skip),
     action: (name: string, description: string, run: Fn) => {
       if (typeof run === "function") s.actions.set(String(name), { description: String(description ?? ""), run });

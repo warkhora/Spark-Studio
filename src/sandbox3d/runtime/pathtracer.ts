@@ -9,8 +9,13 @@ import { COMPOSE, MAX_LIGHTS, PRESENT, RAW, RESOLVE, TEMPORAL, TRACE, VERTEX, WA
 
 const MAX_MAPS = 32;
 const TEXELS = 4;
-/** milliseconds of graphics card time per frame: while things move, and while the picture settles */
-const BUDGET = 10, BUDGET_STILL = 22;
+/** milliseconds of graphics card time per frame: while things move (v7.8: ~200 FPS, fewer pixels
+    if it must), and while the picture settles (more rays per pixel instead) */
+const BUDGET = 5, BUDGET_STILL = 14;
+/** once the camera stops, the resolution the picture settles at: full if a frame fits in this */
+const STILL_FRAME = 33;
+/** rays per pixel per frame, at most, while the camera is still */
+const MAX_SPP = 16;
 /** the shader's links can't count further */
 const MAX_TRIANGLES = 2_000_000;
 
@@ -91,6 +96,8 @@ export class PathTracer {
   scale = 0.75;
   /** milliseconds on the graphics card, last time it was measured */
   ms = 0;
+  /** rays per pixel in each frame while the picture settles (v7.8: grows to fill the budget) */
+  spp = 1;
 
   private quad = new THREE.Mesh<THREE.BufferGeometry, THREE.Material>(new THREE.BufferGeometry().setAttribute("position", new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3)));
   private flat = new THREE.OrthographicCamera();
@@ -488,7 +495,14 @@ export class PathTracer {
     if (!ms) return;
     this.ms = ms;
     this.cost = this.cost ? this.cost + (ms / pixels - this.cost) * 0.25 : ms / pixels;
-    const want = Math.min(1, Math.max(0.35, Math.sqrt((still ? BUDGET_STILL : BUDGET) / (this.cost * this.size.x * this.size.y))));
+    const full = this.size.x * this.size.y;
+    if (still) {
+      // the resolution stays put (see render); time to spare goes into more rays in each frame
+      this.spp = Math.max(1, Math.min(MAX_SPP, Math.floor(BUDGET_STILL / (this.cost * full * this.scale * this.scale))));
+      return;
+    }
+    this.spp = 1;
+    const want = Math.min(1, Math.max(0.35, Math.sqrt(BUDGET / (this.cost * full))));
     // small steps would only make it shimmer
     if (Math.abs(want - this.scale) > 0.08 || (want === 1 && this.scale > 0.9)) this.scale = want;
   }
@@ -507,7 +521,12 @@ export class PathTracer {
     const still = steady && !this.changed && !this.moved && !this.fresh && !resized;
     if (still) this.stillFor++;
     else this.samples = this.stillFor = 0;
-    if (this.samples < o.samples) this.trace(camera, vp, o, still, resized);
+    // just stopped: settle at the best resolution the graphics card can keep up with, and stay there,
+    // so the finished picture is never the reduced one used while moving
+    if (still && this.stillFor === 1 && !o.full) this.scale = this.cost ? Math.min(1, Math.max(0.35, Math.sqrt(STILL_FRAME / (this.cost * this.size.x * this.size.y)))) : 1;
+    // still: as many rays a frame as the graphics card has time for; moving: one, at a lower resolution if need be
+    const rays = o.full || !still ? o.rays : Math.max(o.rays, Math.min(this.spp, o.samples - this.samples));
+    if (this.samples < o.samples) this.trace(camera, vp, { ...o, rays }, still, resized);
     this.changed = false;
     r.setRenderTarget(was.target);
     this.present();
@@ -555,7 +574,7 @@ export class PathTracer {
     this.pass(m.raw, ra, { light, albedo, history: rb.texture, blend: o.rays / (this.samples + o.rays) });
     if (timer) {
       gl.endQuery(timer.ext.TIME_ELAPSED_EXT);
-      timer.pixels = w * h;
+      timer.pixels = w * h * o.rays;
     }
 
     this.samples += o.rays;
@@ -563,12 +582,13 @@ export class PathTracer {
     this.prevViewProj.copy(vp);
     this.prevCam.setFromMatrixPosition(camera.matrixWorld);
     this.fresh = false;
-    if (!o.full) this.adapt(still && this.stillFor > 20);
+    if (!o.full) this.adapt(still);
   }
 
   /** the latest picture, on the screen: denoised at first, the plain average once that's clean */
   private present() {
-    const m = this.m.present, k = Math.min(1, Math.max(0, (this.samples - 400) / 1000));
+    // the plain average only at full resolution; below it, the denoised picture is the sharper one
+    const m = this.m.present, k = this.scale >= 0.99 ? Math.min(1, Math.max(0, (this.samples - 400) / 1000)) : 0;
     this.renderer.getDrawingBufferSize(m.uniforms.resolution.value);
     this.pass(m, null, { map: this.h[1].texture, raw: this.r[1].texture, settled: k * k * (3 - 2 * k) });
   }
