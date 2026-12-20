@@ -23,8 +23,7 @@ float3 toSrgb(float3 c) { return lerp(c * 12.92, 1.055 * pow(max(c, 0.0), 1.0 / 
 [numthreads(8, 8, 1)]
 void main(uint2 px : SV_DispatchThreadID) {
   if (px.x >= (uint)outputSize.x || px.y >= (uint)outputSize.y) return;
-  // the same size, or smaller when DLSS didn't upscale it: then it is stretched
-  float3 c = hdr.SampleLevel(sClamp, (float2(px) + 0.5) / outputSize, 0).rgb;
+  float3 c = hdr[px].rgb;
   if (!(c.r + c.g + c.b < 1e9)) c = 0;
   ldr[px] = float4(toSrgb(acesFilmic(max(c, 0.0))), 1);
 }

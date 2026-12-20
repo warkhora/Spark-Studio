@@ -6,7 +6,7 @@
 static const float PI = 3.14159265;
 
 cbuffer Frame : register(b0) {
-  row_major float4x4 viewProj;      // with this frame's sub-pixel jitter
+  row_major float4x4 viewProj;      // with this frame's sub-pixel jitter (only while the picture adds up)
   row_major float4x4 invViewProj;   // with jitter
   row_major float4x4 viewProjNJ;    // without jitter
   row_major float4x4 prevViewProjNJ;
@@ -46,8 +46,6 @@ StructuredBuffer<Light> lights : register(t1, space1);
 
 Texture2D<float> gDepth : register(t0);
 Texture2D<float4> gNormalRough : register(t1);
-Texture2D<float4> gAlbedo : register(t2);
-Texture2D<float4> gSpecAlbedo : register(t3);
 Texture2D<float2> gMotion : register(t4);
 Texture2D<uint> gId : register(t5);
 RaytracingAccelerationStructure scene : register(t6);
@@ -134,7 +132,20 @@ float3 lightFrom(float3 n, float3 v, float3 base, float3 f0, float metal, float 
   float3 spec = f * (a2 / (PI * k * k)) / (4.0 * max(nl, 1e-4) * nv * (1.0 + lambda(max(nl, 1e-4), a2) + lambda(nv, a2)));
   return min(((1.0 - f) * (1.0 - metal) * base / PI + spec) * power * nl, 20.0);
 }
-// NVIDIA's specular albedo for Ray Reconstruction (Ray Tracing Gems, chapter 32)
+// the same, the diffuse and the specular part apart (each kept under the same cap)
+void lightSplit(float3 n, float3 v, float3 base, float3 f0, float metal, float a, float3 l, float3 power, out float3 diff, out float3 spec) {
+  diff = 0;
+  spec = 0;
+  float nl = dot(n, l);
+  if (nl <= 0.0) return;
+  float3 h = normalize(v + l);
+  float nh = max(dot(n, h), 0.0), nv = max(dot(n, v), 1e-4), a2 = a * a, k = nh * nh * (a2 - 1.0) + 1.0;
+  float3 f = fresnel(f0, max(dot(v, h), 0.0));
+  float3 s = f * (a2 / (PI * k * k)) / (4.0 * max(nl, 1e-4) * nv * (1.0 + lambda(max(nl, 1e-4), a2) + lambda(nv, a2)));
+  diff = min((1.0 - f) * (1.0 - metal) * base / PI * power * nl, 20.0);
+  spec = min(s * power * nl, 20.0);
+}
+// specular albedo, a fit to the split-sum integral (Ray Tracing Gems, chapter 32)
 float3 envBRDFApprox2(float3 specularColor, float alpha, float NoV) {
   NoV = abs(NoV);
   float4 X = float4(1.0, NoV, NoV * NoV, NoV * NoV * NoV);
@@ -256,6 +267,31 @@ float3 visibility(float3 o, float3 d, float tMax) {
     }
   }
   return q.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 0.0 : through;
+}
+
+// for the sun's shadow (SIGMA): how far along d the first thing in the way is (1e30: nothing),
+// and how much light gets through (glass tints it, anything solid stops it)
+void shadowRay(float3 o, float3 d, out float tHit, out float3 through) {
+  RayDesc r;
+  r.Origin = o; r.Direction = d; r.TMin = 1e-4; r.TMax = 1e30;
+  RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
+  q.TraceRayInline(scene, RAY_FLAG_NONE, 0x01, r);
+  through = 1.0;
+  tHit = 1e30;
+  while (q.Proceed()) {
+    if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
+      Inst x = instances[q.CandidateInstanceID()];
+      Mat m = material(x.material);
+      if (m.m2.x >= 0.05) through *= m.m0.rgb * m.m2.x * 0.92;
+      else through *= 1.0 - m.m2.w;
+      tHit = min(tHit, q.CandidateTriangleRayT());
+      if (max(through.r, max(through.g, through.b)) < 0.01) q.CommitNonOpaqueTriangleHit();
+    }
+  }
+  if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
+    through = 0.0;
+    tHit = min(tHit, q.CommittedRayT());
+  }
 }
 
 // ---- lights ----

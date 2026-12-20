@@ -2,7 +2,6 @@
 // resources that remember their state, uploads and ray tracing acceleration structures.
 #pragma once
 #include "common.h"
-#include <functional>
 
 constexpr uint32_t kFrames = 2;
 
@@ -19,10 +18,11 @@ struct Res {
 };
 
 struct Gpu {
-  ComPtr<IDXGIFactory6> factory;      // Streamline's proxy when it runs: only for making the swap chain
-  ComPtr<ID3D12Device> proxyDevice;   // the same: only for making the command queue
+  ComPtr<IDXGIFactory6> factory;
   ComPtr<IDXGIAdapter1> adapter;
   ComPtr<ID3D12Device5> device;
+  ComPtr<ID3D12InfoQueue> infoQueue;  // with SPARK_RT_DEBUG=1
+  void logDebugMessages();
   ComPtr<ID3D12CommandQueue> queue;
   ComPtr<ID3D12CommandAllocator> allocators[kFrames];
   ComPtr<ID3D12GraphicsCommandList4> cl;
@@ -44,9 +44,7 @@ struct Gpu {
 
   ComPtr<ID3D12RootSignature> rootSig;
 
-  // deviceMade: told the new device at once (Streamline). upgrade: swaps a D3D/DXGI interface for
-  // Streamline's proxy in place, for the calls it hooks (command queue creation, the swap chain)
-  void init(const std::function<void(ID3D12Device*)>& deviceMade, const std::function<void(void**)>& upgrade);
+  void init();
   bool rayTracing() const;  // DXR 1.1 (inline ray queries)
 
   void begin();   // next frame in flight: wait for its last use, reset the command list
@@ -64,6 +62,7 @@ struct Gpu {
   void keep(ComPtr<ID3D12Resource> r);        // keep alive until the GPU is done
   void transition(Res& r, D3D12_RESOURCE_STATES s);
   void uavBarrier(Res& r);
+  void uavBarrierAll();  // every earlier write to any UAV is done before what comes next
   void flushBarriers();
 
   // views (in the CPU heaps)
@@ -81,11 +80,13 @@ struct Gpu {
 
   // descriptor tables for a draw or dispatch (copied into the ring)
   D3D12_GPU_DESCRIPTOR_HANDLE table(const int* slots, uint32_t n, bool uav);
+  // the same with count descriptors (n of them from slots, empty views after), for other root signatures
+  D3D12_GPU_DESCRIPTOR_HANDLE table(const int* slots, uint32_t n, uint32_t count, bool uav);
   // cb: constants (b0); srvs/uavs: tables (t0.., u0..); buf0/buf1: buffers read straight from memory (t0/t1 space1)
   void bind(bool compute, D3D12_GPU_VIRTUAL_ADDRESS cb, const std::vector<int>& srvs, const std::vector<int>& uavs,
             D3D12_GPU_VIRTUAL_ADDRESS buf0 = 0, D3D12_GPU_VIRTUAL_ADDRESS buf1 = 0);
   void rootConstants(bool compute, const uint32_t* v, uint32_t n);
-  void restoreState();  // after NVIDIA's code ran on the command list
+  void restoreState();  // spark-rt's heap and root signature again (after NRD's passes)
 
   // per-frame data in an upload heap ring: constants, instances, lights, overlay vertices
   D3D12_GPU_VIRTUAL_ADDRESS constants(const void* data, uint32_t size) { return dynamic(data, size); }

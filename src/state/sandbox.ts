@@ -7,7 +7,7 @@ import { desktop } from "@/core/platform";
 import type { Files } from "@/core/workspace/vfs";
 import { assetName, QUALITY, SCENE_FILE, SCRIPT_FILE, type AssetSpec, type AssetStats, type FrameStatus, type LoadArgs, type Quality, type SceneDoc, type SceneObject } from "@/sandbox3d/types";
 import { sceneText } from "@/sandbox3d/scenes";
-import { sendSettings } from "./native";
+import { sendSettings, useNative } from "./native";
 
 export type SandboxMode = "2d" | "3d";
 export type SandboxTab = "scene" | "studio" | "timeline" | "players";
@@ -216,6 +216,8 @@ export class SceneFrame {
     }
     const { patch } = useSandbox.getState();
     if (event === "ready") {
+      // the camera's field of view first: loading a scene puts the camera home with it
+      this.sendView();
       // a frame that was moved the hard way starts over: give it everything again
       if (this.last) {
         this.post(0, "load", this.last);
@@ -232,6 +234,11 @@ export class SceneFrame {
       this.failed(new Error(String(data)));
     }
     this.onEvent?.(event, data);
+  }
+
+  /** the person's view settings (Graphics, Camera): the field of view, the same in both renderers */
+  sendView() {
+    this.post(0, "view", { fov: useNative.getState().prefs.fov });
   }
 
   private post(id: number, cmd: string, args: unknown) {
@@ -315,6 +322,10 @@ export function moveTo(parent: Element, el: Element) {
 export const parkFrame = (f: SceneFrame) => park(f.el);
 
 const frames = new Map<string, SceneFrame>();
+// a new field of view goes to every scene at once, live
+useNative.subscribe((s, before) => {
+  if (s.prefs.fov !== before.prefs.fov) for (const f of frames.values()) f.sendView();
+});
 export const existingFrame = (sid: string) => frames.get(sid) ?? null;
 export function sceneFrame(sid: string): SceneFrame {
   let f = frames.get(sid);

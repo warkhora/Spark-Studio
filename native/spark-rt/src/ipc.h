@@ -32,11 +32,6 @@ struct SettingsData {
   uint32_t lighting;   // 0 real time, 1 ray tracing, 2 path tracing
   uint32_t rtPreset;   // 0 low, 1 medium, 2 high
   uint32_t bounces;    // path tracing bounces
-  uint32_t srMode;     // 0 off, 1 quality, 2 balanced, 3 performance, 4 ultra performance, 5 DLAA
-  uint32_t rr;         // ray reconstruction on/off
-  uint32_t fg;         // 0 off, 2..6 = frames multiplier, 7 dynamic
-  uint32_t dlss5;      // not available yet: kept for the protocol
-  float dynamicTarget; // 0 = the display's refresh rate
   uint32_t vsync;
 };
 struct FrameData {

@@ -177,6 +177,7 @@ const commands: Record<string, (a: Args) => unknown> = {
   select: (a) => engine.select(a.id ?? null),
   gizmo: (a) => engine.gizmoMode(a.mode),
   home: () => engine.homeCamera(),
+  view: (a) => engine.setView({ fov: Number(a.fov) }),
   camera: () => ({ position: engine.camera.position.toArray().map((x) => Math.round(x * 100) / 100), target: engine.orbit.target.toArray().map((x) => Math.round(x * 100) / 100), fov: engine.camera.fov }),
   transform: (a) => {
     const o = engine.objs.get(a.id);

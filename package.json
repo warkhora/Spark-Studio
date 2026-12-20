@@ -1,7 +1,7 @@
 {
   "name": "spark-studio",
   "private": true,
-  "version": "8.0.1",
+  "version": "8.1.0",
   "type": "module",
   "bin": {
     "spark": "./packages/spark-cli/bin/spark.js"
@@ -105,9 +105,7 @@
           "to": "native",
           "filter": [
             "spark-rt.exe",
-            "*.dll",
-            "*.license.txt",
-            "streamline-3rd-party-licenses.md"
+            "*.license.txt"
           ]
         }
       ],

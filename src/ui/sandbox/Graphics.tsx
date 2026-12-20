@@ -1,13 +1,14 @@
 /* v8: the 3D sandbox's Graphics settings: which renderer draws the scene (Spark's native Direct3D 12
    + DXR renderer on Windows, or the in-app WebGL one), the lighting (Real-Time, Ray Traced, Path
-   Traced), and NVIDIA DLSS where the graphics card has it. Also the HUD over the viewport. */
+   Traced) and the camera's field of view. Also the HUD over the viewport. Since 8.1 the native
+   renderer's ray traced light is denoised by NVIDIA's Real-Time Denoisers (NRD), always on. */
 
 import { useRef, useState, type ReactNode } from "react";
 import type { RenderMode } from "@/sandbox3d/types";
-import { nativeAvailable, nativeHud, nativeSummary, restartNative, useNative, type FgMode, type RtPreset, type SrMode } from "@/state/native";
+import { FOV_DEFAULT, FOV_MAX, FOV_MIN, nativeAvailable, nativeHud, nativeSummary, restartNative, useNative, type RtPreset } from "@/state/native";
 import { applyQuality, useSceneUi } from "@/state/sandbox";
 import { useStore } from "@/state/store";
-import { Button, cx, PopoverPanel, Segmented, Toggle, useDismiss } from "../primitives";
+import { Button, cx, PopoverPanel, Segmented, useDismiss } from "../primitives";
 
 const LIGHTING: { id: RenderMode; name: string; hint: string; webgl: string }[] = [
   { id: "realtime", name: "Real-Time", hint: "Fast rasterized lighting. For building and playing.", webgl: "Fast. For building and playing." },
@@ -19,14 +20,6 @@ const PRESETS: { value: string; label: string }[] = [
   { value: "1", label: "Medium" },
   { value: "2", label: "High" },
 ];
-const SR: { value: SrMode; label: string; title: string }[] = [
-  { value: 0, label: "Off", title: "Draw every pixel" },
-  { value: 1, label: "Quality", title: "Draws at 67% of the size and sharpens it up" },
-  { value: 2, label: "Balanced", title: "Draws at 58% of the size" },
-  { value: 3, label: "Performance", title: "Draws at 50% of the size" },
-  { value: 4, label: "Ultra Performance", title: "Draws at 33% of the size" },
-];
-
 /** the toolbar button and its popover */
 export function GraphicsMenu({ sid }: { sid: string }) {
   const { quality, status } = useSceneUi(sid);
@@ -34,7 +27,6 @@ export function GraphicsMenu({ sid }: { sid: string }) {
   // what is on screen: WebGL draws the Asset Studio's mesh, UV and normal views and recordings
   const drawing = useNative((s) => s.drawing && s.showing);
   const prefs = useNative((s) => s.prefs);
-  const native = useNative((s) => s.status);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useDismiss(open, ref, () => setOpen(false));
@@ -54,7 +46,6 @@ export function GraphicsMenu({ sid }: { sid: string }) {
         {refining && <span className="size-1.5 rounded-full bg-spark pulse-dot" />}
         {name}
         {!drawing && quality.mode !== "realtime" && status?.tracing && <span className="text-faint">{Math.min(100, Math.round((status.samples / quality.samples) * 100))}%</span>}
-        {drawing && native && native.dlss !== "Off" && <span className="text-faint">DLSS</span>}
       </button>
       <PopoverPanel open={open} role="dialog" origin="top right" className="right-0 top-9 z-40 max-h-[min(640px,calc(100vh-120px))] w-[352px] overflow-y-auto rounded-xl p-1.5">
         <GraphicsPanel sid={sid} />
@@ -75,42 +66,6 @@ function Section({ title, aside, children }: { title: string; aside?: ReactNode;
   );
 }
 
-/** a row of choices that wraps (a radio group) */
-function Chips<T extends string | number>({ value, options, onChange, disabled, label }: { value: T; options: { value: T; label: string; title?: string }[]; onChange: (v: T) => void; disabled?: boolean; label: string }) {
-  return (
-    <div role="radiogroup" aria-label={label} className={cx("flex flex-wrap gap-1", disabled && "pointer-events-none opacity-45")}>
-      {options.map((o) => (
-        <button
-          key={String(o.value)}
-          role="radio"
-          aria-checked={o.value === value}
-          title={o.title}
-          disabled={disabled}
-          onClick={() => onChange(o.value)}
-          className={cx(
-            "h-7 rounded-md border px-2.5 text-[12px] font-medium transition-colors",
-            o.value === value ? "border-tint/25 bg-raised text-fg shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)]" : "border-line text-faint hover:text-muted"
-          )}
-        >
-          {o.label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function Line({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
-  return (
-    <div className="flex items-start justify-between gap-3 py-1">
-      <div className="min-w-0">
-        <div className="text-[12.5px] text-fg">{label}</div>
-        {hint && <div className="text-[11.5px] leading-snug text-faint">{hint}</div>}
-      </div>
-      <div className="flex-none pt-0.5">{children}</div>
-    </div>
-  );
-}
-
 export function GraphicsPanel({ sid }: { sid: string }) {
   const { quality, status } = useSceneUi(sid);
   const { prefs, setPrefs, phase, caps, why, drawing } = useNative();
@@ -119,14 +74,6 @@ export function GraphicsPanel({ sid }: { sid: string }) {
   const native = canNative && prefs.renderer === "native";
   const set = (q: Parameters<typeof applyQuality>[1]) => void applyQuality(sid, q).catch(() => {});
   const traced = quality.mode !== "realtime";
-  const nvidia = !!caps?.ok && !!caps.streamline;
-  const rtx50 = caps?.series === "RTX 50";
-  const fgName = rtx50 ? "Multi Frame Generation" : "Frame Generation";
-  const fgOptions: { value: FgMode; label: string; title?: string }[] = [{ value: 0, label: "Off" }];
-  if (caps?.fg) {
-    for (let n = 2; n <= Math.min(6, (caps.fgMax ?? 1) + 1); n++) fgOptions.push({ value: n as FgMode, label: `${n}x`, title: n === 2 ? "One generated frame after each drawn one" : `${n - 1} generated frames after each drawn one` });
-    if (caps.dynamic) fgOptions.push({ value: 7, label: "Dynamic", title: "As many generated frames as it takes to reach your display's refresh rate" });
-  }
 
   return (
     <div className="text-[12.5px]">
@@ -192,6 +139,11 @@ export function GraphicsPanel({ sid }: { sid: string }) {
             <Slider label="Light bounces" value={quality.bounces} min={1} max={12} step={1} onChange={(bounces) => set({ bounces })} />
           </div>
         )}
+        {drawing && traced && (
+          <div className="mt-2 text-[11.5px] leading-snug text-faint">
+            Denoised with NVIDIA Real-Time Denoisers ({quality.mode === "ray" ? "ReBLUR" : "ReLAX"}, and SIGMA for sun shadows){caps?.denoiser ? ` · ${caps.denoiser}` : ""}
+          </div>
+        )}
         {!drawing && traced && (
           <div className="mt-2.5 grid gap-3">
             <Slider label="Rays per pixel while moving (more when still)" value={quality.rays} min={1} max={16} step={1} onChange={(rays) => set({ rays })} />
@@ -201,39 +153,10 @@ export function GraphicsPanel({ sid }: { sid: string }) {
         )}
       </Section>
 
-      {native && caps?.ok && (
-        <Section title="NVIDIA DLSS" aside={caps.series ? <span className="text-[11.5px] text-faint">GeForce {caps.series}</span> : undefined}>
-          {!nvidia ? (
-            <p className="text-[11.5px] leading-snug text-muted">{caps.why || "DLSS needs an NVIDIA GeForce RTX graphics card."}</p>
-          ) : (
-            <div className="grid gap-2.5">
-              <div>
-                <div className="mb-1.5 flex items-baseline justify-between gap-2">
-                  <span className="text-fg">Super Resolution</span>
-                  {!caps.sr && <span className="text-[11px] text-faint">{caps.srWhy || "Not supported"}</span>}
-                </div>
-                <Chips label="Super Resolution" value={caps.sr ? prefs.sr : 0} options={SR} disabled={!caps.sr} onChange={(sr) => setPrefs({ sr })} />
-              </div>
-              <Line label="Ray Reconstruction" hint={!caps.rr ? caps.rrWhy || "Not supported on this card." : traced ? "Cleans up ray-traced light with AI. On by itself for ray and path traced lighting." : "Works with Ray Traced and Path Traced lighting."}>
-                <Toggle label="Ray Reconstruction" checked={!!caps.rr && prefs.rr && traced} disabled={!caps.rr || !traced} onChange={(rr) => setPrefs({ rr })} />
-              </Line>
-              <div>
-                <div className="mb-1.5 flex items-baseline justify-between gap-2">
-                  <span className="text-fg">{fgName}</span>
-                  {!caps.fg && <span className="text-right text-[11px] text-faint">{caps.fgWhy || "Needs a GeForce RTX 40 series card or newer"}</span>}
-                </div>
-                <Chips label={fgName} value={caps.fg ? prefs.fg : 0} options={fgOptions} disabled={!caps.fg} onChange={(fg) => setPrefs({ fg })} />
-                {caps.fg && prefs.fg !== 0 && <div className="mt-1 text-[11px] leading-snug text-faint">NVIDIA Reflex keeps the delay low.{nativeStatus?.fgStatus ? ` ${nativeStatus.fgStatus[0].toUpperCase()}${nativeStatus.fgStatus.slice(1)}.` : ""}</div>}
-              </div>
-              {rtx50 && (
-                <Line label="DLSS 5" hint={<>Neural rendering at the same resolution; heavier on the GPU. {caps.dlss5Why || "Needs NVIDIA's DLSS 5 SDK, not public yet."}</>}>
-                  <Toggle label="DLSS 5" checked={false} disabled onChange={() => {}} />
-                </Line>
-              )}
-            </div>
-          )}
-        </Section>
-      )}
+      <Section title="Camera" aside={prefs.fov !== FOV_DEFAULT ? <button className="text-[11.5px] text-faint hover:text-muted" onClick={() => setPrefs({ fov: FOV_DEFAULT })}>Reset</button> : undefined}>
+        <Slider label="Field of view" value={prefs.fov} min={FOV_MIN} max={FOV_MAX} step={1} unit="°" onChange={(fov) => setPrefs({ fov })} />
+        <div className="mt-1 text-[11.5px] leading-snug text-faint">Vertical, while you build and play. Timeline camera moves keep their own.</div>
+      </Section>
 
       <div className="border-t border-line px-3 pb-1.5 pt-2 text-[11.5px] leading-snug text-faint">
         {drawing && caps?.ok ? (
@@ -252,12 +175,15 @@ export function GraphicsPanel({ sid }: { sid: string }) {
   );
 }
 
-export function Slider({ label, value, min, max, step, onChange }: { label: string; value: number; min: number; max: number; step: number; onChange: (n: number) => void }) {
+export function Slider({ label, value, min, max, step, unit = "", onChange }: { label: string; value: number; min: number; max: number; step: number; unit?: string; onChange: (n: number) => void }) {
   return (
     <label className="block text-[12px] text-muted">
       <span className="mb-1 flex justify-between">
         {label}
-        <span className="tabular-nums text-fg">{value}</span>
+        <span className="tabular-nums text-fg">
+          {value}
+          {unit}
+        </span>
       </span>
       <input type="range" className="spark-range w-full" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} />
     </label>

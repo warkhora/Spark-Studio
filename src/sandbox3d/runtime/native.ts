@@ -162,7 +162,8 @@ export class NativeFeed {
     const dv = new DataView(b);
     const f = new Float32Array(b, 0, FRAME_BYTES / 4);
     f.set(cam, 0);
-    f[16] = THREE.MathUtils.degToRad(camera.fov);
+    // the field of view WebGL draws with (zoom included), so both renderers show the same picture
+    f[16] = THREE.MathUtils.degToRad(camera.getEffectiveFOV());
     f[17] = camera.near;
     f[18] = camera.far;
     f[19] = v.exposure;

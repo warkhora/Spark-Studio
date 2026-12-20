@@ -1,10 +1,10 @@
-// The frame: G-buffer (raster) -> lighting (DXR inline ray queries) -> DLSS Ray Reconstruction, or
-// spark-rt's denoiser + optional DLSS Super Resolution -> tone mapping -> handles -> present
-// (with DLSS Frame Generation when it's on).
+// The frame: G-buffer (raster) -> lighting (DXR inline ray queries) -> NVIDIA's denoisers (NRD:
+// ReBLUR or ReLAX for the light, SIGMA for the sun's shadow) -> composite (and, while nothing
+// moves, the average of the frames so far) -> tone mapping -> handles -> present.
 #pragma once
 #include "gpu.h"
 #include "scene.h"
-#include "dlss.h"
+#include "denoisers.h"
 #include <chrono>
 #include <unordered_map>
 
@@ -36,7 +36,7 @@ static_assert(sizeof(GpuInstance) == 176, "matches the shaders' Inst");
 
 class Renderer {
  public:
-  void init(HWND hwnd, Dlss* dlss);
+  void init(HWND hwnd);
   void setOutput(uint32_t w, uint32_t h);  // the window's size in pixels
   // draws a frame and presents it; false when there was nothing to draw
   bool render(Scene& s);
@@ -67,27 +67,32 @@ class Renderer {
                 D3D12_GPU_VIRTUAL_ADDRESS buf1 = 0);
   std::vector<int> sceneSrvs();
   uint32_t sampleCap() const;
-  uint32_t frameCap() const;
+  float plainWeight(uint32_t accumulated) const;
+  void runDenoisers(const mat4& view, const mat4& proj, float jx, float jy, const float3& sunDir, bool sigma);
 
   HWND hwnd_ = nullptr;
-  Dlss* dlss_ = nullptr;
   ComPtr<IDXGISwapChain4> swap_;
   Res back_[3];
   static constexpr uint32_t kBackBuffers = 3;
   uint32_t outW_ = 0, outH_ = 0, renW_ = 0, renH_ = 0;
-  uint32_t targetsOutW_ = 0, targetsOutH_ = 0, targetsRenW_ = 0, targetsRenH_ = 0;
+  uint32_t targetsRenW_ = 0, targetsRenH_ = 0;
   bool resizePending_ = false;
 
   ComPtr<ID3D12PipelineState> gbufferPso_, overlayTriPso_, overlayLinePso_;
-  ComPtr<ID3D12PipelineState> lightPso_, temporalPso_, atrousPso_, remodPso_, tonemapPso_;
+  ComPtr<ID3D12PipelineState> lightPso_, compositePso_, tonemapPso_;
 
-  // render size
-  Res depth_, normalRough_, albedo_, specAlbedo_, motion_, id_, base_;
-  Res radiance_, accum_, hist_[2], guide_[2], denoiseA_, denoiseB_, hdr_;
-  // output size
-  Res hdrOut_, ldr_;
-  uint32_t histIndex_ = 0;
-  bool historyValid_ = false;
+  // G-buffer
+  Res depth_, normalRough_, motion_, id_, base_, nrdNormal_;
+  // the light pass's output: NRD's inputs, and what isn't denoised
+  Res diffIn_, specIn_, penumbra_, translucency_, sun_, extra_, viewZ_;
+  // NRD's output, the averages of still frames, the picture before and after tone mapping
+  Res diffOut_, specOut_, shadowOut_, avgDenoised_, avgPlain_, hdr_, ldr_;
+  Denoisers nrd_;
+  uint32_t nrdFrame_ = 0;
+  bool nrdReady_ = false, nrdRestart_ = true;
+  mat4 nrdView_, nrdProj_;  // the camera when NRD last ran
+  float nrdJitter_[2] = {};
+  std::chrono::steady_clock::time_point nrdLast_{};
 
   // the scene on the GPU
   std::unordered_map<uint32_t, GpuMesh> meshes_;
@@ -99,9 +104,6 @@ class Renderer {
   // settings in effect
   SettingsData settings_{};
   bool configured_ = false;
-  bool rrOn_ = false, srOn_ = false;
-  uint32_t dlssMode_ = 0;  // sl::DLSSMode
-  uint32_t fgWanted_ = 0;
   bool reset_ = true;
 
   mat4 prevViewProj_;
@@ -114,7 +116,6 @@ class Renderer {
 
   // numbers for the HUD
   std::chrono::steady_clock::time_point statSince_ = std::chrono::steady_clock::now();
-  uint32_t statFrames_ = 0, statPresented_ = 0;
-  double fps_ = 0, presentedFps_ = 0;
-  std::string fgStatus_;
+  uint32_t statFrames_ = 0;
+  double fps_ = 0;
 };

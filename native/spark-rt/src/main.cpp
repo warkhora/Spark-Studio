@@ -137,12 +137,6 @@ void applyBounds(const Message& m, Renderer& r, bool& visible) {
   r.setOutput(clientW, clientH);
 }
 
-std::wstring exeDir() {
-  wchar_t path[MAX_PATH * 2];
-  DWORD n = GetModuleFileNameW(nullptr, path, (DWORD)std::size(path));
-  std::wstring s(path, n);
-  return s.substr(0, s.find_last_of(L"\\/"));
-}
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
@@ -157,10 +151,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
   }
   LocalFree(argv);
   ipc.start();
-
-  // Streamline has to come before any Direct3D call
-  Dlss dlss;
-  dlss.load(exeDir());
 
   WNDCLASSEXW wc{sizeof wc};
   wc.style = CS_DBLCLKS;
@@ -190,7 +180,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
 
   Renderer r;
   try {
-    r.init(wnd, &dlss);
+    r.init(wnd);
   } catch (const std::exception& e) {
     std::string why = e.what();
     for (auto& c : why) if (c == '"' || c == '\\') c = '\'';
@@ -264,7 +254,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     r.shutdown();
   } catch (...) {
   }
-  dlss.shutdown();
   DestroyWindow(wnd);
   return exitCode;
 }

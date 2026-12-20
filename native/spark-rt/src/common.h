@@ -1,5 +1,5 @@
 // Shared bits for spark-rt: Windows/D3D12 headers, error checks and a little math.
-// Matrices follow DirectX/Streamline: row-major storage, row vectors (p' = p * M), translation in row 3.
+// Matrices follow DirectX: row-major storage, row vectors (p' = p * M), translation in row 3.
 // three.js's Matrix4.elements (column-major, column vectors) has exactly this memory layout.
 #pragma once
 #include <windows.h>

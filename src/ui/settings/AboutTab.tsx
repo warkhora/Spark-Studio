@@ -78,7 +78,8 @@ export function AboutTab() {
   );
 }
 
-/** v8: the native 3D renderer ships NVIDIA's DLSS, Reflex and Streamline files; their licenses ask for this */
+/** v8.1: the native 3D renderer has NVIDIA's Real-Time Denoisers built in; their license asks for
+    the attribution and the NVIDIA marks here, where the app gives its credits */
 function NvidiaNotice() {
   const [texts, setTexts] = useState<{ name: string; text: string }[] | null>(null);
   const [open, setOpen] = useState(false);
@@ -88,10 +89,10 @@ function NvidiaNotice() {
   return (
     <section className="rounded-xl border border-line p-4" aria-labelledby="nvidia-notice">
       <h3 id="nvidia-notice" className="text-[13px] font-medium">
-        NVIDIA DLSS, NVIDIA Reflex and NVIDIA Streamline
+        NVIDIA Real-Time Denoisers
       </h3>
       <p className="mt-1.5 text-[12.5px] leading-relaxed text-muted">
-        The 3D sandbox's native renderer uses NVIDIA DLSS (Super Resolution, Ray Reconstruction and Frame Generation) and NVIDIA Reflex through NVIDIA Streamline on NVIDIA RTX graphics cards. NVIDIA, NVIDIA RTX, GeForce RTX, DLSS and Reflex are trademarks and/or registered trademarks of NVIDIA Corporation in the U.S. and other countries. These components are © NVIDIA Corporation and are licensed under NVIDIA's own terms, not Spark Studio's.
+        The 3D sandbox's native renderer uses the NVIDIA Real-Time Denoisers SDK (NRD: ReBLUR, ReLAX and SIGMA) to denoise its ray traced and path traced light. NVIDIA and the NVIDIA logo are trademarks and/or registered trademarks of NVIDIA Corporation in the U.S. and other countries. NRD is © NVIDIA Corporation and is licensed under NVIDIA's own terms, not Spark Studio's.
       </p>
       <button onClick={() => setOpen((o) => !o)} aria-expanded={open} className="mt-2 text-[12.5px] text-muted underline-offset-4 hover:text-fg hover:underline">
         {open ? "Hide the license texts" : "Show the license texts"}

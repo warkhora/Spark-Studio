@@ -171,35 +171,20 @@ export interface NativeCaps {
   dxr?: string;
   adapter?: string;
   vendor?: number;
-  /** "RTX 50", "RTX 40", "RTX 30", "RTX 20" or "" */
-  series?: string;
-  /** NVIDIA Streamline loaded (DLSS needs it) */
-  streamline?: boolean;
-  sr?: boolean;
-  rr?: boolean;
-  fg?: boolean;
-  /** frames DLSS can generate after each rendered one (1: 2x, 5: 6x) */
-  fgMax?: number;
-  dynamic?: boolean;
-  srWhy?: string;
-  rrWhy?: string;
-  fgWhy?: string;
-  dlss5?: boolean;
-  dlss5Why?: string;
+  /** "NRD 4.18.0": NVIDIA's Real-Time Denoisers, built into spark-rt (v8.1) */
+  denoiser?: string;
   tearing?: boolean;
 }
 export interface NativeStatus {
   t: "status";
   fps: number;
-  /** frames shown each second, generated ones included */
-  presented: number;
   gpuMs: number;
   render: [number, number];
   output: [number, number];
   lighting: string;
-  dlss: string;
+  /** "ReBLUR" (ray traced), "ReLAX" (path traced) or "" (Real-Time) */
+  denoiser: string;
   samples: number;
-  fgStatus: string;
 }
 export interface NativeInputEvent {
   t: "input";

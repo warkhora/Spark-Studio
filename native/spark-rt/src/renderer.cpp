@@ -6,18 +6,18 @@
 #include "gbuffer_vs.h"
 #include "gbuffer_ps.h"
 #include "light_cs.h"
-#include "temporal_cs.h"
-#include "atrous_cs.h"
-#include "remod_cs.h"
+#include "composite_cs.h"
 #include "tonemap_cs.h"
 #include "overlay_vs.h"
 #include "overlay_ps.h"
 
 namespace {
 constexpr DXGI_FORMAT kBackFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
-constexpr DXGI_FORMAT kGFormats[6] = {DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM,
-                                       DXGI_FORMAT_R16G16_FLOAT, DXGI_FORMAT_R32_UINT, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB};
-const float kClear[6][4] = {{0, 0, 1, 1}, {1, 1, 1, 1}, {0, 0, 0, 1}, {0, 0, 0, 0}, {0, 0, 0, 0}, {1, 1, 1, 0}};
+// G-buffer: normal + roughness, motion, instance id, base color + metalness, NRD's normal + roughness
+constexpr int kG = 5;
+constexpr DXGI_FORMAT kGFormats[kG] = {DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R16G16_FLOAT, DXGI_FORMAT_R32_UINT, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
+                                       DXGI_FORMAT_R10G10B10A2_UNORM};
+const float kClear[kG][4] = {{0, 0, 1, 1}, {0, 0, 0, 0}, {0, 0, 0, 0}, {1, 1, 1, 0}, {0, 0, 0, 0}};
 
 std::string esc(const std::string& s) {
   std::string o;
@@ -36,31 +36,6 @@ float halton(uint32_t i, uint32_t b) {
     r += f * float(i % b);
   }
   return r;
-}
-
-void toSl(sl::float4x4& out, const mat4& m) {
-  for (int i = 0; i < 4; i++) out.row[i] = sl::float4(m.m[i][0], m.m[i][1], m.m[i][2], m.m[i][3]);
-}
-
-sl::DLSSMode slMode(uint32_t m) {
-  switch (m) {
-    case 1: return sl::DLSSMode::eMaxQuality;
-    case 2: return sl::DLSSMode::eBalanced;
-    case 3: return sl::DLSSMode::eMaxPerformance;
-    case 4: return sl::DLSSMode::eUltraPerformance;
-    case 5: return sl::DLSSMode::eDLAA;
-    default: return sl::DLSSMode::eOff;
-  }
-}
-const char* modeName(uint32_t m) {
-  switch (m) {
-    case 1: return "Quality";
-    case 2: return "Balanced";
-    case 3: return "Performance";
-    case 4: return "Ultra Performance";
-    case 5: return "DLAA";
-    default: return "Off";
-  }
 }
 
 ComPtr<ID3D12PipelineState> computePso(ID3D12Device* d, ID3D12RootSignature* rs, const void* b, size_t n, const char* name) {
@@ -109,22 +84,36 @@ uint32_t mipCount(uint32_t w, uint32_t h) {
 }
 }  // namespace
 
-void Renderer::init(HWND hwnd, Dlss* dlss) {
+void Renderer::init(HWND hwnd) {
   hwnd_ = hwnd;
-  dlss_ = dlss;
-  gpu.init([dlss](ID3D12Device* d) { dlss->setDevice(d); }, [dlss](void** i) { dlss->upgrade(i); });
+  gpu.init();
   if (!gpu.rayTracing()) throw std::runtime_error("This graphics card doesn't support DirectX Raytracing 1.1");
-  dlss->attach(gpu.luid, gpu.adapterName);
   createPipelines();
+  nrd_.init(gpu);
+  nrd::ReblurSettings reblur{};
+  reblur.enableAntiFirefly = true;
+  nrd_.settings(Denoisers::kReblur, &reblur);
+  nrd::RelaxSettings relax{};
+  relax.enableAntiFirefly = true;
+  nrd_.settings(Denoisers::kRelax, &relax);
+  // what NRD reads and writes, by its names
+  nrd_.bind(nrd::ResourceType::IN_MV, &motion_);
+  nrd_.bind(nrd::ResourceType::IN_NORMAL_ROUGHNESS, &nrdNormal_);
+  nrd_.bind(nrd::ResourceType::IN_VIEWZ, &viewZ_);
+  nrd_.bind(nrd::ResourceType::IN_DIFF_RADIANCE_HITDIST, &diffIn_);
+  nrd_.bind(nrd::ResourceType::IN_SPEC_RADIANCE_HITDIST, &specIn_);
+  nrd_.bind(nrd::ResourceType::IN_PENUMBRA, &penumbra_);
+  nrd_.bind(nrd::ResourceType::IN_TRANSLUCENCY, &translucency_);
+  nrd_.bind(nrd::ResourceType::OUT_DIFF_RADIANCE_HITDIST, &diffOut_);
+  nrd_.bind(nrd::ResourceType::OUT_SPEC_RADIANCE_HITDIST, &specOut_);
+  nrd_.bind(nrd::ResourceType::OUT_SHADOW_TRANSLUCENCY, &shadowOut_);
 }
 
 void Renderer::createPipelines() {
   auto* d = gpu.device.Get();
   auto* rs = gpu.rootSig.Get();
   lightPso_ = computePso(d, rs, g_light_cs, sizeof g_light_cs, "lighting pipeline");
-  temporalPso_ = computePso(d, rs, g_temporal_cs, sizeof g_temporal_cs, "temporal pipeline");
-  atrousPso_ = computePso(d, rs, g_atrous_cs, sizeof g_atrous_cs, "a-trous pipeline");
-  remodPso_ = computePso(d, rs, g_remod_cs, sizeof g_remod_cs, "remodulate pipeline");
+  compositePso_ = computePso(d, rs, g_composite_cs, sizeof g_composite_cs, "composite pipeline");
   tonemapPso_ = computePso(d, rs, g_tonemap_cs, sizeof g_tonemap_cs, "tonemap pipeline");
 
   D3D12_GRAPHICS_PIPELINE_STATE_DESC g{};
@@ -140,8 +129,8 @@ void Renderer::createPipelines() {
   g.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
   g.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS;
   g.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-  g.NumRenderTargets = 6;
-  for (int i = 0; i < 6; i++) g.RTVFormats[i] = kGFormats[i];
+  g.NumRenderTargets = kG;
+  for (int i = 0; i < kG; i++) g.RTVFormats[i] = kGFormats[i];
   g.DSVFormat = DXGI_FORMAT_D32_FLOAT;
   g.SampleDesc.Count = 1;
   check(d->CreateGraphicsPipelineState(&g, IID_PPV_ARGS(&gbufferPso_)), "G-buffer pipeline");
@@ -219,121 +208,65 @@ void Renderer::setOutput(uint32_t w, uint32_t h) {
   resizePending_ = true;
 }
 
+// spark-rt draws at the window's own size: NRD denoises, the still frames add up to the
+// anti-aliased picture (there is no upscaler)
 void Renderer::configure(const SettingsData& st, bool force) {
   if (!force && configured_ && !memcmp(&st, &settings_, sizeof st)) return;
-  const auto& c = dlss_->caps;
-  bool rr = c.rr && st.rr && st.lighting != 0;
-  bool sr = !rr && c.sr && st.srMode != 0;
-  sl::DLSSMode mode = sl::DLSSMode::eOff;
-  if (rr) mode = st.srMode ? slMode(st.srMode) : sl::DLSSMode::eDLAA;
-  else if (sr) mode = slMode(st.srMode);
-  uint32_t rw = outW_, rh = outH_;
-  if (rr) {
-    sl::DLSSDOptions o{};
-    o.mode = mode;
-    o.outputWidth = outW_;
-    o.outputHeight = outH_;
-    o.colorBuffersHDR = sl::Boolean::eTrue;
-    o.normalRoughnessMode = sl::DLSSDNormalRoughnessMode::ePacked;
-    sl::DLSSDOptimalSettings os{};
-    if (slDLSSDGetOptimalSettings(o, os) == sl::Result::eOk && os.optimalRenderWidth && os.optimalRenderHeight) {
-      rw = os.optimalRenderWidth;
-      rh = os.optimalRenderHeight;
-    }
-  } else if (sr) {
-    sl::DLSSOptions o{};
-    o.mode = mode;
-    o.outputWidth = outW_;
-    o.outputHeight = outH_;
-    o.colorBuffersHDR = sl::Boolean::eTrue;
-    sl::DLSSOptimalSettings os{};
-    if (slDLSSGetOptimalSettings(o, os) == sl::Result::eOk && os.optimalRenderWidth && os.optimalRenderHeight) {
-      rw = os.optimalRenderWidth;
-      rh = os.optimalRenderHeight;
-    }
-  }
-  // what is turned off gives its memory back
-  if (dlss_->ready() && ((rrOn_ && !rr) || (srOn_ && !sr))) {
-    gpu.waitIdle();
-    if (rrOn_ && !rr) slFreeResources(sl::kFeatureDLSS_RR, dlss_->viewport);
-    if (srOn_ && !sr) slFreeResources(sl::kFeatureDLSS, dlss_->viewport);
-  }
-  rrOn_ = rr;
-  srOn_ = sr;
-  dlssMode_ = (uint32_t)mode;
-  renW_ = std::max(1u, rw);
-  renH_ = std::max(1u, rh);
-
-  // frame generation: the swap chain is made again whenever it turns on or off
-  uint32_t fg = c.fg ? st.fg : 0;
-  if (fg == 7 && !c.dynamic) fg = c.fgMax + 1;
-  bool loaded = fg != 0;
-  if (swap_ && loaded != dlss_->frameGenerationLoaded()) {
-    dlss_->frameGenerationOptions(0, 0);
-    releaseSwapchain();
-    dlss_->setFrameGenerationLoaded(loaded);
-    createSwapchain();
-  }
-  dlss_->frameGenerationOptions(fg, st.dynamicTarget);
-  fgWanted_ = fg;
-
+  renW_ = std::max(1u, outW_);
+  renH_ = std::max(1u, outH_);
+  // vsync alone doesn't change the picture
+  bool same = configured_ && st.lighting == settings_.lighting && st.rtPreset == settings_.rtPreset && st.bounces == settings_.bounces;
   settings_ = st;
   configured_ = true;
-  reset_ = true;
+  if (!same || force) reset_ = true;
   createTargets();
 }
 
 void Renderer::createTargets() {
-  auto D = D3D12_RESOURCE_FLAG_NONE;
+  if (renW_ == targetsRenW_ && renH_ == targetsRenH_) return;
   auto RT = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, UA = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-  (void)D;
-  if (renW_ != targetsRenW_ || renH_ != targetsRenH_) {
-    gpu.waitIdle();
-    for (Res* r : {&depth_, &normalRough_, &albedo_, &specAlbedo_, &motion_, &id_, &base_, &radiance_, &accum_, &hist_[0], &hist_[1],
-                   &guide_[0], &guide_[1], &denoiseA_, &denoiseB_, &hdr_})
-      gpu.release(*r);
-    uint32_t w = renW_, h = renH_;
-    depth_ = gpu.texture(w, h, DXGI_FORMAT_D32_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, L"depth");
-    gpu.dsvFor(depth_);
-    gpu.srvTex(depth_);
-    Res* g[6] = {&normalRough_, &albedo_, &specAlbedo_, &motion_, &id_, &base_};
-    const wchar_t* names[6] = {L"normal+roughness", L"diffuse albedo", L"specular albedo", L"motion", L"id", L"base color"};
-    for (int i = 0; i < 6; i++) {
-      *g[i] = gpu.texture(w, h, kGFormats[i], RT, names[i], 1, 1, kClear[i]);
-      gpu.rtvFor(*g[i]);
-      gpu.srvTex(*g[i]);
-    }
-    auto uav = [&](Res& r, DXGI_FORMAT f, const wchar_t* n) {
-      r = gpu.texture(w, h, f, UA, n);
-      gpu.srvTex(r);
-      gpu.uavTex(r);
-    };
-    uav(radiance_, DXGI_FORMAT_R16G16B16A16_FLOAT, L"radiance");
-    uav(accum_, DXGI_FORMAT_R32G32B32A32_FLOAT, L"accumulation");
-    uav(hist_[0], DXGI_FORMAT_R16G16B16A16_FLOAT, L"history 0");
-    uav(hist_[1], DXGI_FORMAT_R16G16B16A16_FLOAT, L"history 1");
-    uav(guide_[0], DXGI_FORMAT_R16G16B16A16_FLOAT, L"guide 0");
-    uav(guide_[1], DXGI_FORMAT_R16G16B16A16_FLOAT, L"guide 1");
-    uav(denoiseA_, DXGI_FORMAT_R16G16B16A16_FLOAT, L"denoise A");
-    uav(denoiseB_, DXGI_FORMAT_R16G16B16A16_FLOAT, L"denoise B");
-    uav(hdr_, DXGI_FORMAT_R16G16B16A16_FLOAT, L"HDR");
-    targetsRenW_ = w;
-    targetsRenH_ = h;
-    historyValid_ = false;
+  gpu.waitIdle();
+  for (Res* r : {&depth_, &normalRough_, &motion_, &id_, &base_, &nrdNormal_, &diffIn_, &specIn_, &penumbra_, &translucency_, &sun_, &extra_, &viewZ_,
+                 &diffOut_, &specOut_, &shadowOut_, &avgDenoised_, &avgPlain_, &hdr_, &ldr_})
+    gpu.release(*r);
+  uint32_t w = renW_, h = renH_;
+  depth_ = gpu.texture(w, h, DXGI_FORMAT_D32_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, L"depth");
+  gpu.dsvFor(depth_);
+  gpu.srvTex(depth_);
+  Res* g[kG] = {&normalRough_, &motion_, &id_, &base_, &nrdNormal_};
+  const wchar_t* names[kG] = {L"normal+roughness", L"motion", L"id", L"base color", L"normal+roughness (NRD)"};
+  for (int i = 0; i < kG; i++) {
+    // motion is also NRD's IN_MV, which ReBLUR's temporal stabilization binds read-write (it may
+    // patch the vectors in place): without UAV access that pass made the command list invalid
+    bool mv = g[i] == &motion_;
+    *g[i] = gpu.texture(w, h, kGFormats[i], mv ? RT | UA : RT, names[i], 1, 1, kClear[i]);
+    gpu.rtvFor(*g[i]);
+    gpu.srvTex(*g[i]);
+    if (mv) gpu.uavTex(*g[i]);
   }
-  if (outW_ != targetsOutW_ || outH_ != targetsOutH_) {
-    gpu.waitIdle();
-    gpu.release(hdrOut_);
-    gpu.release(ldr_);
-    hdrOut_ = gpu.texture(outW_, outH_, DXGI_FORMAT_R16G16B16A16_FLOAT, UA, L"HDR (output size)");
-    gpu.srvTex(hdrOut_);
-    gpu.uavTex(hdrOut_);
-    ldr_ = gpu.texture(outW_, outH_, DXGI_FORMAT_R8G8B8A8_UNORM, UA, L"picture");
-    gpu.srvTex(ldr_);
-    gpu.uavTex(ldr_);
-    targetsOutW_ = outW_;
-    targetsOutH_ = outH_;
-  }
+  auto uav = [&](Res& r, DXGI_FORMAT f, const wchar_t* n) {
+    r = gpu.texture(w, h, f, UA, n);
+    gpu.srvTex(r);
+    gpu.uavTex(r);
+  };
+  uav(diffIn_, DXGI_FORMAT_R16G16B16A16_FLOAT, L"diffuse light (NRD input)");
+  uav(specIn_, DXGI_FORMAT_R16G16B16A16_FLOAT, L"specular light (NRD input)");
+  uav(penumbra_, DXGI_FORMAT_R16_FLOAT, L"sun penumbra (NRD input)");
+  uav(translucency_, DXGI_FORMAT_R8G8B8A8_UNORM, L"sun translucency (NRD input)");
+  uav(viewZ_, DXGI_FORMAT_R32_FLOAT, L"view z (NRD input)");
+  uav(sun_, DXGI_FORMAT_R16G16B16A16_FLOAT, L"sun without shadow");
+  uav(extra_, DXGI_FORMAT_R16G16B16A16_FLOAT, L"light not denoised");
+  uav(diffOut_, DXGI_FORMAT_R16G16B16A16_FLOAT, L"diffuse light (NRD)");
+  uav(specOut_, DXGI_FORMAT_R16G16B16A16_FLOAT, L"specular light (NRD)");
+  uav(shadowOut_, DXGI_FORMAT_R8G8B8A8_UNORM, L"sun shadow (NRD)");
+  uav(avgDenoised_, DXGI_FORMAT_R32G32B32A32_FLOAT, L"average of denoised frames");
+  uav(avgPlain_, DXGI_FORMAT_R32G32B32A32_FLOAT, L"average of plain frames");
+  uav(hdr_, DXGI_FORMAT_R16G16B16A16_FLOAT, L"HDR");
+  uav(ldr_, DXGI_FORMAT_R8G8B8A8_UNORM, L"picture");
+  nrd_.resize(gpu, w, h);
+  targetsRenW_ = w;
+  targetsRenH_ = h;
+  reset_ = true;
 }
 
 // ---------------------------------------------------------------- the scene
@@ -447,9 +380,11 @@ void Renderer::uploadScene(Scene& s) {
   gpu.flushBarriers();
 }
 
+// t0..t12; t13 on are each pass's own (up to t23)
 std::vector<int> Renderer::sceneSrvs() {
-  return {depth_.srv, normalRough_.srv, albedo_.srv, specAlbedo_.srv, motion_.srv, id_.srv, tlas_.srv, vpool_.srv, ipool_.srv,
-          materials_.srv, maps_.srv, env_.srv, base_.srv, -1, -1, -1};
+  std::vector<int> t = {depth_.srv, normalRough_.srv, -1, -1, motion_.srv, id_.srv, tlas_.srv, vpool_.srv, ipool_.srv, materials_.srv, maps_.srv, env_.srv, base_.srv};
+  t.resize(24, -1);
+  return t;
 }
 
 void Renderer::dispatch(ID3D12PipelineState* pso, uint32_t w, uint32_t h, D3D12_GPU_VIRTUAL_ADDRESS cb, const std::vector<int>& srvs,
@@ -474,12 +409,62 @@ uint32_t Renderer::sampleCap() const {
 // something moves, one frame per update from the page: drawing the same camera again between
 // updates made the picture alternate between "just moved" and "adding up" frames (flicker).
 bool Renderer::wantsFrames(const Scene& s) const {
-  return outW_ && s.hasFrame && s.frame.still && accumulated_ + 1 < frameCap();
+  return outW_ && s.hasFrame && s.frame.still && accumulated_ + 1 < sampleCap();
 }
 
-// DLSS keeps its own history and settles within about a hundred frames
-uint32_t Renderer::frameCap() const {
-  return (rrOn_ || srOn_) && dlss_ && dlss_->ready() ? std::min(sampleCap(), 128u) : sampleCap();
+// While still, how much of the plain average of the frames is shown at least (the rest: the
+// average of the denoised frames). 0 for the first 16, then smoothly to 1 at half the frame cap:
+// small steps, never a jump (spark-rt's own denoiser before 8.1 got weaker in steps at 8, 32 and
+// 128 frames, and the picture popped there). Pixels whose plain average settles sooner switch
+// sooner (composite.hlsl). From then on NRD isn't needed.
+float Renderer::plainWeight(uint32_t n) const {
+  float a = 16.f, b = std::max(64.f, float(sampleCap()) * 0.5f);
+  float t = std::clamp((float(n) - a) / (b - a), 0.f, 1.f);
+  return t * t * (3.f - 2.f * t);
+}
+
+void Renderer::runDenoisers(const mat4& view, const mat4& proj, float jx, float jy, const float3& sunDir, bool sigma) {
+  nrd::CommonSettings c{};
+  // NRD wants column-major matrices for column vectors: the same memory as spark-rt's row-major
+  // ones for row vectors
+  bool prev = !nrdRestart_ && nrdFrame_ > 0;
+  memcpy(c.viewToClipMatrix, proj.m, 64);
+  memcpy(c.viewToClipMatrixPrev, prev ? nrdProj_.m : proj.m, 64);
+  memcpy(c.worldToViewMatrix, view.m, 64);
+  memcpy(c.worldToViewMatrixPrev, prev ? nrdView_.m : view.m, 64);
+  // motion is in pixels, from this frame to the last: in UV, prev = uv + motion / size
+  c.motionVectorScale[0] = 1.f / float(renW_);
+  c.motionVectorScale[1] = 1.f / float(renH_);
+  c.motionVectorScale[2] = 0.f;
+  // NRD's jitter is where a pixel's sample is (in pixels): opposite to how the picture moves
+  c.cameraJitter[0] = -jx;
+  c.cameraJitter[1] = -jy;
+  c.cameraJitterPrev[0] = prev ? nrdJitter_[0] : -jx;
+  c.cameraJitterPrev[1] = prev ? nrdJitter_[1] : -jy;
+  c.resourceSize[0] = c.resourceSizePrev[0] = c.rectSize[0] = c.rectSizePrev[0] = (uint16_t)renW_;
+  c.resourceSize[1] = c.resourceSizePrev[1] = c.rectSize[1] = c.rectSizePrev[1] = (uint16_t)renH_;
+  auto now = std::chrono::steady_clock::now();
+  float ms = std::chrono::duration<float, std::milli>(now - nrdLast_).count();
+  c.timeDeltaBetweenFrames = prev ? std::clamp(ms, 1.f, 100.f) : 0.f;
+  c.denoisingRange = 500000.f;  // the sky is at -1e6 (signals.hlsli): NRD leaves it alone
+  c.frameIndex = nrdFrame_;
+  c.accumulationMode = nrdRestart_ ? nrd::AccumulationMode::CLEAR_AND_RESTART : nrd::AccumulationMode::CONTINUE;
+  if (sigma) {
+    nrd::SigmaSettings sg{};
+    sg.lightDirection[0] = sunDir.x;
+    sg.lightDirection[1] = sunDir.y;
+    sg.lightDirection[2] = sunDir.z;
+    nrd_.settings(Denoisers::kSigma, &sg);
+  }
+  nrd::Identifier ids[2] = {settings_.lighting == 1 ? Denoisers::kReblur : Denoisers::kRelax, Denoisers::kSigma};
+  nrd_.run(gpu, c, ids, sigma ? 2 : 1);
+  nrdProj_ = proj;
+  nrdView_ = view;
+  nrdJitter_[0] = -jx;
+  nrdJitter_[1] = -jy;
+  nrdLast_ = now;
+  nrdFrame_++;
+  nrdRestart_ = false;
 }
 
 // ---------------------------------------------------------------- a frame
@@ -491,8 +476,6 @@ bool Renderer::render(Scene& s) {
     resizePending_ = false;
     configure(s.settings, true);
   } else if (resizePending_) {
-    // frame generation goes off for any change to the window, then back on
-    dlss_->frameGenerationOptions(0, 0);
     gpu.waitIdle();
     for (auto& b : back_) {
       gpu.freeViews(b);
@@ -517,12 +500,6 @@ bool Renderer::render(Scene& s) {
 
   if (s.moved || reset_) accumulated_ = 0;
   else accumulated_ = std::min(accumulated_ + 1, sampleCap());
-
-  dlss_->beginFrame();
-  sl::FrameToken* token = dlss_->token();
-  dlss_->marker(sl::PCLMarker::eSimulationStart);
-  dlss_->marker(sl::PCLMarker::eSimulationEnd);
-  dlss_->marker(sl::PCLMarker::eRenderSubmitStart);
 
   gpu.begin();
   gpu.timestamp(0);
@@ -576,18 +553,8 @@ bool Renderer::render(Scene& s) {
   float aspect = float(outW_) / float(outH_);
   float nearZ = std::max(f.nearZ, 1e-4f), farZ = std::max(f.farZ, nearZ * 2);
   mat4 proj = perspectiveRH(f.fovY, aspect, nearZ, farZ);
-  // sub-pixel jitter, in render pixels: the picture moves jx to the right and jy down, which is
-  // what DLSS's jitterOffset means (the same pixel space and directions as the motion vectors).
-  // This projection is right-handed (clip w = -z), so the shear's sign is the opposite of the
-  // DLSS guide's left-handed example: before 8.0.1 it moved the picture left and up while DLSS
-  // was told right and down, and DLSS shook and flickered whenever frames were drawn.
-  float jx = halton(frameIndex_ % 32, 2) - 0.5f, jy = halton(frameIndex_ % 32, 3) - 0.5f;
-  mat4 projJ = proj;
-  projJ.m[2][0] -= 2.f * jx / float(renW_);
-  projJ.m[2][1] += 2.f * jy / float(renH_);
-  mat4 vp = view * proj, vpJ = view * projJ;
   // a camera cut (a jump, a big turn, a new field of view) or another scene: nothing from before
-  // can be reused, so the denoiser's and DLSS's histories start over
+  // can be reused, so the denoisers' histories and the average start over
   if (s.cut) {
     reset_ = true;
     s.cut = false;
@@ -605,9 +572,25 @@ bool Renderer::render(Scene& s) {
     lastFov_ = f.fovY;
   }
   if (reset_) {
-    historyValid_ = false;
     accumulated_ = 0;
+    nrdRestart_ = true;
   }
+  // Sub-pixel jitter only while the picture adds up (still frames 1, 2, ...): their average is
+  // the anti-aliased picture. Before 8.1 every frame was jittered (Halton, 32 frames), moving or
+  // not, with nothing after it to undo that once DLSS was off: each frame the picture shifted by
+  // up to half a pixel and its edges and textures shimmered (the flicker, measured at 12-15% of
+  // pixels changing each frame). The first still frame is the moving one's pose, so stopping
+  // shows no jump. In render pixels: the picture moves jx to the right and jy down (the
+  // projection is right-handed, clip w = -z, hence the shear's signs).
+  float jx = 0, jy = 0;
+  if (accumulated_ > 0) {
+    jx = halton((accumulated_ - 1) % 1024, 2) - 0.5f;
+    jy = halton((accumulated_ - 1) % 1024, 3) - 0.5f;
+  }
+  mat4 projJ = proj;
+  projJ.m[2][0] -= 2.f * jx / float(renW_);
+  projJ.m[2][1] += 2.f * jy / float(renH_);
+  mat4 vp = view * proj, vpJ = view * projJ;
   if (!havePrev_ || reset_) prevViewProj_ = vp;
 
   FrameCB cb{};
@@ -649,60 +632,26 @@ bool Renderer::render(Scene& s) {
   cb.preset = std::min(settings_.rtPreset, 2u);
   cb.bounces = std::clamp(settings_.bounces, 1u, 12u);
   cb.lightCount = (uint32_t)s.lights.size();
-  // DLSS needs each frame's own (jittered) light: the still picture adds up only without it
-  bool dlssOn = (rrOn_ || srOn_) && dlss_->ready() && token;
-  cb.accumulated = dlssOn ? 0 : accumulated_;
+  cb.accumulated = accumulated_;
   cb.spp = settings_.lighting == 1 && settings_.rtPreset == 2 ? 2 : 1;
   cb.materialCount = materialCount_;
   cb.textureCount = textureCount_;
   cb.textureSize = textureSize_;
   auto cbVa = gpu.constants(&cb, sizeof cb);
 
-  // Streamline's camera, every frame (matrices without jitter, row vectors)
-  bool sl = dlss_->ready() && token;
-  if (sl) {
-    sl::Constants c{};
-    toSl(c.cameraViewToClip, proj);
-    toSl(c.clipToCameraView, inverse(proj));
-    toSl(c.clipToLensClip, mat4{});
-    mat4 clipToPrev = inverse(vp) * prevViewProj_;
-    toSl(c.clipToPrevClip, clipToPrev);
-    toSl(c.prevClipToClip, inverse(clipToPrev));
-    c.jitterOffset = sl::float2(jx, jy);
-    c.mvecScale = sl::float2(1.f / float(renW_), 1.f / float(renH_));
-    c.cameraPinholeOffset = sl::float2(0, 0);
-    c.cameraPos = sl::float3(cp.x, cp.y, cp.z);
-    c.cameraUp = sl::float3(up.x, up.y, up.z);
-    c.cameraRight = sl::float3(right.x, right.y, right.z);
-    c.cameraFwd = sl::float3(fwd.x, fwd.y, fwd.z);
-    c.cameraNear = nearZ;
-    c.cameraFar = farZ;
-    c.cameraFOV = f.fovY;
-    c.cameraAspectRatio = aspect;
-    c.motionVectorsInvalidValue = 0.f;
-    c.depthInverted = sl::Boolean::eFalse;
-    c.cameraMotionIncluded = sl::Boolean::eTrue;
-    c.motionVectors3D = sl::Boolean::eFalse;
-    c.reset = reset_ ? sl::Boolean::eTrue : sl::Boolean::eFalse;
-    c.orthographicProjection = sl::Boolean::eFalse;
-    c.motionVectorsDilated = sl::Boolean::eFalse;
-    c.motionVectorsJittered = sl::Boolean::eFalse;
-    slSetConstants(c, *token, dlss_->viewport);
-  }
-
   // ---- G-buffer
-  Res* g[6] = {&normalRough_, &albedo_, &specAlbedo_, &motion_, &id_, &base_};
-  D3D12_CPU_DESCRIPTOR_HANDLE rtvs[6];
-  for (int i = 0; i < 6; i++) {
+  Res* g[kG] = {&normalRough_, &motion_, &id_, &base_, &nrdNormal_};
+  D3D12_CPU_DESCRIPTOR_HANDLE rtvs[kG];
+  for (int i = 0; i < kG; i++) {
     gpu.transition(*g[i], D3D12_RESOURCE_STATE_RENDER_TARGET);
     rtvs[i] = gpu.rtvHandle(g[i]->rtv);
   }
   gpu.transition(depth_, D3D12_RESOURCE_STATE_DEPTH_WRITE);
   gpu.flushBarriers();
-  for (int i = 0; i < 6; i++) gpu.cl->ClearRenderTargetView(rtvs[i], kClear[i], 0, nullptr);
+  for (int i = 0; i < kG; i++) gpu.cl->ClearRenderTargetView(rtvs[i], kClear[i], 0, nullptr);
   auto dsv = gpu.dsvHandle(depth_.dsv);
   gpu.cl->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1.f, 0, 0, nullptr);
-  gpu.cl->OMSetRenderTargets(6, rtvs, FALSE, &dsv);
+  gpu.cl->OMSetRenderTargets(kG, rtvs, FALSE, &dsv);
   D3D12_VIEWPORT vpt{0, 0, float(renW_), float(renH_), 0, 1};
   D3D12_RECT sc{0, 0, (LONG)renW_, (LONG)renH_};
   gpu.cl->RSSetViewports(1, &vpt);
@@ -713,6 +662,7 @@ bool Renderer::render(Scene& s) {
     D3D12_INDEX_BUFFER_VIEW ib{ipool_.va(), (UINT)ipool_.size, DXGI_FORMAT_R32_UINT};
     gpu.cl->IASetIndexBuffer(&ib);
     std::vector<int> srvs = {-1, -1, -1, -1, -1, -1, -1, vpool_.srv, ipool_.srv, materials_.srv, maps_.srv, env_.srv, -1};
+    srvs.resize(24, -1);
     gpu.bind(false, cbVa, srvs, {}, instVa, lightVa);
     for (uint32_t i = 0; i < gpuInstances_.size(); i++) {
       const GpuMesh& m = meshes_[drawMesh_[i]];
@@ -722,138 +672,47 @@ bool Renderer::render(Scene& s) {
   }
 
   // ---- lighting
-  for (int i = 0; i < 6; i++) gpu.transition(*g[i], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+  for (int i = 0; i < kG; i++) gpu.transition(*g[i], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
   gpu.transition(depth_, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-  gpu.transition(radiance_, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-  gpu.transition(accum_, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+  Res* lit[7] = {&diffIn_, &specIn_, &penumbra_, &translucency_, &sun_, &extra_, &viewZ_};
+  for (Res* r : lit) gpu.transition(*r, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
   auto srvs = sceneSrvs();
-  dispatch(lightPso_.Get(), renW_, renH_, cbVa, srvs, {radiance_.uav, accum_.uav}, nullptr, 0, instVa, lightVa);
+  dispatch(lightPso_.Get(), renW_, renH_, cbVa, srvs, {diffIn_.uav, specIn_.uav, penumbra_.uav, translucency_.uav, sun_.uav, extra_.uav, viewZ_.uav},
+           nullptr, 0, instVa, lightVa);
 
-  // ---- denoise and upscale
-  Res* hdrSrc = &hdr_;
-  bool rr = rrOn_ && sl, sr = srOn_ && sl;
-  sl::Extent renderExt{0, 0, renW_, renH_}, outExt{0, 0, outW_, outH_};
-  if (rr) {
-    gpu.transition(radiance_, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    gpu.transition(hdrOut_, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    gpu.flushBarriers();
-    sl::Resource rDepth(sl::ResourceType::eTex2d, depth_.get(), nullptr, nullptr, depth_.state);
-    sl::Resource rMotion(sl::ResourceType::eTex2d, motion_.get(), nullptr, nullptr, motion_.state);
-    sl::Resource rColor(sl::ResourceType::eTex2d, radiance_.get(), nullptr, nullptr, radiance_.state);
-    sl::Resource rAlbedo(sl::ResourceType::eTex2d, albedo_.get(), nullptr, nullptr, albedo_.state);
-    sl::Resource rSpec(sl::ResourceType::eTex2d, specAlbedo_.get(), nullptr, nullptr, specAlbedo_.state);
-    sl::Resource rNormal(sl::ResourceType::eTex2d, normalRough_.get(), nullptr, nullptr, normalRough_.state);
-    sl::Resource rOut(sl::ResourceType::eTex2d, hdrOut_.get(), nullptr, nullptr, hdrOut_.state);
-    sl::ResourceTag tags[] = {
-        sl::ResourceTag(&rDepth, sl::kBufferTypeDepth, sl::ResourceLifecycle::eValidUntilPresent, &renderExt),
-        sl::ResourceTag(&rMotion, sl::kBufferTypeMotionVectors, sl::ResourceLifecycle::eValidUntilPresent, &renderExt),
-        sl::ResourceTag(&rColor, sl::kBufferTypeScalingInputColor, sl::ResourceLifecycle::eValidUntilEvaluate, &renderExt),
-        sl::ResourceTag(&rAlbedo, sl::kBufferTypeAlbedo, sl::ResourceLifecycle::eValidUntilEvaluate, &renderExt),
-        sl::ResourceTag(&rSpec, sl::kBufferTypeSpecularAlbedo, sl::ResourceLifecycle::eValidUntilEvaluate, &renderExt),
-        sl::ResourceTag(&rNormal, sl::kBufferTypeNormalRoughness, sl::ResourceLifecycle::eValidUntilEvaluate, &renderExt),
-        sl::ResourceTag(&rOut, sl::kBufferTypeScalingOutputColor, sl::ResourceLifecycle::eValidUntilEvaluate, &outExt),
-    };
-    slSetTagForFrame(*token, dlss_->viewport, tags, (uint32_t)std::size(tags), gpu.cl.Get());
-    sl::DLSSDOptions o{};
-    o.mode = (sl::DLSSMode)dlssMode_;
-    o.outputWidth = outW_;
-    o.outputHeight = outH_;
-    o.colorBuffersHDR = sl::Boolean::eTrue;
-    o.normalRoughnessMode = sl::DLSSDNormalRoughnessMode::ePacked;
-    toSl(o.worldToCameraView, view);
-    toSl(o.cameraViewToWorld, camWorld);
-    slDLSSDSetOptions(dlss_->viewport, o);
-    const sl::BaseStructure* inputs[] = {&dlss_->viewport};
-    sl::Result r = slEvaluateFeature(sl::kFeatureDLSS_RR, *token, inputs, 1, gpu.cl.Get());
-    gpu.restoreState();
-    if (r == sl::Result::eOk) hdrSrc = &hdrOut_;
-    else rr = false;
-  }
-  // Real-Time light has no noise: with DLSS Super Resolution it goes to DLSS as drawn, jitter and all
-  bool raw = !rr && sr && settings_.lighting == 0;
-  if (!rr && !raw) {
-    uint32_t cur = histIndex_, prev = histIndex_ ^ 1;
-    gpu.transition(radiance_, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    gpu.transition(hist_[prev], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    gpu.transition(guide_[prev], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    gpu.transition(hist_[cur], D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    gpu.transition(guide_[cur], D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+  // ---- NVIDIA's denoisers: ReBLUR (ray traced) or ReLAX (path traced) for the light, SIGMA for
+  // the sun's shadow. Not once the picture is the plain average of still frames alone.
+  float plain = plainWeight(accumulated_);
+  bool denoise = settings_.lighting != 0 && plain < 1.f;
+  bool sigma = denoise && cb.hasSun > 0.5f;
+  if (denoise) runDenoisers(view, proj, jx, jy, sd, sigma);
+
+  // ---- put together (and averaged while still)
+  {
+    for (Res* r : {&diffOut_, &specOut_, &shadowOut_, &diffIn_, &specIn_, &translucency_, &sun_, &extra_}) gpu.transition(*r, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    for (Res* r : {&avgDenoised_, &avgPlain_, &hdr_}) gpu.transition(*r, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     auto t = srvs;
-    t[13] = radiance_.srv;
-    t[14] = hist_[prev].srv;
-    t[15] = guide_[prev].srv;
-    // passA: there is a history. passB 1: moving, follow the motion vectors with a short history;
-    // 0: still, the light pass's own average of passD frames, blended with the last moving
-    // history (kept as it was), which fades as frames add up: no noisy jump when the camera stops.
-    // With DLSS Super Resolution after it, always "moving": DLSS needs fresh frames. So too when
-    // the light pass isn't adding up (DLSS was asked for but couldn't run this frame).
-    // passC: Real-Time light (no ghosting)
-    bool moving = accumulated_ == 0 || sr || cb.accumulated == 0;
-    uint32_t pc[8] = {historyValid_ ? 1u : 0u, moving ? 1u : 0u, settings_.lighting == 0 ? 1u : 0u, cb.accumulated + 1, 0, 0, 0, 0};
-    dispatch(temporalPso_.Get(), renW_, renH_, cbVa, t, {hist_[cur].uav, guide_[cur].uav}, pc, 8, instVa, lightVa);
-    Res* src = &hist_[cur];
-    // a short history is still noisy: it keeps the full smoothing
-    uint32_t added = moving ? std::min(accumulated_, 7u) : accumulated_;
-    int passes = settings_.lighting == 0 ? 0 : added < 8 ? 3 : added < 32 ? 2 : added < 128 ? 1 : 0;
-    if (settings_.lighting == 2 && added < 8) passes = 4;
-    float strength = settings_.lighting == 2 ? 1.0f : 0.7f;
-    for (int k = 0; k < passes; k++) {
-      Res* dst = (k % 2 == 0) ? &denoiseA_ : &denoiseB_;
-      gpu.transition(*src, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-      gpu.transition(*dst, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-      t[13] = src->srv;
-      uint32_t a[8] = {1u << k, 0, 0, 0, 0, 0, 0, 0};
-      memcpy(&a[4], &strength, 4);
-      dispatch(atrousPso_.Get(), renW_, renH_, cbVa, t, {dst->uav}, a, 8, instVa, lightVa);
-      src = dst;
-    }
-    gpu.transition(*src, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    gpu.transition(hdr_, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    t[13] = src->srv;
-    dispatch(remodPso_.Get(), renW_, renH_, cbVa, t, {hdr_.uav}, nullptr, 0, instVa, lightVa);
-    // still frames leave the last moving history where it is, for the next ones to blend with
-    if (moving) {
-      histIndex_ ^= 1;
-      historyValid_ = true;
-    }
-    hdrSrc = &hdr_;
-  }
-  if (!rr && sr) {
-    Res* in = raw ? &radiance_ : &hdr_;
-    if (raw) hdrSrc = &radiance_;
-    {
-      gpu.transition(*in, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-      gpu.transition(hdrOut_, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-      gpu.flushBarriers();
-      sl::Resource rDepth(sl::ResourceType::eTex2d, depth_.get(), nullptr, nullptr, depth_.state);
-      sl::Resource rMotion(sl::ResourceType::eTex2d, motion_.get(), nullptr, nullptr, motion_.state);
-      sl::Resource rColor(sl::ResourceType::eTex2d, in->get(), nullptr, nullptr, in->state);
-      sl::Resource rOut(sl::ResourceType::eTex2d, hdrOut_.get(), nullptr, nullptr, hdrOut_.state);
-      sl::ResourceTag tags[] = {
-          sl::ResourceTag(&rDepth, sl::kBufferTypeDepth, sl::ResourceLifecycle::eValidUntilPresent, &renderExt),
-          sl::ResourceTag(&rMotion, sl::kBufferTypeMotionVectors, sl::ResourceLifecycle::eValidUntilPresent, &renderExt),
-          sl::ResourceTag(&rColor, sl::kBufferTypeScalingInputColor, sl::ResourceLifecycle::eValidUntilEvaluate, &renderExt),
-          sl::ResourceTag(&rOut, sl::kBufferTypeScalingOutputColor, sl::ResourceLifecycle::eValidUntilEvaluate, &outExt),
-      };
-      slSetTagForFrame(*token, dlss_->viewport, tags, (uint32_t)std::size(tags), gpu.cl.Get());
-      sl::DLSSOptions o{};
-      o.mode = (sl::DLSSMode)dlssMode_;
-      o.outputWidth = outW_;
-      o.outputHeight = outH_;
-      o.colorBuffersHDR = sl::Boolean::eTrue;
-      slDLSSSetOptions(dlss_->viewport, o);
-      const sl::BaseStructure* inputs[] = {&dlss_->viewport};
-      if (slEvaluateFeature(sl::kFeatureDLSS, *token, inputs, 1, gpu.cl.Get()) == sl::Result::eOk) hdrSrc = &hdrOut_;
-      gpu.restoreState();
-    }
+    t[13] = diffOut_.srv;
+    t[14] = specOut_.srv;
+    t[15] = shadowOut_.srv;
+    t[16] = diffIn_.srv;
+    t[17] = specIn_.srv;
+    t[18] = translucency_.srv;
+    t[19] = sun_.srv;
+    t[20] = extra_.srv;
+    // passA: how the light pass packed its light (0: nothing to denoise), passB: SIGMA ran,
+    // passC: frames already added up, passF0: how much of the plain average is shown
+    uint32_t pc[8] = {std::min(settings_.lighting, 2u), sigma ? 1u : 0u, accumulated_, 0, 0, 0, 0, 0};
+    memcpy(&pc[4], &plain, 4);
+    dispatch(compositePso_.Get(), renW_, renH_, cbVa, t, {avgDenoised_.uav, avgPlain_.uav, hdr_.uav}, pc, 8, instVa, lightVa);
   }
 
-  // ---- tone mapping (the render size is upscaled by sampling when DLSS didn't run)
-  gpu.transition(*hdrSrc, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+  // ---- tone mapping
+  gpu.transition(hdr_, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
   gpu.transition(ldr_, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
   {
     auto t = srvs;
-    t[13] = hdrSrc->srv;
+    t[13] = hdr_.srv;
     dispatch(tonemapPso_.Get(), outW_, outH_, cbVa, t, {ldr_.uav}, nullptr, 0, instVa, lightVa);
   }
 
@@ -896,19 +755,6 @@ bool Renderer::render(Scene& s) {
   }
   s.overlayChanged = false;
 
-  // frame generation reads depth, motion and the picture without the handles at present time
-  if (sl && dlss_->frameGenerationLoaded()) {
-    sl::Resource rDepth(sl::ResourceType::eTex2d, depth_.get(), nullptr, nullptr, depth_.state);
-    sl::Resource rMotion(sl::ResourceType::eTex2d, motion_.get(), nullptr, nullptr, motion_.state);
-    sl::Resource rHudless(sl::ResourceType::eTex2d, ldr_.get(), nullptr, nullptr, ldr_.state);
-    sl::ResourceTag tags[] = {
-        sl::ResourceTag(&rDepth, sl::kBufferTypeDepth, sl::ResourceLifecycle::eValidUntilPresent, &renderExt),
-        sl::ResourceTag(&rMotion, sl::kBufferTypeMotionVectors, sl::ResourceLifecycle::eValidUntilPresent, &renderExt),
-        sl::ResourceTag(&rHudless, sl::kBufferTypeHUDLessColor, sl::ResourceLifecycle::eValidUntilPresent, &outExt),
-    };
-    slSetTagForFrame(*token, dlss_->viewport, tags, (uint32_t)std::size(tags), gpu.cl.Get());
-  }
-
   // a copy for Spark (the frozen frame under menus, pictures)
   Res shot;
   uint32_t shotPitch = 0;
@@ -930,13 +776,9 @@ bool Renderer::render(Scene& s) {
   gpu.transition(bb, D3D12_RESOURCE_STATE_PRESENT);
   gpu.timestamp(1);
   gpu.resolveTimestamps();
-  dlss_->marker(sl::PCLMarker::eRenderSubmitEnd);
   gpu.submit();
-  dlss_->marker(sl::PCLMarker::ePresentStart);
   bool vsync = settings_.vsync != 0;
   HRESULT hr = swap_->Present(vsync ? 1 : 0, (!vsync && gpu.tearing) ? DXGI_PRESENT_ALLOW_TEARING : 0);
-  dlss_->marker(sl::PCLMarker::ePresentEnd);
-  statPresented_ += dlss_->framesPresented();
   if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
     HRESULT why = gpu.device->GetDeviceRemovedReason();
     char b[96];
@@ -979,59 +821,31 @@ std::vector<std::pair<uint32_t, std::vector<uint8_t>>> Renderer::takeSnapshots()
 // ---------------------------------------------------------------- what Spark is told
 
 std::string Renderer::capsJson() const {
-  const auto& c = dlss_->caps;
   std::ostringstream o;
   o << "{\"t\":\"caps\",\"ok\":true,\"backend\":\"D3D12 DXR\",\"dxr\":\"1.1\",\"adapter\":\"" << esc(narrow(gpu.adapterName)) << "\""
-    << ",\"vendor\":" << gpu.vendor << ",\"series\":\"" << esc(c.series) << "\",\"streamline\":" << (c.streamline ? "true" : "false")
-    << ",\"why\":\"" << esc(c.why) << "\",\"sr\":" << (c.sr ? "true" : "false") << ",\"rr\":" << (c.rr ? "true" : "false")
-    << ",\"fg\":" << (c.fg ? "true" : "false") << ",\"fgMax\":" << c.fgMax << ",\"dynamic\":" << (c.dynamic ? "true" : "false")
-    << ",\"srWhy\":\"" << esc(c.srWhy) << "\",\"rrWhy\":\"" << esc(c.rrWhy) << "\",\"fgWhy\":\"" << esc(c.fgWhy) << "\""
-    << ",\"dlss5\":false,\"dlss5Why\":\"Needs NVIDIA's DLSS 5 SDK, not public yet\",\"tearing\":" << (gpu.tearing ? "true" : "false") << "}";
+    << ",\"vendor\":" << gpu.vendor << ",\"denoiser\":\"NRD " << esc(nrd_.version()) << "\",\"tearing\":" << (gpu.tearing ? "true" : "false") << "}";
   return o.str();
 }
 
 std::string Renderer::statusJson() {
   auto now = std::chrono::steady_clock::now();
   double secs = std::chrono::duration<double>(now - statSince_).count();
-  if (secs > 0.01) {
-    fps_ = statFrames_ / secs;
-    uint32_t presented = 1;
-    dlss_->frameGenerationState(presented, fgStatus_);
-    // NVIDIA's frame generation only runs while its window's top-level window is the active one
-    if (fgStatus_.empty() && dlss_->frameGenerationLoaded()) {
-      HWND root = GetAncestor(hwnd_, GA_ROOT), fg = GetForegroundWindow();
-      if (fg != root && fg != GetWindow(root, GW_OWNER)) fgStatus_ = "paused while Spark Studio isn't the active window";
-    }
-    presentedFps_ = statPresented_ / secs;
-  }
+  if (secs > 0.01) fps_ = statFrames_ / secs;
   statSince_ = now;
   statFrames_ = 0;
-  statPresented_ = 0;
   std::string lighting = settings_.lighting == 0 ? "Real-Time" : settings_.lighting == 1 ? std::string("Ray traced (") + (settings_.rtPreset == 0 ? "Low" : settings_.rtPreset == 1 ? "Medium" : "High") + ")" : "Path traced";
-  std::string dl;
-  auto add = [&](const std::string& x) { dl += (dl.empty() ? "" : " + ") + x; };
-  if (rrOn_) {
-    add("RR");
-    if (dlssMode_ != (uint32_t)sl::DLSSMode::eDLAA) add(std::string("SR ") + modeName(settings_.srMode));
-  } else if (srOn_) {
-    add(settings_.srMode == 5 ? "DLAA" : std::string("SR ") + modeName(settings_.srMode));
-  }
-  if (fgWanted_) add(fgWanted_ == 7 ? "Dynamic MFG" : fgWanted_ == 2 ? "FG 2x" : "MFG " + std::to_string(fgWanted_) + "x");
-  if (dl.empty()) dl = "Off";
+  std::string den = settings_.lighting == 0 ? "" : settings_.lighting == 1 ? "ReBLUR" : "ReLAX";
   std::ostringstream o;
   o.setf(std::ios::fixed);
   o.precision(1);
-  o << "{\"t\":\"status\",\"fps\":" << fps_ << ",\"presented\":" << presentedFps_ << ",\"gpuMs\":" << gpu.gpuMs << ",\"render\":[" << renW_ << ","
-    << renH_ << "],\"output\":[" << outW_ << "," << outH_ << "],\"lighting\":\"" << esc(lighting) << "\",\"dlss\":\"" << esc(dl)
-    << "\",\"samples\":" << accumulated_ + 1 << ",\"fgStatus\":\"" << esc(fgStatus_) << "\"}";
+  o << "{\"t\":\"status\",\"fps\":" << fps_ << ",\"gpuMs\":" << gpu.gpuMs << ",\"render\":[" << renW_ << "," << renH_ << "],\"output\":[" << outW_ << ","
+    << outH_ << "],\"lighting\":\"" << esc(lighting) << "\",\"denoiser\":\"" << den << "\",\"samples\":" << accumulated_ + 1 << "}";
   return o.str();
 }
 
 void Renderer::shutdown() {
   if (!gpu.device) return;
   gpu.waitIdle();
-  if (swap_) {
-    dlss_->frameGenerationOptions(0, 0);
-    releaseSwapchain();
-  }
+  nrd_.shutdown(gpu);
+  if (swap_) releaseSwapchain();
 }

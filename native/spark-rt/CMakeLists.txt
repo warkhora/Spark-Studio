@@ -1,20 +1,44 @@
 # spark-rt: Spark Studio's native 3D renderer for Windows (D3D12 + DXR 1.1 inline ray tracing,
-# NVIDIA Streamline for DLSS Super Resolution, Ray Reconstruction, Frame Generation and Reflex).
-# Built by `npm run native:build` (scripts/native.mjs), which also fetches the Streamline SDK.
-cmake_minimum_required(VERSION 3.24)
+# denoised by NVIDIA Real-Time Denoisers: NRD 4.18, ReBLUR / ReLAX / SIGMA).
+# Built by `npm run native:build` (scripts/native.mjs), which also fetches NRD and what it builds
+# with (ShaderMake, MathLib, DXC), each pinned by version and SHA-256, into native/third_party.
+cmake_minimum_required(VERSION 3.30)
 project(spark_rt LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
-set(SL_SDK "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/streamline" CACHE PATH "NVIDIA Streamline SDK (include/, lib/x64, bin/)")
-set(SPARK_RT_OUT "${CMAKE_CURRENT_SOURCE_DIR}/../bin" CACHE PATH "Where spark-rt.exe and its DLLs go")
-if(NOT EXISTS "${SL_SDK}/include/sl.h")
-  message(FATAL_ERROR "The Streamline SDK isn't at ${SL_SDK}. Run: npm run native:fetch")
+set(THIRD_PARTY "${CMAKE_CURRENT_SOURCE_DIR}/../third_party")
+set(SPARK_RT_OUT "${CMAKE_CURRENT_SOURCE_DIR}/../bin" CACHE PATH "Where spark-rt.exe goes")
+if(NOT EXISTS "${THIRD_PARTY}/nrd/Include/NRD.h")
+  message(FATAL_ERROR "NRD isn't at ${THIRD_PARTY}/nrd. Run: npm run native:fetch")
 endif()
 
-# ---- shaders: compiled with DXC from the Windows SDK into headers ----
+# ---- NVIDIA NRD, a static library with its DXIL shaders built in (no NRI: spark-rt runs NRD's
+# passes on its own D3D12 device). Its CMake fetches nothing: the sources come from third_party.
+set(FETCHCONTENT_FULLY_DISCONNECTED ON)
+set(FETCHCONTENT_SOURCE_DIR_SHADERMAKE "${THIRD_PARTY}/shadermake")
+set(FETCHCONTENT_SOURCE_DIR_MATHLIB "${THIRD_PARTY}/mathlib")
+set(FETCHCONTENT_SOURCE_DIR_DXC "${THIRD_PARTY}/dxc")
+set(NRD_STATIC_LIBRARY ON CACHE BOOL "" FORCE)
+set(NRD_EMBEDS_DXIL_SHADERS ON CACHE BOOL "" FORCE)
+set(NRD_EMBEDS_SPIRV_SHADERS OFF CACHE BOOL "" FORCE)
+set(NRD_EMBEDS_DXBC_SHADERS OFF CACHE BOOL "" FORCE)
+# NRD's own normal + roughness format (R10G10B10A2, packed by NRD_FrontEnd_PackNormalAndRoughness):
+# NRD 4.18's shaders build only with this one (CompareMaterials is "true" for the others, which
+# doesn't compile into its float3/float4 constructors)
+set(NRD_NORMAL_ENCODING "2" CACHE STRING "" FORCE)
+set(NRD_ROUGHNESS_ENCODING "1" CACHE STRING "" FORCE)  # linear roughness
+set(SHADERMAKE_FIND_DXC ON CACHE BOOL "" FORCE)
+set(SHADERMAKE_FIND_DXC_VK OFF CACHE BOOL "" FORCE)
+set(SHADERMAKE_FIND_FXC OFF CACHE BOOL "" FORCE)
+set(SHADERMAKE_FIND_SLANG OFF CACHE BOOL "" FORCE)
+set(SHADERMAKE_BIN_OUTPUT_PATH "${CMAKE_CURRENT_BINARY_DIR}/shadermake" CACHE STRING "" FORCE)
+set(NRD_SHADERS_PATH "${CMAKE_CURRENT_BINARY_DIR}/nrd_shaders" CACHE STRING "" FORCE)
+add_subdirectory("${THIRD_PARTY}/nrd" nrd EXCLUDE_FROM_ALL)
+
+# ---- spark-rt's shaders: compiled with DXC from the Windows SDK into headers ----
 file(GLOB SDK_BINS "C:/Program Files (x86)/Windows Kits/10/bin/10.*/x64")
 list(SORT SDK_BINS COMPARE NATURAL ORDER DESCENDING)
 find_program(DXC dxc HINTS
@@ -36,12 +60,11 @@ set(SHADERS
   "gbuffer_vs|gbuffer.hlsl|vs|vs_6_6"
   "gbuffer_ps|gbuffer.hlsl|ps|ps_6_6"
   "light_cs|light.hlsl|main|cs_6_6"
-  "temporal_cs|denoise.hlsl|temporal|cs_6_6"
-  "atrous_cs|denoise.hlsl|atrous|cs_6_6"
-  "remod_cs|denoise.hlsl|remodulate|cs_6_6"
+  "composite_cs|composite.hlsl|main|cs_6_6"
   "tonemap_cs|tonemap.hlsl|main|cs_6_6"
   "overlay_vs|overlay.hlsl|vs|vs_6_6"
   "overlay_ps|overlay.hlsl|ps|ps_6_6")
+set(NRD_SHADER_INCLUDE "${THIRD_PARTY}/nrd/Shaders")  # NRD.hlsli and NRDConfig.hlsli (written by NRD's CMake)
 file(GLOB SHADER_SOURCES "${SHADER_DIR}/*.hlsl" "${SHADER_DIR}/*.hlsli")
 foreach(s ${SHADERS})
   string(REPLACE "|" ";" parts "${s}")
@@ -51,7 +74,7 @@ foreach(s ${SHADERS})
   list(GET parts 3 profile)
   set(out "${SHADER_OUT}/${name}.h")
   add_custom_command(OUTPUT "${out}"
-    COMMAND "${DXC}" -nologo -O3 -HV 2021 -T ${profile} -E ${entry} -Vn g_${name} -Fh "${out}" -I "${SHADER_DIR}" "${SHADER_DIR}/${file}"
+    COMMAND "${DXC}" -nologo -O3 -HV 2021 -T ${profile} -E ${entry} -Vn g_${name} -Fh "${out}" -I "${SHADER_DIR}" -I "${NRD_SHADER_INCLUDE}" "${SHADER_DIR}/${file}"
     DEPENDS ${SHADER_SOURCES}
     COMMENT "dxc ${name}")
   list(APPEND SHADER_HEADERS "${out}")
@@ -59,22 +82,17 @@ endforeach()
 add_custom_target(spark_rt_shaders DEPENDS ${SHADER_HEADERS})
 
 add_executable(spark-rt WIN32
-  src/main.cpp src/ipc.cpp src/scene.cpp src/gpu.cpp src/renderer.cpp src/dlss.cpp
+  src/main.cpp src/ipc.cpp src/scene.cpp src/gpu.cpp src/renderer.cpp src/denoisers.cpp
   src/spark-rt.manifest src/spark-rt.rc)
 add_dependencies(spark-rt spark_rt_shaders)
-target_include_directories(spark-rt PRIVATE src "${SHADER_OUT}" "${SL_SDK}/include")
+target_include_directories(spark-rt PRIVATE src "${SHADER_OUT}")
 target_compile_definitions(spark-rt PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_compile_options(spark-rt PRIVATE /W3 /permissive- /utf-8 /EHsc)
-# sl.interposer.dll is loaded only after its NVIDIA signature checks out (see dlss.cpp)
-target_link_libraries(spark-rt PRIVATE d3d12 dxgi dxguid wintrust crypt32 shcore shell32 delayimp "${SL_SDK}/lib/x64/sl.interposer.lib")
-target_link_options(spark-rt PRIVATE /DELAYLOAD:sl.interposer.dll)
+target_link_libraries(spark-rt PRIVATE NRD d3d12 dxgi dxguid shcore shell32)
 set_target_properties(spark-rt PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${SPARK_RT_OUT}" RUNTIME_OUTPUT_DIRECTORY_RELEASE "${SPARK_RT_OUT}")
 
-# the NVIDIA runtime files Spark uses, with their licenses, next to the program
-set(SL_RUNTIME sl.interposer.dll sl.common.dll sl.dlss.dll sl.dlss_d.dll sl.dlss_g.dll sl.reflex.dll sl.pcl.dll
-  nvngx_dlss.dll nvngx_dlssd.dll nvngx_dlssg.dll nvngx_dlss.license.txt reflex.license.txt)
-foreach(f ${SL_RUNTIME})
-  add_custom_command(TARGET spark-rt POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SL_SDK}/bin/${f}" "${SPARK_RT_OUT}/${f}")
-endforeach()
-add_custom_command(TARGET spark-rt POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SL_SDK}/streamline.license.txt" "${SPARK_RT_OUT}/streamline.license.txt")
-add_custom_command(TARGET spark-rt POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SL_SDK}/3rd-party-licenses.md" "${SPARK_RT_OUT}/streamline-3rd-party-licenses.md")
+# the licenses of what is built into spark-rt travel with it: NRD (NVIDIA RTX SDKs license) and the
+# MathLib it is built with (MIT). ShaderMake and DXC only build NRD's shaders: they aren't shipped.
+add_custom_command(TARGET spark-rt POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${THIRD_PARTY}/nrd/LICENSE.txt" "${SPARK_RT_OUT}/nrd.license.txt"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${THIRD_PARTY}/mathlib/LICENSE.txt" "${SPARK_RT_OUT}/mathlib.license.txt")

@@ -29,7 +29,7 @@ struct Scene {
   bool hasFrame = false;
   std::vector<LightData> lights;
   std::vector<OverlayVertex> overlayTris, overlayLines;
-  SettingsData settings{0, 1, 5, 0, 1, 0, 0, 0.f, 0};
+  SettingsData settings{0, 1, 5, 0};
 
   // what changed since the renderer last looked
   bool meshesChanged = false, materialsChanged = false, texturesChanged = false, envChanged = false;

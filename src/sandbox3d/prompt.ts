@@ -9,7 +9,7 @@ How to work: make the assets first (load asset_studio), place them, then LOOK (s
 
 SceneObject: { id, asset | shape+material | light, position, rotation, scale, parent?, physics?, control?, animation?, materials? }
 - physics: "dynamic" | "static" | "kinematic", or { type, mass, friction, restitution, shape: "auto"|"box"|"sphere"|"cylinder"|"parts", linearDamping, angularDamping, fixedRotation, velocity }. The ground is solid by itself. Anything others should bump into needs physics; use shape "parts" for things with holes or gaps.
-- control: "walk" | "drive" | "fly" makes it playable with WASD/arrows + Space (speed in m/s). Characters face +z and animate by themselves; vehicles drive towards -z.
+- control: "walk" | "drive" | "fly" makes it playable with WASD/arrows + Space (speed in m/s). With nothing to steer, WASD/arrows fly the camera while the scene plays, except keys scene.js names or reads itself. Characters face +z and animate by themselves; vehicles drive towards -z.
 - light: { kind: "point"|"spot", color, intensity (20-100), distance, angle }
 - materials: { "<the asset's material name>": { color: "#hex" } } recolors one copy.
 world: { environment: "sky"|"sunset"|"night"|"studio"|"overcast"|"space", background?, gravity?, sun: { intensity, color, direction }, ambient, exposure, fog: { color, near, far }, ground: { texture, color, color2, size } | false }

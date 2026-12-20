@@ -1,6 +1,7 @@
 // The G-buffer, rasterized: one draw per object. Vertices come from the shared vertex pool;
 // passA (root constant) is the object's index in the instance list.
 #include "common.hlsli"
+#include "signals.hlsli"
 
 struct VOut {
   float4 pos : SV_Position;
@@ -25,12 +26,11 @@ VOut vs(uint vid : SV_VertexID) {
 }
 
 struct POut {
-  float4 normalRough : SV_Target0;  // world normal, roughness (packed for Ray Reconstruction)
-  float4 albedo : SV_Target1;       // diffuse albedo
-  float4 specAlbedo : SV_Target2;   // specular albedo
-  float2 motion : SV_Target3;       // pixels, from this frame to the last
-  uint id : SV_Target4;             // instance + 1
-  float4 base : SV_Target5;         // base color (sRGB target), metalness
+  float4 normalRough : SV_Target0;  // world normal, linear roughness
+  float2 motion : SV_Target1;       // pixels, from this frame to the last (NRD's IN_MV, scaled to UV)
+  uint id : SV_Target2;             // instance + 1
+  float4 base : SV_Target3;         // base color (sRGB target), metalness
+  float4 nrdNormal : SV_Target4;    // the same normal and roughness packed for NRD (IN_NORMAL_ROUGHNESS)
 };
 
 POut ps(VOut i, bool front : SV_IsFrontFace) {
@@ -67,12 +67,10 @@ POut ps(VOut i, bool front : SV_IsFrontFace) {
       if (dot(q, v) > 0.0) n = q;
     }
   }
-  float metal = m.m0.w, rough = m.m1.w, trans = m.m2.x;
-  float3 f0 = lerp(0.04, base, metal);
+  float metal = m.m0.w, rough = m.m1.w;
   POut o;
   o.normalRough = float4(n, rough);
-  o.albedo = float4(base * (1.0 - metal) * (1.0 - trans), 1.0);
-  o.specAlbedo = float4(envBRDFApprox2(f0, rough * rough, dot(n, v)), 1.0);
+  o.nrdNormal = NRD_FrontEnd_PackNormalAndRoughness(n, nrdRoughness(rough, m.m2.x), 0.0);
   float4 now = mul(float4(i.world, 1.0), viewProjNJ), was = mul(float4(i.prevWorld, 1.0), prevViewProjNJ);
   float2 a = now.xy / now.w, b = was.xy / max(was.w, 1e-6);
   float2 pa = float2(a.x * 0.5 + 0.5, 0.5 - a.y * 0.5) * renderSize, pb = float2(b.x * 0.5 + 0.5, 0.5 - b.y * 0.5) * renderSize;

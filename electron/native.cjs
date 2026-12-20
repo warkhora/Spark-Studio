@@ -1,5 +1,5 @@
 /* Spark's native 3D renderer on Windows (v8): native/spark-rt, Direct3D 12 + DirectX Raytracing,
-   with NVIDIA DLSS through Streamline where the graphics card has it.
+   denoised by NVIDIA's Real-Time Denoisers (NRD, built into spark-rt since 8.1).
 
    spark-rt runs as a child process. Its window is a child of Spark's window, kept over the 3D
    viewport; the page tells us where that is. Messages both ways are framed as
@@ -18,10 +18,8 @@ const OUT = { json: 1, snapshot: 2 };
 const PASS = new Set([IN.settings, IN.mesh, IN.meshFree, IN.materials, IN.textures, IN.env, IN.instances, IN.frame, IN.overlay]);
 const MAX_MESSAGE = 512 * 1024 * 1024;
 const LICENSES = [
-  ["NVIDIA DLSS (NVIDIA RTX SDKs license)", "nvngx_dlss.license.txt"],
-  ["NVIDIA Reflex", "reflex.license.txt"],
-  ["NVIDIA Streamline", "streamline.license.txt"],
-  ["Software in NVIDIA Streamline", "streamline-3rd-party-licenses.md"],
+  ["NVIDIA Real-Time Denoisers (NVIDIA RTX SDKs license)", "nrd.license.txt"],
+  ["NVIDIA MathLib (built into the denoisers)", "mathlib.license.txt"],
 ];
 
 function exePath() {

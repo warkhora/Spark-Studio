@@ -2,7 +2,7 @@
 
 namespace {
 constexpr uint32_t kCpuHeap = 8192, kGpuRing = 65536, kRtvHeap = 128, kDsvHeap = 16;
-constexpr uint32_t kSrvTable = 16, kUavTable = 12;
+constexpr uint32_t kSrvTable = 24, kUavTable = 12;
 constexpr size_t kCbRing = 24u << 20;
 
 D3D12_HEAP_PROPERTIES heap(D3D12_HEAP_TYPE t) {
@@ -35,13 +35,19 @@ uint32_t bytesOf(DXGI_FORMAT f) {
 }
 }  // namespace
 
-void Gpu::init(const std::function<void(ID3D12Device*)>& deviceMade, const std::function<void(void**)>& upgrade) {
-  ComPtr<IDXGIFactory6> plain;
-  check(CreateDXGIFactory2(0, IID_PPV_ARGS(&plain)), "CreateDXGIFactory2");
+void Gpu::init() {
+  // SPARK_RT_DEBUG=1: Direct3D's debug layer (needs Windows' "Graphics Tools"), its messages to the log
+  char dbg[8] = {};
+  if (GetEnvironmentVariableA("SPARK_RT_DEBUG", dbg, sizeof dbg) && dbg[0] == '1') {
+    ComPtr<ID3D12Debug> d;
+    if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&d)))) d->EnableDebugLayer();
+    else logLine("SPARK_RT_DEBUG: the Direct3D debug layer isn't installed");
+  }
+  check(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory)), "CreateDXGIFactory2");
 
   // the fastest graphics card that does DXR 1.1
   ComPtr<IDXGIAdapter1> a;
-  for (UINT i = 0; plain->EnumAdapterByGpuPreference(i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_PPV_ARGS(&a)) != DXGI_ERROR_NOT_FOUND; i++) {
+  for (UINT i = 0; factory->EnumAdapterByGpuPreference(i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_PPV_ARGS(&a)) != DXGI_ERROR_NOT_FOUND; i++) {
     DXGI_ADAPTER_DESC1 d;
     a->GetDesc1(&d);
     if (d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) continue;
@@ -60,28 +66,13 @@ void Gpu::init(const std::function<void(ID3D12Device*)>& deviceMade, const std::
   }
   if (!adapter) throw std::runtime_error("No Direct3D 12 graphics card was found");
   check(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_12_1, IID_PPV_ARGS(&device)), "D3D12CreateDevice");
-  deviceMade(device.Get());
-
-  // Streamline hooks two things (its "manual hooking"): making the command queue, and the swap chain
-  // through the factory, so frame generation can present. Everything else uses the plain interfaces.
-  {
-    ID3D12Device* p = device.Get();
-    p->AddRef();
-    upgrade(reinterpret_cast<void**>(&p));
-    proxyDevice.Attach(p);
-  }
-  {
-    IDXGIFactory6* f = plain.Get();
-    f->AddRef();
-    upgrade(reinterpret_cast<void**>(&f));
-    factory.Attach(f);
-  }
+  device.As(&infoQueue);  // only with the debug layer
   BOOL allow = FALSE;
-  if (SUCCEEDED(plain->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &allow, sizeof allow))) tearing = allow;
+  if (SUCCEEDED(factory->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &allow, sizeof allow))) tearing = allow;
 
   D3D12_COMMAND_QUEUE_DESC q{};
   q.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
-  check(proxyDevice->CreateCommandQueue(&q, IID_PPV_ARGS(&queue)), "CreateCommandQueue");
+  check(device->CreateCommandQueue(&q, IID_PPV_ARGS(&queue)), "CreateCommandQueue");
   for (auto& al : allocators) check(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&al)), "CreateCommandAllocator");
   check(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocators[0].Get(), nullptr, IID_PPV_ARGS(&cl)), "CreateCommandList");
   cl->Close();
@@ -233,9 +224,24 @@ void Gpu::restoreState() {
   cl->SetGraphicsRootSignature(rootSig.Get());
 }
 
+void Gpu::logDebugMessages() {
+  if (!infoQueue) return;
+  UINT64 n = infoQueue->GetNumStoredMessages();
+  for (UINT64 i = 0; i < n && i < 64; i++) {
+    SIZE_T size = 0;
+    infoQueue->GetMessage(i, nullptr, &size);
+    std::vector<uint8_t> b(size);
+    auto* m = reinterpret_cast<D3D12_MESSAGE*>(b.data());
+    if (SUCCEEDED(infoQueue->GetMessage(i, m, &size)) && m->Severity <= D3D12_MESSAGE_SEVERITY_WARNING) logLine(std::string("D3D12: ") + m->pDescription);
+  }
+  infoQueue->ClearStoredMessages();
+}
+
 void Gpu::submit() {
   flushBarriers();
-  check(cl->Close(), "Close command list");
+  HRESULT closed = cl->Close();
+  logDebugMessages();
+  check(closed, "Close command list");
   ID3D12CommandList* lists[] = {cl.Get()};
   queue->ExecuteCommandLists(1, lists);
   frameFence[frame] = signal();
@@ -394,6 +400,12 @@ void Gpu::uavBarrier(Res& r) {
   barriers_.push_back(b);
 }
 
+void Gpu::uavBarrierAll() {
+  D3D12_RESOURCE_BARRIER b{};
+  b.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+  barriers_.push_back(b);
+}
+
 void Gpu::flushBarriers() {
   if (barriers_.empty()) return;
   cl->ResourceBarrier((UINT)barriers_.size(), barriers_.data());
@@ -489,8 +501,10 @@ void Gpu::freeViews(Res& r) {
   r.srv = r.uav = r.rtv = r.dsv = -1;
 }
 
-D3D12_GPU_DESCRIPTOR_HANDLE Gpu::table(const int* slots, uint32_t n, bool uav) {
-  uint32_t count = uav ? kUavTable : kSrvTable;
+D3D12_GPU_DESCRIPTOR_HANDLE Gpu::table(const int* slots, uint32_t n, bool uav) { return table(slots, n, uav ? kUavTable : kSrvTable, uav); }
+
+D3D12_GPU_DESCRIPTOR_HANDLE Gpu::table(const int* slots, uint32_t n, uint32_t count, bool uav) {
+  count = std::max(count, 1u);
   if (ringNext + count > kGpuRing) ringNext = 0;
   uint32_t at = ringNext;
   ringNext += count;

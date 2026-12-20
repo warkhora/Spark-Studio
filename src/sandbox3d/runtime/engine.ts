@@ -42,7 +42,10 @@ export const r3 = (v: { x: number; y: number; z: number }): V3 => [round(v.x), r
 export class Engine {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
-  readonly camera = new THREE.PerspectiveCamera(50, 1, 0.05, 2000);
+  readonly camera = new THREE.PerspectiveCamera(60, 1, 0.05, 2000);
+  /** the viewport camera's vertical field of view in degrees: the person's choice (Graphics,
+      Camera), the same in WebGL and in the native renderer, which gets it with every frame */
+  viewFov = 60;
   readonly orbit: OrbitControls;
   readonly world = new CANNON.World();
   readonly objs = new Map<string, Obj>();
@@ -258,9 +261,17 @@ export class Engine {
     const c = this.doc.camera ?? {};
     this.camera.position.set(...v3(c.position, [7, 5, 9]));
     this.orbit.target.set(...v3(c.target, [0, 0.8, 0]));
-    this.camera.fov = Math.min(110, Math.max(10, c.fov ?? 50));
+    this.camera.fov = this.viewFov;
     this.camera.updateProjectionMatrix();
     this.orbit.update();
+    this.touch();
+  }
+
+  /** the person's view settings (state/sandbox.ts sends them to every scene) */
+  setView(v: { fov?: number }) {
+    if (typeof v.fov === "number" && Number.isFinite(v.fov)) this.viewFov = Math.min(110, Math.max(50, v.fov));
+    this.camera.fov = this.viewFov;
+    this.camera.updateProjectionMatrix();
     this.touch();
   }
 
@@ -1308,29 +1319,46 @@ export class Engine {
     if (this.looking?.id === e.pointerId) this.looking = null;
   }
 
-  /** WASD / arrow keys fly the camera (v7.8): Shift to go faster, Space or E up, Q down.
-      Not while a scene that steers something with the keys is playing, or the camera follows something. */
+  /** what you steer with WASD while the scene plays: the object the camera follows if it has a
+      control, else (following nothing) the first one with a control, as drive() has it. None if
+      that one can't move (no body, or a static one). */
+  private steered(): Obj | null {
+    const o = this.follow ? this.objs.get(this.follow.id) : [...this.objs.values()].find((x) => x.spec.control);
+    if (!o?.spec.control) return null;
+    return o.spec.control === "fly" || (o.body && o.body.type !== CANNON.Body.STATIC) ? o : null;
+  }
+
+  /** WASD / arrow keys fly the camera (v7.8): Shift to go faster, Space or E up, Q down. While the
+      scene plays too (8.1), except while they steer something (above) or a timeline moves the
+      camera, and minus the keys scene.js uses itself. Before 8.1 any steerable object anywhere,
+      a camera that follows something, or a script reading any key at all (K to kick, R to
+      restart) turned them off as soon as Play was pressed, and then nothing answered WASD. */
   private flyVel = new THREE.Vector3();
   private fly(dt: number) {
     const s = this.studio.on;
     const orbit = s ? this.studioOrbit : this.orbit;
     const cam = s ? this.studio.camera : this.camera;
     const k = this.keys;
+    const game = !s && this.playing;
     const off =
       !orbit.enabled ||
       this.recording ||
-      (!s && (!!this.follow || this.timeline.playing || (this.playing && ([...this.objs.values()].some((o) => o.spec.control) || !!this.script?.usesKeys())))) ||
+      (!s && this.timeline.playing) ||
+      (game && !!this.steered()) ||
       ["ControlLeft", "ControlRight", "MetaLeft", "MetaRight", "AltLeft", "AltRight"].some((c) => k.has(c));
     const want = new THREE.Vector3();
     if (!off) {
-      const f = (k.has("KeyW") || k.has("ArrowUp") ? 1 : 0) - (k.has("KeyS") || k.has("ArrowDown") ? 1 : 0);
-      const r = (k.has("KeyD") || k.has("ArrowRight") ? 1 : 0) - (k.has("KeyA") || k.has("ArrowLeft") ? 1 : 0);
-      const u = (k.has("Space") || k.has("KeyE") ? 1 : 0) - (k.has("KeyQ") ? 1 : 0);
+      // a key and its twin (W and the up arrow) mean the same: if scene.js takes one, both are its
+      const theirs = (code: string) => game && !!this.script?.claims(code);
+      const on = (...codes: string[]) => !codes.some(theirs) && codes.some((c) => k.has(c));
+      const f = (on("KeyW", "ArrowUp") ? 1 : 0) - (on("KeyS", "ArrowDown") ? 1 : 0);
+      const r = (on("KeyD", "ArrowRight") ? 1 : 0) - (on("KeyA", "ArrowLeft") ? 1 : 0);
+      const u = (on("Space") || on("KeyE") ? 1 : 0) - (on("KeyQ") ? 1 : 0);
       if (f || r || u) {
         const ahead = cam.getWorldDirection(new THREE.Vector3());
         const right = new THREE.Vector3().crossVectors(ahead, cam.up).normalize();
         // speed follows how far away the orbit point is, so small and big scenes both feel right
-        const speed = Math.min(60, Math.max(1.5, cam.position.distanceTo(orbit.target) * 1.1)) * (k.has("ShiftLeft") || k.has("ShiftRight") ? 3 : 1);
+        const speed = Math.min(60, Math.max(1.5, cam.position.distanceTo(orbit.target) * 1.1)) * (on("ShiftLeft", "ShiftRight") ? 3 : 1);
         want.addScaledVector(ahead, f).addScaledVector(right, r).addScaledVector(cam.up, u).normalize().multiplyScalar(speed);
       }
     }

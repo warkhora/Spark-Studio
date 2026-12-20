@@ -1,14 +1,24 @@
-## Spark Studio 8.0.1: steadier ray tracing and a right-click camera
+## Spark Studio 8.1.0: clean native ray tracing, a field of view slider, and WASD in Play
 
-**Fixed: flickering while moving with the native renderer.** In 8.0.0 the 3D view could flicker badly while the camera or an object moved, most of all with Ray Traced or Path Traced lighting. Four things caused it, and all are fixed:
+**Changed: NVIDIA Real-Time Denoisers instead of DLSS.** The native renderer (spark-rt, Windows) now denoises Ray Traced and Path Traced light with NVIDIA Real-Time Denoisers (NRD 4.18): ReBLUR for Ray Traced, ReLAX for Path Traced, and SIGMA for the sun's soft shadows. They are built into spark-rt, always on, and run on any graphics card with DirectX Raytracing, not only RTX cards. DLSS Super Resolution, Ray Reconstruction, Frame Generation and Reflex are removed, with their settings, and Spark Studio no longer ships NVIDIA DLLs. spark-rt now draws at the 3D view's full resolution.
 
-- **The sub-pixel jitter went the wrong way.** Each frame, spark-rt shifts its picture by a fraction of a pixel so NVIDIA DLSS can rebuild fine detail. 8.0.0 shifted it in the opposite direction from the one it reported to DLSS, so DLSS fought its own history and the picture shook. The shift and what DLSS is told now match.
-- **The same view was drawn again and again.** Between camera updates from the 3D view, spark-rt kept redrawing the same camera, hundreds of times a second, and the picture swapped between "just moved" and "settling" frames. It now draws one frame per update while anything moves, and adds frames up only once everything is still.
-- **No fresh start after a camera cut.** A jump, a sharp turn, a new field of view or another scene now starts DLSS and the denoiser over, instead of blending in a picture from before.
-- **The denoiser switched pictures.** With DLSS Ray Reconstruction off, the denoiser used one picture while moving and another while still, and swapped between them as you started and stopped. It now keeps one history.
+**Fixed: flickering surfaces.** With DLSS off, surfaces shimmered in Ray Traced, Path Traced and Real-Time lighting, still or moving. Measured over 150 consecutive frames, 9–17% of a static surface's pixels changed visibly from one frame to the next. Two things caused it:
 
-Measured on an RTX 5070 while the camera turns: the change in grain from one frame to the next is 3–4x smaller (Ray Traced 0.072 → 0.018, Path Traced 0.041 → 0.014). With DLSS on, each frame now gives DLSS only that frame's light, so the picture is a little grainier in motion and steadier. Objects dragged with the gizmo now stay with the cursor; in 8.0.0 they trailed about 90 ms behind with Ray Reconstruction on.
+- **Every frame was shifted by up to half a pixel.** spark-rt moved each frame by a fraction of a pixel, in a pattern that repeated every 32 frames, for DLSS to rebuild fine detail from. Without DLSS nothing undid the shift, so edges and textures shook. The shift now happens only while the camera is still, where the frames are averaged into a smoother, anti-aliased picture.
+- **The old denoiser got weaker in steps**, at 8, 32 and 128 frames, and the picture popped each time. Now each pixel moves smoothly from the denoised picture to the exact average once its average has settled.
 
-**New: right-click to look around.** In the 3D sandbox, hold the right mouse button and drag to turn the camera where it stands: all the way around, mouse up looks up, and it stops just short of straight up or down. The left button only selects and moves objects and gizmo handles, so a left-drag on empty space no longer turns or pans the camera. The old mouse pan is gone. The mouse wheel still zooms, and WASD or the arrow keys still fly (Shift faster, Space or E up, Q down). The Asset Studio's turntable is unchanged.
+| Lighting | Before | Now |
+|---|---|---|
+| Ray Traced, still | 9–12% | 0.6% |
+| Ray Traced, slow pan | 15.3% | 1.0% |
+| Path Traced, still | 9.4% | 0.09% |
+| Path Traced, slow pan | 16.6% | 3.2% |
+| Real-Time, slow pan | 14.4% | 0.8% |
+
+Glass no longer sparkles while the camera moves; it is a little soft until the camera stops.
+
+**New: field of view.** The 3D view opens at a wider 60°. Graphics → Camera has a **Field of view** slider from 50° to 110°, with Reset. It changes the view live, is saved, and is the same in the native and in-app renderers. It replaces the field of view a scene sets for its camera; timeline camera moves keep their own.
+
+**Fixed: WASD in Play.** WASD and the arrow keys worked in the editor but could stop working after pressing Play. The fly camera switched off whenever the camera followed something, any object had a control, or scene.js read any key at all (K to kick, R to restart), even when nothing else answered WASD. Now WASD steers the object you control when there is one that can move. Otherwise the camera flies in Play too, and scene.js keeps only the keys it names or reads itself.
 
 NVIDIA and DLSS are trademarks and/or registered trademarks of NVIDIA Corporation in the U.S. and other countries.

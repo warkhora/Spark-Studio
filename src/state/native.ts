@@ -1,5 +1,5 @@
-/* v8: Spark's native 3D renderer on Windows (spark-rt: Direct3D 12 + DirectX Raytracing, NVIDIA DLSS
-   through Streamline), from the app's side.
+/* v8: Spark's native 3D renderer on Windows (spark-rt: Direct3D 12 + DirectX Raytracing, denoised by
+   NVIDIA's Real-Time Denoisers since 8.1), from the app's side.
 
    The 3D engine keeps running in its frame and stays in charge of the scene; in native mode it
    sends spark-rt what to draw (src/sandbox3d/runtime/native.ts) and skips drawing itself.
@@ -18,26 +18,24 @@ import type { SceneFrame } from "./sandbox";
 /* ---------------- settings ---------------- */
 
 export type RendererChoice = "native" | "webgl";
-/** 0 off, 1 Quality, 2 Balanced, 3 Performance, 4 Ultra Performance */
-export type SrMode = 0 | 1 | 2 | 3 | 4;
-/** 0 off, 2..6 frames shown per frame drawn, 7 dynamic */
-export type FgMode = 0 | 2 | 3 | 4 | 5 | 6 | 7;
 export type RtPreset = 0 | 1 | 2;
+
+/** the viewport camera's field of view (vertical, in degrees), the same for both renderers */
+export const FOV_MIN = 50;
+export const FOV_MAX = 110;
+export const FOV_DEFAULT = 60;
+export const clampFov = (n: unknown) => (typeof n === "number" && Number.isFinite(n) ? Math.round(Math.min(FOV_MAX, Math.max(FOV_MIN, n))) : FOV_DEFAULT);
 
 export interface GraphicsPrefs {
   renderer: RendererChoice;
   /** Ray traced lighting: Low, Medium, High */
   rtPreset: RtPreset;
-  sr: SrMode;
-  /** DLSS Ray Reconstruction: on by itself with ray or path traced lighting, where the card has it */
-  rr: boolean;
-  fg: FgMode;
-  /** not available yet (needs NVIDIA's DLSS 5 SDK) */
-  dlss5: boolean;
+  /** the viewport camera's vertical field of view, degrees */
+  fov: number;
   vsync: boolean;
 }
 const KEY = "spark.graphics";
-export const GRAPHICS_DEFAULTS: GraphicsPrefs = { renderer: "native", rtPreset: 1, sr: 0, rr: true, fg: 0, dlss5: false, vsync: false };
+export const GRAPHICS_DEFAULTS: GraphicsPrefs = { renderer: "native", rtPreset: 1, fov: FOV_DEFAULT, vsync: false };
 
 function loadPrefs(): GraphicsPrefs {
   try {
@@ -46,10 +44,7 @@ function loadPrefs(): GraphicsPrefs {
     return {
       renderer: p.renderer === "webgl" ? "webgl" : "native",
       rtPreset: ([0, 1, 2] as const).includes(p.rtPreset) ? p.rtPreset : 1,
-      sr: ([0, 1, 2, 3, 4] as const).includes(p.sr) ? p.sr : 0,
-      rr: p.rr !== false,
-      fg: ([0, 2, 3, 4, 5, 6, 7] as const).includes(p.fg) ? p.fg : 0,
-      dlss5: false,
+      fov: clampFov(p.fov),
       vsync: !!p.vsync,
     };
   } catch {
@@ -88,15 +83,17 @@ export const useNative = create<NativeState>()((set, get) => ({
   generation: 0,
   setPrefs: (p) => {
     const before = get().prefs;
-    const prefs = { ...before, ...p, dlss5: false };
+    const next = { ...before, ...p };
+    const prefs: GraphicsPrefs = { renderer: next.renderer, rtPreset: next.rtPreset, fov: clampFov(next.fov), vsync: !!next.vsync };
     try {
       localStorage.setItem(KEY, JSON.stringify(prefs));
     } catch {
       /* only a convenience */
     }
     set({ prefs });
-    // the renderer switch re-attaches the viewport (Sandbox.tsx); the rest goes to spark-rt
-    if (prefs.renderer === before.renderer) sendSettings();
+    // the renderer switch re-attaches the viewport (Sandbox.tsx); the field of view goes to the
+    // 3D engine (state/sandbox.ts), which draws with it in both renderers; the rest goes to spark-rt
+    if (prefs.renderer === before.renderer && (prefs.rtPreset !== before.rtPreset || prefs.vsync !== before.vsync)) sendSettings();
   },
 }));
 const patch = (p: Partial<NativeState>) => useNative.setState(p);
@@ -104,15 +101,13 @@ const patch = (p: Partial<NativeState>) => useNative.setState(p);
 /** "RTX 5070" for "NVIDIA GeForce RTX 5070" */
 export const shortGpu = (name = "") => name.replace(/^(NVIDIA|AMD|Intel\(R\))\s+/i, "").replace(/^(GeForce|Radeon)\s+/i, "").trim() || name;
 
-/** what the HUD shows: the renderer and card, then lighting, DLSS and frames a second (generated ones count, as on a monitor) */
+/** what the HUD shows: the renderer and card, then lighting, denoiser and frames a second */
 export function nativeHud(s: NativeStatus | null, caps: NativeCaps | null): [string, string] {
   if (!caps?.ok) return ["", ""];
   const top = `${caps.backend ?? "D3D12 DXR"} · ${shortGpu(caps.adapter)}`;
   if (!s) return [top, ""];
-  const shown = Math.round(s.presented || s.fps);
-  const fps = s.fps < 1 ? "still" : s.presented > s.fps * 1.2 ? `${shown} fps (${Math.round(s.fps)} drawn)` : `${shown} fps`;
-  const fgPaused = !!s.fgStatus && /FG|Frame/i.test(s.dlss);
-  return [top, `${s.lighting} · ${s.dlss === "Off" ? "DLSS off" : `DLSS ${s.dlss}${fgPaused ? " (paused)" : ""}`} · ${fps}`];
+  const fps = s.fps < 1 ? "still" : `${Math.round(s.fps)} fps`;
+  return [top, [s.lighting, s.denoiser ? `NRD ${s.denoiser}` : "", fps].filter(Boolean).join(" · ")];
 }
 export const nativeSummary = (s: NativeStatus | null, caps: NativeCaps | null) => nativeHud(s, caps).filter(Boolean).join(" · ");
 
@@ -120,15 +115,12 @@ export const nativeSummary = (s: NativeStatus | null, caps: NativeCaps | null) =
 
 const MSG_SETTINGS = 1;
 
+/** native/spark-rt/src/ipc.h SettingsData: lighting, ray tracing preset, bounces, vsync */
 function settingsMessage(q: Quality, prefs: GraphicsPrefs): ArrayBuffer {
-  const b = new ArrayBuffer(36);
+  const b = new ArrayBuffer(16);
   const dv = new DataView(b);
   const lighting = q.mode === "path" ? 2 : q.mode === "ray" ? 1 : 0;
-  const caps = useNative.getState().caps;
-  const fg = caps?.fg ? prefs.fg : 0;
-  [lighting, prefs.rtPreset, Math.max(1, Math.min(16, q.bounces || 5)), caps?.sr ? prefs.sr : 0, caps?.rr && prefs.rr ? 1 : 0, fg, 0].forEach((v, i) => dv.setUint32(i * 4, v, true));
-  dv.setFloat32(28, 0, true); // dynamic frame generation aims at the display's refresh rate
-  dv.setUint32(32, prefs.vsync ? 1 : 0, true);
+  [lighting, prefs.rtPreset, Math.max(1, Math.min(16, q.bounces || 5)), prefs.vsync ? 1 : 0].forEach((v, i) => dv.setUint32(i * 4, v, true));
   return b;
 }
 
