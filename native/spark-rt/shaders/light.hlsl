@@ -229,7 +229,7 @@ void main(uint2 px : SV_DispatchThreadID) {
     c /= float(n);
     c = lerp(c, fogColor, fogAmount(dist));
   }
-  // still: every frame adds to the picture
+  // still: every frame adds to the picture (0 with DLSS, which needs this frame's light only)
   if (accumulated > 0) c = lerp(accum[px].rgb, c, 1.0 / float(accumulated + 1));
   accum[px] = float4(c, 1);
   outRadiance[px] = float4(c, 1);

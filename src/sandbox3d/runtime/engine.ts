@@ -118,9 +118,18 @@ export class Engine {
     this.orbit = new OrbitControls(this.camera, canvas);
     this.orbit.enableDamping = true;
     this.orbit.dampingFactor = 0.12;
+    // 8.0.1: the left button only selects and drags (objects, gizmo handles); the right button
+    // looks around from where the camera is (look(), below); the wheel or middle button zooms.
+    // No more panning, and nothing orbits with the mouse.
+    this.orbit.enablePan = false;
+    this.orbit.mouseButtons = { LEFT: null, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: null };
+    this.orbit.touches = { ONE: null, TWO: THREE.TOUCH.DOLLY_ROTATE };
     this.studioOrbit = new OrbitControls(this.studio.camera, canvas);
     this.studioOrbit.enableDamping = true;
     this.studioOrbit.enabled = false;
+    // the Asset Studio turns its turntable with either button: there is nothing in it to select
+    this.studioOrbit.enablePan = false;
+    this.studioOrbit.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
 
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
@@ -168,8 +177,15 @@ export class Engine {
     });
     addEventListener("keyup", (e) => this.keys.delete(e.code));
     addEventListener("blur", () => this.keys.clear());
-    canvas.addEventListener("pointerdown", (e) => (this.down = { x: e.clientX, y: e.clientY }));
+    canvas.addEventListener("pointerdown", (e) => {
+      this.down = { x: e.clientX, y: e.clientY };
+      this.lookStart(e);
+    });
+    canvas.addEventListener("pointermove", (e) => this.lookMove(e));
+    canvas.addEventListener("pointercancel", (e) => this.lookEnd(e));
+    canvas.addEventListener("lostpointercapture", (e) => this.lookEnd(e));
     canvas.addEventListener("pointerup", (e) => {
+      this.lookEnd(e);
       const d = this.down;
       this.down = null;
       if (!d || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4 || e.button !== 0) return;
@@ -1243,6 +1259,53 @@ export class Engine {
     this.fly(dt);
     const orbit = s.on ? this.studioOrbit : this.orbit;
     if (orbit.enabled && !(this.timeline.playing && !s.on)) orbit.update();
+  }
+
+  /** Right-drag (or one finger) looks around from where the camera stands (8.0.1): all the way
+      round, up and down to just short of straight up or down. The orbit point stays in front, as
+      far as it was, so the wheel still zooms towards what is in the middle of the picture. */
+  private looking: { id: number; x: number; y: number; yaw: number; pitch: number; dist: number } | null = null;
+  private touchesDown = new Set<number>();
+  private lookStart(e: PointerEvent) {
+    if (e.pointerType === "touch") this.touchesDown.add(e.pointerId);
+    const touch = e.pointerType === "touch" && this.touchesDown.size === 1;
+    if (this.looking && e.pointerType === "touch" && this.touchesDown.size > 1) this.looking = null;  // pinch: zoom instead
+    if (!(touch || e.button === 2) || this.studio.on || !this.orbit.enabled || this.gizmo.dragging || this.follow) return;
+    const cam = this.camera;
+    const dir = cam.getWorldDirection(new THREE.Vector3());
+    this.looking = {
+      id: e.pointerId,
+      x: e.clientX,
+      y: e.clientY,
+      yaw: Math.atan2(dir.x, dir.z),
+      pitch: Math.asin(THREE.MathUtils.clamp(dir.y, -1, 1)),
+      dist: Math.max(0.5, cam.position.distanceTo(this.orbit.target)),
+    };
+    try {
+      this.canvas.setPointerCapture(e.pointerId);
+    } catch {
+      // a replayed native event has no real pointer to capture
+    }
+  }
+  private lookMove(e: PointerEvent) {
+    const l = this.looking;
+    if (!l || e.pointerId !== l.id) return;
+    if (e.pointerType !== "touch" && !(e.buttons & 2)) return this.lookEnd(e);
+    // client positions, not movementX/Y: Spark's native window replays the mouse without them
+    const k = 0.0035;
+    const yaw = l.yaw - (e.clientX - l.x) * k;
+    const limit = Math.PI / 2 - 0.01;
+    const pitch = THREE.MathUtils.clamp(l.pitch - (e.clientY - l.y) * k, -limit, limit);
+    const cam = this.camera;
+    const dir = new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
+    this.orbit.target.copy(cam.position).addScaledVector(dir, l.dist);
+    cam.lookAt(this.orbit.target);
+    this.orbit.update();
+    this.touch();
+  }
+  private lookEnd(e: PointerEvent) {
+    if (e.pointerType === "touch" && e.type !== "lostpointercapture") this.touchesDown.delete(e.pointerId);
+    if (this.looking?.id === e.pointerId) this.looking = null;
   }
 
   /** WASD / arrow keys fly the camera (v7.8): Shift to go faster, Space or E up, Q down.

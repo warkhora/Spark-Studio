@@ -1,19 +1,14 @@
-## Spark Studio 8.0.0: native DirectX 12 ray tracing in the 3D sandbox
+## Spark Studio 8.0.1: steadier ray tracing and a right-click camera
 
-**A native renderer on Windows.** The 3D sandbox can now draw with Spark's own DirectX 12 program, spark-rt, using hardware ray tracing (DXR) on any graphics card that has it. It draws in its own window, kept exactly over the 3D view, so it runs at the card's full speed instead of inside the page. Clicks, the mouse wheel, dragging and WASD / arrow-key flying work as before. When one of Spark's menus or popovers covers the view, a still frame stands in until it closes.
+**Fixed: flickering while moving with the native renderer.** In 8.0.0 the 3D view could flicker badly while the camera or an object moved, most of all with Ray Traced or Path Traced lighting. Four things caused it, and all are fixed:
 
-**A Graphics panel.** The 3D toolbar's quality menu is now **Graphics**:
+- **The sub-pixel jitter went the wrong way.** Each frame, spark-rt shifts its picture by a fraction of a pixel so NVIDIA DLSS can rebuild fine detail. 8.0.0 shifted it in the opposite direction from the one it reported to DLSS, so DLSS fought its own history and the picture shook. The shift and what DLSS is told now match.
+- **The same view was drawn again and again.** Between camera updates from the 3D view, spark-rt kept redrawing the same camera, hundreds of times a second, and the picture swapped between "just moved" and "settling" frames. It now draws one frame per update while anything moves, and adds frames up only once everything is still.
+- **No fresh start after a camera cut.** A jump, a sharp turn, a new field of view or another scene now starts DLSS and the denoiser over, instead of blending in a picture from before.
+- **The denoiser switched pictures.** With DLSS Ray Reconstruction off, the denoiser used one picture while moving and another while still, and swapped between them as you started and stopped. It now keeps one history.
 
-- **Renderer**: DirectX 12 (native) or WebGL (in-app), with its status.
-- **Lighting**: **Real-Time** (the default: direct light with sharp ray-traced shadows), **Ray Traced** at Low, Medium or High (soft shadows, traced reflections and, from Medium, one bounce of global illumination), or **Path Traced** (full light paths, with a bounces slider).
-- **NVIDIA DLSS**, offered only where the graphics card and driver support it:
-  - Any GeForce RTX card: Super Resolution (Off, Quality, Balanced, Performance, Ultra Performance) and Ray Reconstruction, which turns on by itself with Ray Traced or Path Traced lighting.
-  - GeForce RTX 40: adds Frame Generation (2x).
-  - GeForce RTX 50: Multi Frame Generation (2x to 6x, or Dynamic). A DLSS 5 switch is shown but can't be turned on yet: it needs NVIDIA's DLSS 5 SDK, which isn't public.
-  - Everything except Ray Reconstruction starts Off. NVIDIA Reflex keeps the delay low, with or without frame generation. Frame generation pauses while Spark Studio isn't the active window, and the panel says so.
+Measured on an RTX 5070 while the camera turns: the change in grain from one frame to the next is 3–4x smaller (Ray Traced 0.072 → 0.018, Path Traced 0.041 → 0.014). With DLSS on, each frame now gives DLSS only that frame's light, so the picture is a little grainier in motion and steadier. Objects dragged with the gizmo now stay with the cursor; in 8.0.0 they trailed about 90 ms behind with Ray Reconstruction on.
 
-**A new HUD.** While the native renderer draws, the top right of the view shows the backend and card (for example "D3D12 DXR · RTX 5070"), the lighting, the DLSS modes in use and the frame rate.
+**New: right-click to look around.** In the 3D sandbox, hold the right mouse button and drag to turn the camera where it stands: all the way around, mouse up looks up, and it stops just short of straight up or down. The left button only selects and moves objects and gizmo handles, so a left-drag on empty space no longer turns or pans the camera. The old mouse pan is gone. The mouse wheel still zooms, and WASD or the arrow keys still fly (Shift faster, Space or E up, Q down). The Asset Studio's turntable is unchanged.
 
-**Falls back by itself.** On macOS and Linux, on cards without DXR, or if spark-rt can't start, the sandbox uses the in-app WebGL renderer as before. WebGL also draws the Asset Studio's Mesh, UV and Normals views and video recordings.
-
-**Licenses.** Settings → About lists NVIDIA DLSS, NVIDIA Reflex and NVIDIA Streamline with their license texts. NVIDIA, GeForce RTX, DLSS and Reflex are trademarks and/or registered trademarks of NVIDIA Corporation in the U.S. and other countries. The Windows installer is larger, because it carries NVIDIA's DLSS files.
+NVIDIA and DLSS are trademarks and/or registered trademarks of NVIDIA Corporation in the U.S. and other countries.

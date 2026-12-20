@@ -71,6 +71,7 @@ bool Scene::apply(const Message& m) {
     case msg::Instances: {
       uint32_t n = r.get<uint32_t>();
       std::vector<Instance> next(n);
+      uint32_t kept = 0;
       for (uint32_t i = 0; i < n; i++) {
         next[i].mesh = r.get<uint32_t>();
         next[i].material = r.get<uint32_t>();
@@ -80,8 +81,11 @@ bool Scene::apply(const Message& m) {
         if (!e) return true;
         next[i].world = mat4::from(e);
         // keep last frame's place for objects that were there, so motion vectors stay right
-        next[i].prevWorld = (i < instances.size() && instances[i].object == next[i].object) ? instances[i].world : next[i].world;
+        bool same = i < instances.size() && instances[i].object == next[i].object;
+        next[i].prevWorld = same ? instances[i].world : next[i].world;
+        kept += same ? 1 : 0;
       }
+      if (kept * 2 < n) cut = true;
       instances = std::move(next);
       instancesChanged = moved = true;
       return true;

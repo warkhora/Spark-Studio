@@ -12,8 +12,11 @@ RWTexture2D<float4> outB : register(u1);
 float linearDepth(float d) { return farZ * nearZ / (d * (nearZ - farZ) + farZ); }
 float3 albedoAt(uint2 px) { return max(gAlbedo[px].rgb + gSpecAlbedo[px].rgb, 0.02); }
 
-// passA: 1 = blend with last frame (moving), 0 = the light is already added up (still)
-// passB: 1 = keep last frame's color near this frame's (Real-Time: no ghosting); passC: frames added up
+// passA: there is a history (inB, guide inC). passB 1 = moving: follow the motion vectors, keep a
+// short history. 0 = still: inA is the light pass's own average of passD frames (unbiased, and
+// anti-aliased by the jitter); it is blended with the last moving history, whose weight fades as
+// frames add up, so the picture doesn't jump from smooth to noisy when the camera stops (8.0.1).
+// passC: Real-Time light (clamp to this frame's neighbors: no ghosting).
 [numthreads(8, 8, 1)]
 void temporal(uint2 px : SV_DispatchThreadID) {
   uint2 size = uint2(renderSize);
@@ -28,24 +31,27 @@ void temporal(uint2 px : SV_DispatchThreadID) {
     return;
   }
   float3 c = rad / albedoAt(px);
-  if (passA == 0) {
-    outA[px] = float4(c, float(passC + 1));  // passC: frames added up so far
-    return;
-  }
-  float2 prev = float2(px) + 0.5 + gMotion[px];
   float4 hist = 0;
   bool ok = false;
-  if (all(prev >= 0.0) && all(prev < float2(size))) {
-    uint2 q = uint2(prev);
-    float4 g = inC[q];
-    ok = dot(g.xyz, n) > 0.85 && abs(g.w - z) < 0.06 * z + 0.02;
-    if (ok) hist = inB.SampleLevel(sClamp, prev / float2(size), 0);
+  if (passA) {
+    float2 prev = float2(px) + 0.5 + (passB ? gMotion[px] : 0.0);
+    if (all(prev >= 0.0) && all(prev < float2(size))) {
+      uint2 q = uint2(prev);
+      float4 g = inC[q];
+      ok = dot(g.xyz, n) > 0.85 && abs(g.w - z) < 0.06 * z + 0.02;
+      if (ok) hist = passB ? inB.SampleLevel(sClamp, prev / float2(size), 0) : inB[px];
+    }
   }
   if (!ok || !(hist.r + hist.g + hist.b < 1e6)) {
     outA[px] = float4(c, 1);
     return;
   }
-  if (passB) {
+  if (!passB) {
+    float frames = float(max(passD, 1u)), w = min(hist.a, 32.0);
+    outA[px] = float4((c * frames + hist.rgb * w) / (frames + w), hist.a);
+    return;
+  }
+  if (passC) {
     float3 lo = 1e9, hi = -1e9;
     for (int y = -1; y <= 1; y++)
       for (int x = -1; x <= 1; x++) {
@@ -56,7 +62,7 @@ void temporal(uint2 px : SV_DispatchThreadID) {
       }
     hist.rgb = clamp(hist.rgb, lo, hi);
   }
-  float len = min(hist.a + 1.0, passB ? 12.0 : 32.0);
+  float len = min(hist.a + 1.0, passC ? 12.0 : 32.0);
   outA[px] = float4(lerp(hist.rgb, c, 1.0 / len), len);
 }
 

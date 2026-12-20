@@ -35,6 +35,7 @@ struct Scene {
   bool meshesChanged = false, materialsChanged = false, texturesChanged = false, envChanged = false;
   bool instancesChanged = false, settingsChanged = true, overlayChanged = false;
   bool moved = false;  // something moved: the picture can't keep adding up
+  bool cut = false;    // most of the objects were replaced (another scene): no history carries over
 
   // returns false for a message the scene doesn't handle
   bool apply(const Message& m);

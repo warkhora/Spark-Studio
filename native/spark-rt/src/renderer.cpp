@@ -470,8 +470,16 @@ uint32_t Renderer::sampleCap() const {
   }
 }
 
+// More frames of the same picture, to add up: only once the page says nothing moves. While
+// something moves, one frame per update from the page: drawing the same camera again between
+// updates made the picture alternate between "just moved" and "adding up" frames (flicker).
 bool Renderer::wantsFrames(const Scene& s) const {
-  return outW_ && s.hasFrame && accumulated_ + 1 < sampleCap();
+  return outW_ && s.hasFrame && s.frame.still && accumulated_ + 1 < frameCap();
+}
+
+// DLSS keeps its own history and settles within about a hundred frames
+uint32_t Renderer::frameCap() const {
+  return (rrOn_ || srOn_) && dlss_ && dlss_->ready() ? std::min(sampleCap(), 128u) : sampleCap();
 }
 
 // ---------------------------------------------------------------- a frame
@@ -568,11 +576,38 @@ bool Renderer::render(Scene& s) {
   float aspect = float(outW_) / float(outH_);
   float nearZ = std::max(f.nearZ, 1e-4f), farZ = std::max(f.farZ, nearZ * 2);
   mat4 proj = perspectiveRH(f.fovY, aspect, nearZ, farZ);
+  // sub-pixel jitter, in render pixels: the picture moves jx to the right and jy down, which is
+  // what DLSS's jitterOffset means (the same pixel space and directions as the motion vectors).
+  // This projection is right-handed (clip w = -z), so the shear's sign is the opposite of the
+  // DLSS guide's left-handed example: before 8.0.1 it moved the picture left and up while DLSS
+  // was told right and down, and DLSS shook and flickered whenever frames were drawn.
   float jx = halton(frameIndex_ % 32, 2) - 0.5f, jy = halton(frameIndex_ % 32, 3) - 0.5f;
   mat4 projJ = proj;
-  projJ.m[2][0] += 2.f * jx / float(renW_);
-  projJ.m[2][1] -= 2.f * jy / float(renH_);
+  projJ.m[2][0] -= 2.f * jx / float(renW_);
+  projJ.m[2][1] += 2.f * jy / float(renH_);
   mat4 vp = view * proj, vpJ = view * projJ;
+  // a camera cut (a jump, a big turn, a new field of view) or another scene: nothing from before
+  // can be reused, so the denoiser's and DLSS's histories start over
+  if (s.cut) {
+    reset_ = true;
+    s.cut = false;
+  }
+  {
+    float3 cpos = camWorld.row3(3), cfwd = norm3(camWorld.row3(2) * -1.f);
+    if (havePrev_) {
+      float3 dp = cpos - lastCamPos_;
+      float jump = std::sqrt(dp.x * dp.x + dp.y * dp.y + dp.z * dp.z);
+      float turn = cfwd.x * lastCamFwd_.x + cfwd.y * lastCamFwd_.y + cfwd.z * lastCamFwd_.z;
+      if (jump > 10.f || turn < 0.866f || std::fabs(f.fovY - lastFov_) > 0.02f) reset_ = true;
+    }
+    lastCamPos_ = cpos;
+    lastCamFwd_ = cfwd;
+    lastFov_ = f.fovY;
+  }
+  if (reset_) {
+    historyValid_ = false;
+    accumulated_ = 0;
+  }
   if (!havePrev_ || reset_) prevViewProj_ = vp;
 
   FrameCB cb{};
@@ -614,7 +649,9 @@ bool Renderer::render(Scene& s) {
   cb.preset = std::min(settings_.rtPreset, 2u);
   cb.bounces = std::clamp(settings_.bounces, 1u, 12u);
   cb.lightCount = (uint32_t)s.lights.size();
-  cb.accumulated = accumulated_;
+  // DLSS needs each frame's own (jittered) light: the still picture adds up only without it
+  bool dlssOn = (rrOn_ || srOn_) && dlss_->ready() && token;
+  cb.accumulated = dlssOn ? 0 : accumulated_;
   cb.spp = settings_.lighting == 1 && settings_.rtPreset == 2 ? 2 : 1;
   cb.materialCount = materialCount_;
   cb.textureCount = textureCount_;
@@ -732,9 +769,10 @@ bool Renderer::render(Scene& s) {
     if (r == sl::Result::eOk) hdrSrc = &hdrOut_;
     else rr = false;
   }
-  if (!rr) {
+  // Real-Time light has no noise: with DLSS Super Resolution it goes to DLSS as drawn, jitter and all
+  bool raw = !rr && sr && settings_.lighting == 0;
+  if (!rr && !raw) {
     uint32_t cur = histIndex_, prev = histIndex_ ^ 1;
-    bool reproject = accumulated_ == 0 && historyValid_;
     gpu.transition(radiance_, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     gpu.transition(hist_[prev], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     gpu.transition(guide_[prev], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
@@ -744,11 +782,20 @@ bool Renderer::render(Scene& s) {
     t[13] = radiance_.srv;
     t[14] = hist_[prev].srv;
     t[15] = guide_[prev].srv;
-    uint32_t pc[8] = {reproject ? 1u : 0u, settings_.lighting == 0 ? 1u : 0u, accumulated_, 0, 0, 0, 0, 0};
+    // passA: there is a history. passB 1: moving, follow the motion vectors with a short history;
+    // 0: still, the light pass's own average of passD frames, blended with the last moving
+    // history (kept as it was), which fades as frames add up: no noisy jump when the camera stops.
+    // With DLSS Super Resolution after it, always "moving": DLSS needs fresh frames. So too when
+    // the light pass isn't adding up (DLSS was asked for but couldn't run this frame).
+    // passC: Real-Time light (no ghosting)
+    bool moving = accumulated_ == 0 || sr || cb.accumulated == 0;
+    uint32_t pc[8] = {historyValid_ ? 1u : 0u, moving ? 1u : 0u, settings_.lighting == 0 ? 1u : 0u, cb.accumulated + 1, 0, 0, 0, 0};
     dispatch(temporalPso_.Get(), renW_, renH_, cbVa, t, {hist_[cur].uav, guide_[cur].uav}, pc, 8, instVa, lightVa);
     Res* src = &hist_[cur];
-    int passes = settings_.lighting == 0 ? 0 : accumulated_ < 8 ? 3 : accumulated_ < 32 ? 2 : accumulated_ < 128 ? 1 : 0;
-    if (settings_.lighting == 2 && accumulated_ < 8) passes = 4;
+    // a short history is still noisy: it keeps the full smoothing
+    uint32_t added = moving ? std::min(accumulated_, 7u) : accumulated_;
+    int passes = settings_.lighting == 0 ? 0 : added < 8 ? 3 : added < 32 ? 2 : added < 128 ? 1 : 0;
+    if (settings_.lighting == 2 && added < 8) passes = 4;
     float strength = settings_.lighting == 2 ? 1.0f : 0.7f;
     for (int k = 0; k < passes; k++) {
       Res* dst = (k % 2 == 0) ? &denoiseA_ : &denoiseB_;
@@ -764,16 +811,23 @@ bool Renderer::render(Scene& s) {
     gpu.transition(hdr_, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     t[13] = src->srv;
     dispatch(remodPso_.Get(), renW_, renH_, cbVa, t, {hdr_.uav}, nullptr, 0, instVa, lightVa);
-    histIndex_ ^= 1;
-    historyValid_ = true;
+    // still frames leave the last moving history where it is, for the next ones to blend with
+    if (moving) {
+      histIndex_ ^= 1;
+      historyValid_ = true;
+    }
     hdrSrc = &hdr_;
-    if (sr) {
-      gpu.transition(hdr_, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+  }
+  if (!rr && sr) {
+    Res* in = raw ? &radiance_ : &hdr_;
+    if (raw) hdrSrc = &radiance_;
+    {
+      gpu.transition(*in, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
       gpu.transition(hdrOut_, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
       gpu.flushBarriers();
       sl::Resource rDepth(sl::ResourceType::eTex2d, depth_.get(), nullptr, nullptr, depth_.state);
       sl::Resource rMotion(sl::ResourceType::eTex2d, motion_.get(), nullptr, nullptr, motion_.state);
-      sl::Resource rColor(sl::ResourceType::eTex2d, hdr_.get(), nullptr, nullptr, hdr_.state);
+      sl::Resource rColor(sl::ResourceType::eTex2d, in->get(), nullptr, nullptr, in->state);
       sl::Resource rOut(sl::ResourceType::eTex2d, hdrOut_.get(), nullptr, nullptr, hdrOut_.state);
       sl::ResourceTag tags[] = {
           sl::ResourceTag(&rDepth, sl::kBufferTypeDepth, sl::ResourceLifecycle::eValidUntilPresent, &renderExt),

@@ -67,6 +67,7 @@ class Renderer {
                 D3D12_GPU_VIRTUAL_ADDRESS buf1 = 0);
   std::vector<int> sceneSrvs();
   uint32_t sampleCap() const;
+  uint32_t frameCap() const;
 
   HWND hwnd_ = nullptr;
   Dlss* dlss_ = nullptr;
@@ -104,6 +105,8 @@ class Renderer {
   bool reset_ = true;
 
   mat4 prevViewProj_;
+  float3 lastCamPos_{}, lastCamFwd_{0, 0, -1};
+  float lastFov_ = 0;
   bool havePrev_ = false;
   uint32_t frameIndex_ = 0, accumulated_ = 0;
   std::vector<uint32_t> snapshots_;

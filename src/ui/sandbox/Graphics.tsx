@@ -246,7 +246,7 @@ export function GraphicsPanel({ sid }: { sid: string }) {
             </div>
           )
         )}
-        <div>Fly with WASD or the arrow keys · Shift faster · Space or E up, Q down</div>
+        <div>Hold the right mouse button and drag to look around · WASD or the arrow keys to fly · Shift faster · Space or E up, Q down</div>
       </div>
     </div>
   );
