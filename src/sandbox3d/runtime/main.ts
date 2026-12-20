@@ -35,7 +35,11 @@ try {
   emit("fatal", `3D graphics aren't available on this computer (${(e as Error).message}).`);
   throw e;
 }
-engine.emit = emit;
+engine.emit = (event, data) => {
+  // v8: the in-frame badge shows while WebGL draws, the app's own while the native renderer does
+  if (event === "nativeView") gfx.hidden = !!data;
+  emit(event, data);
+};
 addEventListener("error", (e) => engine.fail("scene.js", e.error ?? e.message));
 addEventListener("unhandledrejection", (e) => engine.fail("scene.js", e.reason));
 canvas.addEventListener("webglcontextlost", (e) => {
@@ -88,6 +92,73 @@ function record(o: { seconds?: number; timeline?: boolean; width?: number; heigh
   });
 }
 
+/* ---------------- the native renderer (v8, Windows) ---------------- */
+
+// spark-rt's window lies over this frame and sends the mouse back here; synthetic pointers
+// have no real capture, so capturing them must not throw (OrbitControls, TransformControls)
+for (const k of ["setPointerCapture", "releasePointerCapture"] as const) {
+  const real = canvas[k].bind(canvas);
+  canvas[k] = (id: number) => {
+    try {
+      real(id);
+    } catch {
+      /* a pointer from spark-rt */
+    }
+  };
+}
+interface NativeInput {
+  e: "down" | "up" | "move" | "enter" | "leave" | "cancel" | "dblclick" | "wheel";
+  b: number;
+  bs: number;
+  x: number;
+  y: number;
+  dx?: number;
+  dy?: number;
+  shift?: boolean;
+  ctrl?: boolean;
+  alt?: boolean;
+}
+function nativeInput(a: NativeInput) {
+  const r = canvas.getBoundingClientRect();
+  const clientX = r.left + a.x * r.width, clientY = r.top + a.y * r.height;
+  const base = { clientX, clientY, screenX: clientX, screenY: clientY, bubbles: true, cancelable: true, composed: true, view: window, shiftKey: !!a.shift, ctrlKey: !!a.ctrl, altKey: !!a.alt, buttons: a.bs | 0 };
+  if (a.e === "wheel") {
+    canvas.dispatchEvent(new WheelEvent("wheel", { ...base, deltaX: a.dx ?? 0, deltaY: a.dy ?? 0, deltaMode: 0 }));
+    return;
+  }
+  const p: PointerEventInit = { ...base, button: a.b, pointerId: 1, pointerType: "mouse", isPrimary: true, width: 1, height: 1, pressure: a.bs ? 0.5 : 0 };
+  const fire = (type: string, init: PointerEventInit = p) => canvas.dispatchEvent(type.startsWith("pointer") ? new PointerEvent(type, init) : new MouseEvent(type, init));
+  switch (a.e) {
+    case "down":
+      fire("pointerdown");
+      fire("mousedown");
+      break;
+    case "up":
+      fire("pointerup");
+      fire("mouseup");
+      if (a.b === 2) fire("contextmenu");
+      break;
+    case "move":
+      fire("pointermove", { ...p, button: -1 });
+      fire("mousemove", { ...p, button: 0 });
+      break;
+    case "enter":
+      fire("pointerover", { ...p, button: -1 });
+      fire("pointerenter", { ...p, button: -1, bubbles: false });
+      break;
+    case "leave":
+      fire("pointerout", { ...p, button: -1 });
+      fire("pointerleave", { ...p, button: -1, bubbles: false });
+      break;
+    case "cancel":
+      fire("pointercancel", { ...p, button: -1 });
+      break;
+    case "dblclick":
+      fire("dblclick", { ...p, button: 0 });
+      break;
+  }
+}
+
 /* ---------------- requests ---------------- */
 
 type Args = Record<string, any>;
@@ -126,6 +197,13 @@ const commands: Record<string, (a: Args) => unknown> = {
   stopRecording: () => {
     if (recorder && recorder.state !== "inactive") recorder.stop();
   },
+  /** v8: draw with Spark's native renderer (messages go to the app, which passes them to spark-rt) */
+  native: (a) => {
+    engine.setNative(a.on ? (type, data) => post({ event: "native", data: { type, data } }, [data]) : null);
+    if (!a.on) gfx.hidden = false;
+  },
+  nativeReset: () => engine.resetNative(),
+  nativeInput: (a) => nativeInput(a as NativeInput),
   glb: async (a) => {
     const spec = a.spec as AssetSpec | undefined;
     let root: THREE.Object3D;

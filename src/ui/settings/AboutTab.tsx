@@ -63,6 +63,8 @@ export function AboutTab() {
         <Toggle checked={st?.autoUpdate ?? true} onChange={(v) => void d.setPrefs({ autoUpdate: v }).then(setSt)} label="Look for updates automatically" />
       </Row>
 
+      {d.platform === "win32" && d.native && <NvidiaNotice />}
+
       <ul className="space-y-2.5">
         {LINKS.map(([label, url]) => (
           <li key={url}>
@@ -73,5 +75,39 @@ export function AboutTab() {
         ))}
       </ul>
     </div>
+  );
+}
+
+/** v8: the native 3D renderer ships NVIDIA's DLSS, Reflex and Streamline files; their licenses ask for this */
+function NvidiaNotice() {
+  const [texts, setTexts] = useState<{ name: string; text: string }[] | null>(null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (open && !texts) void desktop?.native?.licenses().then(setTexts).catch(() => setTexts([]));
+  }, [open, texts]);
+  return (
+    <section className="rounded-xl border border-line p-4" aria-labelledby="nvidia-notice">
+      <h3 id="nvidia-notice" className="text-[13px] font-medium">
+        NVIDIA DLSS, NVIDIA Reflex and NVIDIA Streamline
+      </h3>
+      <p className="mt-1.5 text-[12.5px] leading-relaxed text-muted">
+        The 3D sandbox's native renderer uses NVIDIA DLSS (Super Resolution, Ray Reconstruction and Frame Generation) and NVIDIA Reflex through NVIDIA Streamline on NVIDIA RTX graphics cards. NVIDIA, NVIDIA RTX, GeForce RTX, DLSS and Reflex are trademarks and/or registered trademarks of NVIDIA Corporation in the U.S. and other countries. These components are © NVIDIA Corporation and are licensed under NVIDIA's own terms, not Spark Studio's.
+      </p>
+      <button onClick={() => setOpen((o) => !o)} aria-expanded={open} className="mt-2 text-[12.5px] text-muted underline-offset-4 hover:text-fg hover:underline">
+        {open ? "Hide the license texts" : "Show the license texts"}
+      </button>
+      {open && (
+        <div className="mt-3 space-y-3">
+          {texts === null && <div className="text-[12px] text-faint">Loading…</div>}
+          {texts?.length === 0 && <div className="text-[12px] text-faint">The license files aren't part of this installation.</div>}
+          {texts?.map((t) => (
+            <details key={t.name} className="rounded-lg border border-line">
+              <summary className="cursor-pointer px-3 py-2 text-[12.5px] text-fg">{t.name}</summary>
+              <pre className="max-h-64 select-text overflow-auto whitespace-pre-wrap break-words border-t border-line px-3 py-2 font-mono text-[11px] leading-relaxed text-muted">{t.text}</pre>
+            </details>
+          ))}
+        </div>
+      )}
+    </section>
   );
 }

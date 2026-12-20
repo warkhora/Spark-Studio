@@ -2,20 +2,22 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { STARTERS } from "@/sandbox3d/scenes";
-import { QUALITY, SCENE_FILE, type RenderMode } from "@/sandbox3d/types";
+import { QUALITY, SCENE_FILE } from "@/sandbox3d/types";
 import { useBuilder } from "@/state/builder";
-import { applyQuality, closeFrame, moveTo, parkFrame, readScene, sceneFrame, sceneUi, useSandbox, useSceneUi, type SandboxTab } from "@/state/sandbox";
+import { attachNative, useNative } from "@/state/native";
+import { closeFrame, moveTo, parkFrame, readScene, sceneFrame, sceneUi, useSandbox, useSceneUi, type SandboxTab } from "@/state/sandbox";
 import { isSceneFile } from "@/state/sandboxTools";
 import { useStore } from "@/state/store";
 import { askSpark } from "../builder/ask";
 import { IconAlert, IconDownload, IconExpand, IconFrame, IconMove, IconPause, IconPlay, IconRedo, IconRestart, IconRotate, IconScale, IconUndo, IconX } from "../icons";
-import { Button, cx, IconButton, inputCls, PopoverPanel, Segmented, useDismiss } from "../primitives";
+import { Button, cx, IconButton, inputCls, Segmented } from "../primitives";
 import { editScene, saveGlb, stepScene, tellFrame, useSceneSteps } from "./edit";
 import { PlayersDock } from "./PlayersDock";
 import { SceneDock } from "./SceneDock";
 import { StudioDock } from "./StudioDock";
 import { TimelineDock } from "./TimelineDock";
 import { GhosthandToggle } from "../GhosthandToggle";
+import { GraphicsMenu, NativeHud } from "./Graphics";
 
 export function Sandbox({ sid }: { sid: string }) {
   const has = useStore((s) => !!s.files[SCENE_FILE]);
@@ -108,13 +110,14 @@ function Scene({ sid }: { sid: string }) {
         <IconButton onClick={() => void saveGlb(sid, "scene")} aria-label="Download the scene" title="Download the scene (GLB, for Blender, Unity, Unreal…)">
           <IconDownload size={15} />
         </IconButton>
-        <QualityMenu sid={sid} />
+        <GraphicsMenu sid={sid} />
         <IconButton active={full} aria-pressed={full} onClick={() => setBuilder({ full: !full })} aria-label="Fill the window" title={full ? "Back to the conversation" : "Fill the window"}>
           <IconExpand size={15} />
         </IconButton>
       </div>
       <Split below={ui.tab === "timeline"} side={dock[ui.tab]}>
         <Viewport key={epoch} sid={sid} />
+        <NativeHud sid={sid} />
         {ui.tab !== "studio" && <Transport sid={sid} />}
         {ui.fatal && (
           <div className="absolute inset-0 z-10 grid place-items-center bg-bg/90 p-6">
@@ -161,11 +164,15 @@ function UndoButtons({ sid }: { sid: string }) {
 /** the scene's frame is older than this component, and outlives it */
 function Viewport({ sid }: { sid: string }) {
   const slot = useRef<HTMLDivElement>(null);
+  const renderer = useNative((s) => s.prefs.renderer);
+  const generation = useNative((s) => s.generation);
   useLayoutEffect(() => {
     const f = sceneFrame(sid);
     moveTo(slot.current!, f.el);
     return () => parkFrame(f);
   }, [sid]);
+  // v8: on Windows, Spark's native renderer draws over it (state/native.ts)
+  useEffect(() => attachNative(sid, sceneFrame(sid), slot.current!, () => sceneUi(sid).quality), [sid, renderer, generation]);
   return <div ref={slot} className="absolute inset-0 bg-[#d9dade]" />;
 }
 
@@ -209,7 +216,7 @@ function Transport({ sid }: { sid: string }) {
   const chip = "flex items-center gap-0.5 rounded-xl border border-line-strong bg-panel/95 p-1 shadow-lg";
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-3 z-[5] flex items-end justify-center gap-2 px-3">
-      <div className={cx(chip, "pointer-events-auto")}>
+      <div data-native-hole className={cx(chip, "pointer-events-auto")}>
         <button onClick={() => void play()} className="flex h-8 items-center gap-1.5 rounded-lg bg-fg px-3 text-[12.5px] font-medium text-bg">
           {playing ? <IconPause size={13} /> : <IconPlay size={13} />} {playing ? "Pause" : "Play"}
         </button>
@@ -221,7 +228,7 @@ function Transport({ sid }: { sid: string }) {
         </IconButton>
       </div>
       {!playing && status?.selected && (
-        <div className={cx(chip, "pointer-events-auto")} role="group" aria-label="What dragging does">
+        <div data-native-hole className={cx(chip, "pointer-events-auto")} role="group" aria-label="What dragging does">
           {GIZMOS.map(({ id, label, Icon }) => (
             <IconButton
               key={id}
@@ -243,74 +250,6 @@ function Transport({ sid }: { sid: string }) {
   );
 }
 
-const MODES: { id: RenderMode; name: string; hint: string }[] = [
-  { id: "realtime", name: "Real time", hint: "Fast. For building and playing." },
-  { id: "ray", name: "Ray tracing", hint: "True reflections and soft shadows, as you move." },
-  { id: "path", name: "Path tracing", hint: "Light bounces like in real life, as you move. Sharpens when you stop." },
-];
-
-function QualityMenu({ sid }: { sid: string }) {
-  const { quality, status } = useSceneUi(sid);
-  const busy = useStore((s) => s.running === sid);
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useDismiss(open, ref, () => setOpen(false));
-  const mode = MODES.find((m) => m.id === quality.mode)!;
-  const set = (q: Parameters<typeof applyQuality>[1]) => void applyQuality(sid, q).catch(() => {});
-  const refining = quality.mode !== "realtime" && status?.tracing && status.samples < quality.samples;
-  return (
-    <div ref={ref} className="relative flex-none">
-      <button
-        onClick={() => setOpen((o) => !o)}
-        disabled={busy}
-        aria-expanded={open}
-        className="flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[12.5px] tabular-nums text-muted transition-colors hover:bg-hover hover:text-fg disabled:opacity-50"
-        title={busy ? "Spark is working. You can change this when it's done." : "How the scene is drawn"}
-      >
-        {refining && <span className="size-1.5 rounded-full bg-spark pulse-dot" />}
-        {mode.name}
-        {quality.mode !== "realtime" && status?.tracing && <span className="text-faint">{Math.min(100, Math.round((status.samples / quality.samples) * 100))}%</span>}
-      </button>
-      <PopoverPanel open={open} role="menu" origin="top right" className="right-0 top-9 z-40 w-[300px] rounded-xl p-1.5">
-          {MODES.map((m) => (
-            <button key={m.id} role="menuitemradio" aria-checked={m.id === quality.mode} onClick={() => set({ mode: m.id })} className={cx("block w-full rounded-lg px-3 py-2 text-left", m.id === quality.mode ? "bg-hover" : "hover:bg-hover/60")}>
-              <span className="block text-[13px] text-fg">{m.name}</span>
-              <span className="block text-[12px] leading-snug text-faint">{m.hint}</span>
-            </button>
-          ))}
-          {quality.mode !== "realtime" && (
-            <div className="mt-1 grid gap-3 border-t border-line px-3 pb-2 pt-3">
-              <Slider label="Rays per pixel while moving (more when still)" value={quality.rays} min={1} max={16} step={1} onChange={(rays) => set({ rays })} />
-              <Slider label="Sharpen a still picture up to" value={quality.samples} min={100} max={4000} step={100} onChange={(samples) => set({ samples })} />
-              <Slider label="Light bounces" value={quality.bounces} min={1} max={12} step={1} onChange={(bounces) => set({ bounces })} />
-            </div>
-          )}
-          <div className="mt-1 border-t border-line px-3 pb-1.5 pt-2 text-[11.5px] leading-snug text-faint">
-            {status?.gfx && (
-              <div className="text-muted">
-                {status.gfx.backend} · {status.gfx.gpu}
-                {status.tracing && status.spp ? ` · ${status.spp} ray${status.spp > 1 ? "s" : ""}/px now` : ""} · {status.fps} fps
-              </div>
-            )}
-            <div>Fly with WASD or the arrow keys · Shift faster · Space or E up, Q down</div>
-          </div>
-      </PopoverPanel>
-    </div>
-  );
-}
-
-export function Slider({ label, value, min, max, step, onChange }: { label: string; value: number; min: number; max: number; step: number; onChange: (n: number) => void }) {
-  return (
-    <label className="block text-[12px] text-muted">
-      <span className="mb-1 flex justify-between">
-        {label}
-        <span className="tabular-nums text-fg">{value}</span>
-      </span>
-      <input type="range" className="spark-range w-full" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} />
-    </label>
-  );
-}
-
 function Errors({ sid }: { sid: string }) {
   const { errors } = useSceneUi(sid);
   const running = useStore((s) => s.running === sid);
@@ -318,7 +257,7 @@ function Errors({ sid }: { sid: string }) {
   const key = errors.join("\n");
   if (!errors.length || hidden === key || running) return null;
   return (
-    <div className="absolute inset-x-3 top-3 z-10 flex items-start gap-2.5 rounded-xl border border-bad/30 bg-panel/95 px-3.5 py-2.5 shadow-lg">
+    <div data-native-hole className="absolute inset-x-3 top-3 z-10 flex items-start gap-2.5 rounded-xl border border-bad/30 bg-panel/95 px-3.5 py-2.5 shadow-lg">
       <IconAlert size={15} className="mt-0.5 flex-none text-bad" />
       <div className="max-h-24 min-w-0 flex-1 select-text overflow-y-auto whitespace-pre-wrap break-words text-[12.5px] leading-relaxed">{key}</div>
       <Button size="sm" onClick={() => askSpark(`The 3D scene has these problems. Find the cause and fix them:\n\n${errors.map((e) => `- ${e}`).join("\n")}`)}>

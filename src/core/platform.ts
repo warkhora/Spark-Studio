@@ -157,6 +157,82 @@ export interface SparkDesktop {
     user(): Promise<OAuthResult<string>>;
     connect(toolkit: string): Promise<OAuthResult<{ toolkit: string; account: string; status: string }>>;
   };
+  /** v8: the native Direct3D 12 + DXR renderer for the 3D sandbox (electron/native.cjs). Older apps don't have it */
+  native?: NativeBridge;
+}
+
+/** what spark-rt can do on this computer, or why it can't run */
+export interface NativeCaps {
+  t: "caps";
+  ok: boolean;
+  why?: string;
+  /** "D3D12 DXR" */
+  backend?: string;
+  dxr?: string;
+  adapter?: string;
+  vendor?: number;
+  /** "RTX 50", "RTX 40", "RTX 30", "RTX 20" or "" */
+  series?: string;
+  /** NVIDIA Streamline loaded (DLSS needs it) */
+  streamline?: boolean;
+  sr?: boolean;
+  rr?: boolean;
+  fg?: boolean;
+  /** frames DLSS can generate after each rendered one (1: 2x, 5: 6x) */
+  fgMax?: number;
+  dynamic?: boolean;
+  srWhy?: string;
+  rrWhy?: string;
+  fgWhy?: string;
+  dlss5?: boolean;
+  dlss5Why?: string;
+  tearing?: boolean;
+}
+export interface NativeStatus {
+  t: "status";
+  fps: number;
+  /** frames shown each second, generated ones included */
+  presented: number;
+  gpuMs: number;
+  render: [number, number];
+  output: [number, number];
+  lighting: string;
+  dlss: string;
+  samples: number;
+  fgStatus: string;
+}
+export interface NativeInputEvent {
+  t: "input";
+  e: "down" | "up" | "move" | "enter" | "leave" | "cancel" | "dblclick" | "wheel";
+  b: number;
+  bs: number;
+  x: number;
+  y: number;
+  dx?: number;
+  dy?: number;
+  shift?: boolean;
+  ctrl?: boolean;
+  alt?: boolean;
+}
+export type NativeEvent = NativeCaps | NativeStatus | NativeInputEvent | { t: "focus" } | { t: "error"; message: string } | { t: "exit"; code: number };
+export interface NativeHole {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  radius: number;
+}
+export interface NativeBridge {
+  start(): Promise<NativeCaps>;
+  stop(): Promise<void>;
+  /** a message for spark-rt (see native/spark-rt/src/ipc.h); nothing comes back */
+  send(type: number, data: ArrayBuffer | Uint8Array): void;
+  /** the viewport in CSS pixels of the page, Spark's controls over it, and whether it shows */
+  bounds(rect: { x: number; y: number; width: number; height: number }, holes: NativeHole[], show: boolean): void;
+  snapshot(): Promise<{ width: number; height: number; data: Uint8Array } | null>;
+  /** the license texts that come with NVIDIA's files */
+  licenses(): Promise<{ name: string; text: string }[]>;
+  onEvent(cb: (m: NativeEvent) => void): () => void;
 }
 
 export type OAuthProviderId = "github" | "google" | "notion" | "discord" | "linear";

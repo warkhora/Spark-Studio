@@ -114,6 +114,21 @@ if (init) {
       onCommand: (cb) => void ipcRenderer.on("overlay:cmd", (_e, cmd) => cb(cmd)),
     },
 
+    /* v8: the native Direct3D 12 + DXR renderer for the 3D sandbox (Windows) */
+    native: {
+      start: () => ipcRenderer.invoke("native:start"),
+      stop: () => ipcRenderer.invoke("native:stop"),
+      send: (type, data) => ipcRenderer.send("native:send", type, data),
+      bounds: (rect, holes, show) => ipcRenderer.send("native:bounds", rect, holes, show),
+      snapshot: () => ipcRenderer.invoke("native:snapshot"),
+      licenses: () => ipcRenderer.invoke("native:licenses"),
+      onEvent: (cb) => {
+        const on = (_e, m) => cb(m);
+        ipcRenderer.on("native:event", on);
+        return () => void ipcRenderer.removeListener("native:event", on);
+      },
+    },
+
     updateState: () => ipcRenderer.invoke("update:state"),
     checkForUpdates: () => ipcRenderer.invoke("update:check"),
     downloadUpdate: () => ipcRenderer.invoke("update:download"),

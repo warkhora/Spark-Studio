@@ -7,6 +7,7 @@ import { desktop } from "@/core/platform";
 import type { Files } from "@/core/workspace/vfs";
 import { assetName, QUALITY, SCENE_FILE, SCRIPT_FILE, type AssetSpec, type AssetStats, type FrameStatus, type LoadArgs, type Quality, type SceneDoc, type SceneObject } from "@/sandbox3d/types";
 import { sceneText } from "@/sandbox3d/scenes";
+import { sendSettings } from "./native";
 
 export type SandboxMode = "2d" | "3d";
 export type SandboxTab = "scene" | "studio" | "timeline" | "players";
@@ -160,6 +161,9 @@ export class SceneFrame {
   private last: LoadArgs | null = null;
   used = Date.now();
   onEvent: ((event: string, data: any) => void) | null = null;
+  /** v8: where the engine's messages for the native renderer go (state/native.ts), and whether the engine draws with it */
+  nativeSink: ((type: number, data: ArrayBuffer) => void) | null = null;
+  nativeView: ((on: boolean) => void) | null = null;
 
   constructor(readonly sid: string) {
     this.el = document.createElement("iframe");
@@ -202,12 +206,22 @@ export class SceneFrame {
   };
 
   private event(event: string, data: any) {
+    if (event === "native") {
+      if (data && data.data instanceof ArrayBuffer) this.nativeSink?.(Number(data.type), data.data);
+      return;
+    }
+    if (event === "nativeView") {
+      this.nativeView?.(!!data);
+      return;
+    }
     const { patch } = useSandbox.getState();
     if (event === "ready") {
       // a frame that was moved the hard way starts over: give it everything again
       if (this.last) {
         this.post(0, "load", this.last);
         this.post(0, "quality", sceneUi(this.sid).quality);
+        // the native renderer was drawing it: it draws again, from scratch
+        if (this.nativeSink) this.post(0, "native", { on: true });
       }
       this.isReady();
       patch(this.sid, { fatal: null });
@@ -222,6 +236,11 @@ export class SceneFrame {
 
   private post(id: number, cmd: string, args: unknown) {
     this.el.contentWindow?.postMessage({ __spark3d: 1, id, cmd, args }, "*");
+  }
+
+  /** a message that needs no answer (v8: mouse input from the native renderer) */
+  tell(cmd: string, args: unknown = {}) {
+    this.post(0, cmd, args);
   }
 
   async call<T = any>(cmd: string, args: unknown = {}, ms = 30_000): Promise<T> {
@@ -322,6 +341,7 @@ export async function applyQuality(sid: string, q: Partial<Quality>): Promise<{ 
   const next: Quality = q.mode && q.mode !== now.mode ? { ...QUALITY[q.mode], ...q } : { ...now, ...q };
   const clean: Quality = { mode: next.mode in QUALITY ? next.mode : "realtime", rays: Math.max(1, Math.min(16, Math.round(next.rays) || 1)), samples: Math.max(1, Math.min(4000, Math.round(next.samples) || 1)), bounces: Math.max(1, Math.min(16, Math.round(next.bounces) || 1)) };
   useSandbox.getState().patch(sid, { quality: clean });
+  sendSettings();
   return sceneFrame(sid).call("quality", clean);
 }
 

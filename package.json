@@ -1,7 +1,7 @@
 {
   "name": "spark-studio",
   "private": true,
-  "version": "7.8.1",
+  "version": "8.0.0",
   "type": "module",
   "bin": {
     "spark": "./packages/spark-cli/bin/spark.js"
@@ -16,7 +16,9 @@
     "cli:pack": "node scripts/pack-cli.mjs",
     "desktop:dev": "node scripts/build-desktop-server.mjs && npm run cli:build && concurrently -k -s first -n app,vite \"wait-on http-get://localhost:5199/desktop.html && electron . --spark-dev\" \"vite --mode desktop\"",
     "desktop:start": "npm run desktop:web && electron .",
-    "desktop:build": "npm run desktop:web && electron-builder --publish never",
+    "desktop:build": "npm run desktop:web && npm run native:build && electron-builder --publish never",
+    "native:fetch": "node scripts/native.mjs fetch",
+    "native:build": "node scripts/native.mjs build",
     "desktop:icons": "electron scripts/make-icons.cjs"
   },
   "dependencies": {
@@ -97,6 +99,18 @@
     ],
     "win": {
       "icon": "build/icon.ico",
+      "extraResources": [
+        {
+          "from": "native/bin",
+          "to": "native",
+          "filter": [
+            "spark-rt.exe",
+            "*.dll",
+            "*.license.txt",
+            "streamline-3rd-party-licenses.md"
+          ]
+        }
+      ],
       "target": [
         {
           "target": "nsis",

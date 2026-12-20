@@ -38,6 +38,7 @@ const { accountSignIn, cancelAccountSignIn } = require("./account.cjs");
 const { createGhosthand } = require("./ghosthand.cjs");
 const { createOverlay, DEFAULT_SHORTCUT } = require("./overlay.cjs");
 const { createWorktrees } = require("./worktree.cjs");
+const { createNative } = require("./native.cjs");
 
 const ORIGIN = "app://spark";
 const DEV_URL = app.isPackaged ? "" : process.env.SPARK_DEV_URL || (process.argv.includes("--spark-dev") ? "http://localhost:5199" : "");
@@ -122,6 +123,8 @@ const cli = createCli({ app, root: ROOT, installed: () => prefs.cli, setInstalle
 
 /** web pages the agent works with */
 const browser = createBrowser({ send: (...a) => win?.webContents.send(...a) });
+// v8: the native Direct3D 12 + DXR renderer for the 3D sandbox (Windows)
+const native = createNative({ getWindow: () => win, emit: (...a) => win?.webContents.send(...a) });
 
 /** new versions of the app */
 const updates = createUpdates({
@@ -327,8 +330,11 @@ function createWindow({ hidden = false } = {}) {
   win.on("minimize", () => {
     if (prefs.minimizeToTray && tray) win.hide();
   });
+  // the native renderer's window follows the 3D viewport
+  for (const e of ["move", "resize", "restore", "show", "hide", "minimize"]) win.on(e, () => native.reposition());
   win.on("closed", () => {
     watcher.stop();
+    native.stop();
     // it would keep the app running
     browser.close();
     overlay.destroy();
@@ -633,6 +639,19 @@ function setupIpc() {
   handle("browser:picture", () => browser.picture());
   handle("browser:watch", (on, size) => browser.watch(on, size));
 
+  /* v8: the native 3D renderer (Windows) */
+  handle("native:start", () => native.start());
+  handle("native:stop", () => native.stop());
+  handle("native:snapshot", () => native.snapshot());
+  handle("native:licenses", () => native.licenses());
+  // every frame: no answer, so nothing waits on it
+  ipcMain.on("native:send", (event, type, data) => {
+    if (trusted(event)) native.send(Number(type), data);
+  });
+  ipcMain.on("native:bounds", (event, rect, holes, show) => {
+    if (trusted(event)) native.bounds(rect, holes, !!show);
+  });
+
   handle("update:state", () => updates.state());
   handle("update:check", () => updates.check());
   handle("update:download", () => updates.download());
@@ -741,6 +760,7 @@ else {
     quitting = true;
   });
   app.on("will-quit", () => {
+    native.stop();
     ghosthand.dispose();
     overlay.dispose();
     oauthApi?.dispose();

@@ -10,6 +10,7 @@ import { QUALITY } from "../types";
 import { applyValue, buildAsset, geometryFor, place, pose, rest, sampleKeys, SKIES, skyTexture, statsOf, type BuiltAsset } from "./build";
 import { startChess } from "./chess";
 import { buildMaterial } from "./materials";
+import { NativeFeed, type NativeSend } from "./native";
 import { PathTracer } from "./pathtracer";
 import { runScript, type Script } from "./script";
 import { v3 } from "./shapes";
@@ -84,6 +85,9 @@ export class Engine {
   private runner: Promise<void> | null = null;
   private goal = 0;
   private keepPlaying = false;
+  /** v8: Spark's native renderer (Windows, Direct3D 12 + DXR) draws the picture; WebGL only for pictures and videos */
+  private native: NativeFeed | null = null;
+  private nativeShown: boolean | null = null;
 
   /* the Asset Studio has a little stage of its own */
   readonly studio = {
@@ -741,6 +745,44 @@ export class Engine {
 
   private hidden = (o: THREE.Object3D) => o === this.gizmo.getHelper() || o === this.outline;
 
+  /* ---------------- the native renderer (v8) ---------------- */
+
+  /** send: how messages reach spark-rt; null goes back to drawing with WebGL */
+  setNative(send: NativeSend | null) {
+    this.native = send ? new NativeFeed(send) : null;
+    this.nativeShown = null;
+    this.touch();
+  }
+  /** spark-rt started over: everything again */
+  resetNative() {
+    this.native?.reset();
+    this.touch();
+  }
+  private clearCanvas() {
+    const r = this.renderer, color = r.getClearColor(new THREE.Color()), alpha = r.getClearAlpha();
+    r.setRenderTarget(null);
+    r.setClearColor(0x0e0e10, 1);
+    r.clear(true, true, false);
+    r.setClearColor(color, alpha);
+  }
+  private syncNative() {
+    const v = this.view;
+    this.expose();
+    if (!this.studio.on && this.outline.visible && this.selected) {
+      const o = this.objs.get(this.selected);
+      if (o) this.outline.setFromObject(o.node);
+    }
+    this.native!.sync({
+      scene: v.scene,
+      camera: v.camera,
+      world: this.traceWorld(),
+      exposure: this.renderer.toneMappingExposure,
+      hidden: (x) => this.hidden(x) || x instanceof THREE.LineSegments,
+      overlay: this.studio.on || this.recording ? [] : [this.outline, this.gizmo.getHelper()],
+      version: this.version,
+    });
+  }
+
   pick(x: number, y: number): { id: string | null; point: V3 | null } {
     const ray = new THREE.Raycaster();
     ray.setFromCamera(new THREE.Vector2(x * 2 - 1, 1 - y * 2), this.camera);
@@ -1158,6 +1200,22 @@ export class Engine {
     this.last = now;
     try {
       this.tick(dt);
+      if (this.native) {
+        // what the native renderer can't show (the Asset Studio's wireframe, normals and UV views,
+        // and videos, which are recorded from this canvas) WebGL draws, and the app shows it
+        const nativeDraws = !this.recording && !(this.studio.on && this.studio.view !== "solid");
+        if (nativeDraws !== this.nativeShown) {
+          this.nativeShown = nativeDraws;
+          this.emit("nativeView", nativeDraws);
+          // the app's controls over the viewport are cut out of spark-rt's window: what shows through is dark, not an old frame
+          if (nativeDraws) this.clearCanvas();
+        }
+        this.syncNative();
+        if (nativeDraws) {
+          this.tracing = false;
+          return;
+        }
+      }
       const t = this.quality.mode === "realtime" || (this.studio.on && this.studio.view !== "solid") ? null : this.prepareTracer();
       this.tracing = !!t && this.trace(t);
       if (!this.tracing) this.draw();

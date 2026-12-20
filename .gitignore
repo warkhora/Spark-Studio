@@ -15,3 +15,8 @@ server-secrets
 electron/server
 
 .env*
+
+# v8: native renderer build output and the NVIDIA Streamline SDK (downloaded by npm run native:fetch, never committed)
+native/third_party
+native/build
+native/bin
