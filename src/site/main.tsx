@@ -6,16 +6,33 @@ import { Site } from "./Site";
 
 /* /remote: the phone's side of Mobile Remote (loads Firestore only there) */
 const RemotePage = lazy(() => import("./RemotePage"));
-const remote = location.pathname.replace(/\/+$/, "") === "/remote";
+/* /chat: Spark Chat, behind sign-in (loads the chat, the store and Firebase only there) */
+const ChatPage = lazy(() => import("./ChatPage"));
+const path = location.pathname.replace(/\/+$/, "");
+const remote = path === "/remote";
+const chat = path === "/chat";
 
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    {remote ? (
-      <Suspense fallback={null}>
-        <RemotePage />
-      </Suspense>
-    ) : (
-      <Site />
-    )}
-  </StrictMode>
-);
+void (async () => {
+  // as in the desktop app (src/main.tsx): an account switch the last page asked for is done
+  // before any of the chat reads storage
+  if (chat) {
+    const p = await import("@/state/profiles");
+    const pending = (() => {
+      try {
+        return !!(localStorage.getItem("spark.switchTo") || localStorage.getItem("spark.switching"));
+      } catch {
+        return false;
+      }
+    })();
+    if (pending) await p.applyProfileSwitch();
+  }
+  createRoot(document.getElementById("root")!).render(
+    <StrictMode>
+      {remote || chat ? (
+        <Suspense fallback={null}>{remote ? <RemotePage /> : <ChatPage />}</Suspense>
+      ) : (
+        <Site />
+      )}
+    </StrictMode>
+  );
+})();

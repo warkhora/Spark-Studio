@@ -85,6 +85,9 @@ function Nav() {
         </div>
         <div className="ml-auto flex items-center gap-1.5">
           <ThemeToggle />
+          <a href="/chat" className="inline-flex h-10 items-center gap-2 rounded-full px-3.5 text-[14px] font-medium text-muted transition-colors hover:bg-tint/8 hover:text-fg" title="Spark Chat in your browser (sign in with your Spark account)">
+            <IconChat size={15} /> Chat
+          </a>
           <a href="#download" className="site-cta inline-flex h-10 items-center gap-2 !rounded-full px-4 text-[14px] font-medium">
             <IconDownload size={15} /> Download
           </a>
@@ -443,6 +446,9 @@ function Footer() {
           <DownloadLink file={x.file} className="hover:text-fg">
             Download for {x.name}
           </DownloadLink>
+          <a href="/chat" className="hover:text-fg">
+            Spark Chat on the web
+          </a>
           <button onClick={openGuide} className="hover:text-fg">
             Build it yourself
           </button>

@@ -150,6 +150,14 @@ Running in your terminal` : s.title}
       </div>
 
       <div className="border-t border-line p-2.5 space-y-0.5">
+        <button
+          onClick={() => switchView("forward", () => setView("chat"))}
+          className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-[13px] text-muted hover:text-fg hover:bg-hover"
+          title="Spark Chat: a clean, minimal chat (also at sparkstudioai.vercel.app/chat)"
+        >
+          <IconChat size={15} />
+          Spark Chat
+        </button>
         <AccountPill />
         <button onClick={() => setModal("usage")} className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-[13px] text-muted hover:text-fg hover:bg-hover">
           <IconChart size={15} />

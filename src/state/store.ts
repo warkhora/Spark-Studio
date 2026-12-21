@@ -51,7 +51,7 @@ import {
 import { clearTick, holdWakeLock, isHidden, onVisibility, releaseWakeLock, tickInterval, tickTimeout } from "@/core/runtime/clock";
 import { meter, type MeterSnapshot } from "@/core/runtime/meter";
 import { cliConfigOf } from "@/core/cliConfig";
-import { apiFetch, desktop } from "@/core/platform";
+import { apiFetch, desktop, isDesktop } from "@/core/platform";
 import { nativePath, reviveNative } from "@/core/workspace/native";
 import { brandIconUrl, NOTIF_PROMPTED_KEY, osNotify, requestNotifications } from "@/core/runtime/notify";
 import { BUILTIN_THEMES, dedupeThemes, normalizeCustomTheme, type CustomTheme, type ThemeId } from "@/core/theme";
@@ -257,7 +257,7 @@ interface DiskState {
 }
 
 /** what the main area shows */
-export type View = "studio" | "buddy" | "market" | "cowork";
+export type View = "studio" | "buddy" | "market" | "cowork" | "chat";
 
 interface State {
   settings: Settings;
@@ -311,6 +311,9 @@ interface Actions {
   newSession(mode?: Mode): void;
   selectSession(id: string): void;
   deleteSession(id: string): void;
+  /** the minimal Chat: a new conversation there (Chat mode only), in whatever view is showing */
+  newChat(): void;
+  renameSession(id: string, title: string): void;
   /** Spark Cowork: a new co-creator conversation, beside the others */
   newPartnerChat(): void;
   /** a new conversation that starts with these files */
@@ -687,6 +690,9 @@ const initial = loadSessions();
   remove(KEYS.files);
   remove("spark.v2.previewStorage");
 })();
+
+/** told before a conversation is deleted by the person (not when old ones age out): ./chatSync */
+export const sessionDeleted = new Set<(s: Session) => void>();
 
 export const useStore = create<Store>()((set, get) => {
   /* ----- message mutation helpers ----- */
@@ -2184,7 +2190,7 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
     modal: null,
     settingsTab: "providers",
     previewNonce: 0,
-    view: ((v) => (v === "buddy" || v === "cowork" ? v : "studio"))(load<string>("spark.v3.view", "studio")),
+    view: ((v) => (v === "buddy" || v === "cowork" || v === "chat" ? v : "studio"))(load<string>("spark.v3.view", "studio")),
     sidebar: load<boolean>("spark.v4.sidebar", true) !== false,
     bridge: { state: "off" },
     compareOn: false,
@@ -2279,7 +2285,24 @@ Tell the user in a few sentences how it went. Don't start another game.` }];
       if (id !== get().activeId && get().sessions.some((s) => s.id === id)) activate(id);
       if (get().view === "market") set({ view: "studio" });
     },
+    newChat: () => {
+      const cur = activeSession();
+      // a chat nobody has written in yet is already a new one
+      if (cur?.chatView && !cur.messages.length) return;
+      const s: Session = { ...makeSession("chat"), title: "New chat", chatView: true };
+      const all = [s, ...get().sessions];
+      const regular = all.filter((x) => !x.buddy);
+      const drop = new Set(regular.slice(60).map((x) => x.id));
+      for (const id of drop) purgeSessionData(id);
+      activate(s.id, { sessions: all.filter((x) => !drop.has(x.id)) });
+    },
+    renameSession: (id, title) => {
+      const t = title.replace(/\s+/g, " ").trim().slice(0, 80);
+      if (t) patchSession(id, (s) => ({ ...s, title: t, updatedAt: Date.now() }));
+    },
     deleteSession: (id) => {
+      const gone = get().sessions.find((s) => s.id === id);
+      if (gone) for (const f of sessionDeleted) f(gone);
       if (get().running === id) get().stop();
       if (get().disk.owner === id) {
         setSyncRoot(null);
@@ -2935,11 +2958,11 @@ ${context}` : transcript }],
           if (pendingNotices.length > 4) pendingNotices.shift();
         }
         if (ev.kind === "done" || ev.kind === "failed" || ev.kind === "paused" || ev.kind === "compare" || ev.kind === "approval" || ev.kind === "question")
-          document.title = `● ${ev.title} — Spark Studio`;
+          document.title = `● ${ev.title} — ${appTitle()}`;
         return;
       }
       // 2 · already watching that exact conversation / SparkBuddy → nothing
-      const watching = !!target && st.modal == null && st.activeId === target.id && st.view === (target.buddy ? "buddy" : "studio");
+      const watching = !!target && st.modal == null && st.activeId === target.id && (st.view === (target.buddy ? "buddy" : "studio") || (!!target.chatView && (st.view === "chat" || !isDesktop)));
       if (watching) return;
       // 3 · active, but somewhere else (another chat, Settings, Studio while a buddy works) → in-app toast
       const id = uid();
@@ -3008,6 +3031,17 @@ ${context}` : transcript }],
         else {
           const s: Session = { ...makeSession("chat"), title: "Spark Cowork partner", partner: true };
           activate(s.id, { sessions: [...st.sessions, s], view: v });
+        }
+        return;
+      }
+      if (v === "chat") {
+        // the minimal Chat shows its own conversations only: the last one, or a new one
+        if (cur?.chatView) return set({ view: v });
+        const c = st.sessions.filter((x) => x.chatView).sort((a, b) => b.updatedAt - a.updatedAt)[0];
+        if (c) activate(c.id, { view: v });
+        else {
+          const s: Session = { ...makeSession("chat"), title: "New chat", chatView: true };
+          activate(s.id, { sessions: [s, ...st.sessions], view: v });
         }
         return;
       }
@@ -3382,9 +3416,12 @@ function stripHeavy(s: Session): Session {
   };
 }
 
+/** the tab's name: Spark Chat on sparkstudioai.vercel.app/chat (src/site/ChatPage.tsx) */
+const appTitle = () => (document.documentElement.classList.contains("chat-page") ? "Spark Chat" : "Spark Studio");
+
 const flushNotices = () => {
   if (document.hidden || !document.hasFocus()) return;
-  document.title = "Spark Studio";
+  document.title = appTitle();
   const queued = pendingNotices.splice(0);
   for (const ev of queued) useStore.getState().notify(ev);
 };

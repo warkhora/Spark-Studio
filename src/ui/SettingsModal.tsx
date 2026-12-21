@@ -102,7 +102,8 @@ export function SettingsModal() {
 
 const FREE_PANE = "__free";
 
-function ProvidersTab() {
+/** also the website chat's "Models & API keys" (src/site/ChatPage.tsx) */
+export function ProvidersTab() {
   // narrow subscriptions: typing elsewhere in Settings doesn't re-render this list
   const providers = useStore((s) => s.settings.providers);
   const activeProvider = useStore((s) => s.settings.provider);

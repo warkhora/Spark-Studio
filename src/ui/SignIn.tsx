@@ -7,16 +7,19 @@ import { BrandLogo } from "./BrandLogo";
 import { Button, cx, Field, inputCls, Segmented } from "./primitives";
 
 /** covers the whole window until someone signs in */
-export function SignInGate() {
+export function SignInGate({
+  title = "Sign in to Spark Studio",
+  blurb = "Your themes, SparkBuddies, skills, preferences and Spark Chat conversations follow you to your other computers. Workspace conversations, files and API keys stay on this one.",
+}: { title?: string; blurb?: ReactNode } = {}) {
   return (
     <div className="app-bg fixed inset-0 z-40 overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="sign-in-title">
       <div className="grid min-h-full place-items-center p-6">
         <div className="modal-panel fade-in w-full max-w-[420px] border border-line-strong bg-panel px-8 pb-8 pt-7">
           <BrandLogo variant="studio" size={52} className="-ml-1.5" />
           <h1 id="sign-in-title" className="mt-3 text-[20px] font-semibold tracking-tight">
-            Sign in to Spark Studio
+            {title}
           </h1>
-          <p className="mt-1.5 text-[13px] leading-relaxed text-muted">Your themes, SparkBuddies, skills and preferences follow you to your other computers. Conversations, files and API keys stay on this one.</p>
+          <p className="mt-1.5 text-[13px] leading-relaxed text-muted">{blurb}</p>
           <SignInForm />
         </div>
       </div>

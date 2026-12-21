@@ -16,7 +16,7 @@ import { BUILTIN_ORDER, kindOf, modelListFor, shortOf } from "@/core/providers";
 import { activeStops, classifyTheme, hexToRgb, rgbToHsl, hslToRgb, rgbToHex } from "@/core/theme";
 import type { Attachment, Block, UiMessage } from "@/core/types";
 import type { OverlayCmd, OverlayLine, OverlayState } from "@/overlay/protocol";
-import { deskFrame, deskShare } from "./deskshare";
+import { deskFrame, deskShare, setDeskShare } from "./deskshare";
 import { ghostSupported, ghostWhyNot, useGhost } from "./ghost";
 import { toggleGhosthand } from "./ghostControl";
 import { selectModel, useStore } from "./store";
@@ -185,7 +185,7 @@ async function handle(cmd: OverlayCmd) {
       if (target === "model" && effort) useStore.getState().setSessionEffort(effort === "auto" ? undefined : effort);
       const attachments = images.map((i) => image(i.name || "Screenshot.jpg", i.dataUrl, i.size || Math.round(i.dataUrl.length * 0.75)));
       if (deskShare.on) {
-        deskShare.sid = id;
+        setDeskShare(true, id);
         const f = await deskFrame();
         if (f) attachments.push(image(`DeskShare ${new Date(f.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}.jpg`, f.dataUrl, Math.round(f.dataUrl.length * 0.75)));
       }
@@ -226,8 +226,7 @@ async function handle(cmd: OverlayCmd) {
       return;
     }
     case "share":
-      deskShare.on = !!cmd.on;
-      deskShare.sid = deskShare.on ? (sid ?? null) : null;
+      setDeskShare(!!cmd.on, sid ?? null);
       return;
     case "decide":
       st.decidePermission(cmd.id, cmd.decision === "once" ? "once" : "deny");

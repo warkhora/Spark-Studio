@@ -28,7 +28,8 @@ export function EffortPill() {
   useDismiss(open, ref, () => setOpen(false));
 
   const support = effortSupport(kindOf(provider), model, cfg);
-  const canPersist = !session.buddy && !session.partner;
+  // Persistent Mode is a workspace feature: the minimal Chat stays in Chat mode
+  const canPersist = !session.buddy && !session.partner && !session.chatView;
   const persistent = canPersist && !!session.persist?.on;
   const levels = support?.levels ?? [];
   const stops: Stop[] = [...(levels.length ? levels : canPersist ? (["default"] as const) : []), ...(canPersist ? (["persistent"] as const) : [])];

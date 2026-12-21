@@ -39,6 +39,8 @@ import { openMission, useMission } from "./state/mission";
 import { resumeRemote, stopRemote, useRemote } from "./state/remote";
 
 const CoworkPage = lazy(() => import("./ui/cowork/CoworkPage"));
+/* Spark Chat: the minimal Chat, the same component as sparkstudioai.vercel.app/chat */
+const ChatLite = lazy(() => import("./ui/chatlite/ChatLite").then((m) => ({ default: m.ChatLite })));
 
 export default function App() {
   const setModal = useStore((s) => s.setModal);
@@ -104,6 +106,22 @@ export default function App() {
     else if (accountStatus === "signedOut" && useRemote.getState().status !== "off") void stopRemote();
   }, [accountStatus]);
 
+  // Spark Chat's conversations follow the account to the web (and back)
+  useEffect(() => {
+    if (accountStatus !== "signedIn") return;
+    let stop: (() => void) | null = null;
+    let gone = false;
+    void import("./state/chatSync")
+      .then((m) => {
+        if (!gone) stop = m.startChatSync();
+      })
+      .catch(() => undefined);
+    return () => {
+      gone = true;
+      stop?.();
+    };
+  }, [accountStatus]);
+
   // nothing goes on behind the sign-in screen
   const signedOut = useAccount((s) => s.status === "signedOut");
   useEffect(() => {
@@ -125,6 +143,22 @@ export default function App() {
         <UpdateModal />
         <Toasts quiet />
       </>
+    );
+
+  // Spark Chat: a clean screen of its own, with only what a chat needs
+  if (view === "chat")
+    return (
+      <div className="app-bg flex h-full flex-col overflow-hidden">
+        <LiquidGlass />
+        <ModHost />
+        <Suspense fallback={<div className="flex-1" />}>
+          <ChatLite />
+        </Suspense>
+        <SettingsModal />
+        <UpdateModal />
+        {setup && <SetupWizard onDone={() => setSetup(false)} />}
+        <Toasts quiet={setup} />
+      </div>
     );
 
   return (

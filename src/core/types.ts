@@ -323,6 +323,9 @@ export interface Session {
   worktree?: WorktreeInfo;
   /** notes from other conversations, sent with this one's next prompt */
   inbox?: string[];
+  /** made in the minimal Chat (desktop and sparkstudioai.vercel.app/chat): always Chat mode, synced
+      to the account (users/{uid}/chats) so it follows the person between the app and the web */
+  chatView?: boolean;
 }
 
 /* ---------------- Goal mode ---------------- */
